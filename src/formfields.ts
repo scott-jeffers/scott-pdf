@@ -1,0 +1,179 @@
+// Fillable form fields: live inputs placed over each field on the page.
+
+import type { Engine } from "./engine/client";
+import type { EditOp, WidgetData } from "./engine/protocol";
+import { openForm } from "./dialog";
+import type { Viewer } from "./viewer";
+
+export interface FormHost {
+  edit(op: EditOp): Promise<unknown>;
+  sign(field: WidgetData): void;
+}
+
+export class FormLayer {
+  private shown = new Map<number, HTMLElement>();
+  private fields = new Map<number, WidgetData[]>();
+
+  constructor(
+    private engine: Engine,
+    private viewer: Viewer,
+    private host: FormHost,
+  ) {}
+
+  /** True if the document has any fields on pages seen so far. */
+  get hasFields(): boolean {
+    for (const list of this.fields.values()) if (list.length) return true;
+    return false;
+  }
+
+  async pageShown(page: number): Promise<void> {
+    const layer = this.viewer.pageLayer(page);
+    if (!layer) return;
+    let el = layer.querySelector<HTMLElement>(".form-layer");
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "form-layer";
+      layer.append(el);
+    }
+    this.shown.set(page, el);
+    await this.load(page);
+  }
+
+  pageHidden(page: number): void {
+    this.shown.get(page)?.replaceChildren();
+    this.shown.delete(page);
+    this.fields.delete(page);
+  }
+
+  reset(): void {
+    this.shown.clear();
+    this.fields.clear();
+  }
+
+  async reload(pages?: number[]): Promise<void> {
+    const list = pages ?? [...this.shown.keys()];
+    await Promise.all(list.filter((p) => this.shown.has(p)).map((p) => this.load(p)));
+  }
+
+  private async load(page: number): Promise<void> {
+    let list: WidgetData[];
+    try {
+      list = await this.engine.call("widgets", { page });
+    } catch {
+      return;
+    }
+    const el = this.shown.get(page);
+    if (!el) return;
+    this.fields.set(page, list);
+    // Keep the keyboard focus on the same field across a rebuild.
+    const focused = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.id : undefined;
+    el.replaceChildren(...list.map((f) => this.input(f)));
+    if (focused) el.querySelector<HTMLElement>(`[data-id="${focused}"]`)?.focus();
+  }
+
+  private input(f: WidgetData): HTMLElement {
+    let el: HTMLElement;
+    const commit = (value: string) => {
+      if (value !== f.value) void this.host.edit({ op: "field-set", page: f.page, id: f.id, value });
+    };
+    switch (f.kind) {
+      case "text": {
+        const t = f.multiline ? document.createElement("textarea") : document.createElement("input");
+        if (t instanceof HTMLInputElement) t.type = f.password ? "password" : "text";
+        t.value = f.value;
+        if (f.maxLen > 0) t.maxLength = f.maxLen;
+        t.addEventListener("change", () => commit(t.value));
+        t.addEventListener("keydown", (e) => {
+          if ((e as KeyboardEvent).key === "Enter" && t instanceof HTMLInputElement) t.blur();
+        });
+        const size = f.fontSize || Math.min(12, Math.max(6, f.rect.height * 0.62));
+        t.style.fontSize = `${size}px`;
+        el = t;
+        break;
+      }
+      case "checkbox":
+      case "radio": {
+        const b = document.createElement("button");
+        b.type = "button";
+        const on = f.value !== "" && f.value !== "Off";
+        b.setAttribute("role", f.kind);
+        b.setAttribute("aria-checked", String(on));
+        b.addEventListener("click", () => void this.host.edit({ op: "field-set", page: f.page, id: f.id, value: on && f.kind === "checkbox" ? "off" : "on" }));
+        el = b;
+        break;
+      }
+      case "combo":
+      case "list": {
+        const s = document.createElement("select");
+        if (f.kind === "list") s.size = Math.max(2, Math.min(f.options.length, Math.floor(f.rect.height / 12)));
+        if (f.kind === "combo" && !f.options.includes(f.value)) s.append(new Option("", ""));
+        for (const o of f.options) s.append(new Option(o, o));
+        s.value = f.value;
+        s.addEventListener("change", () => commit(s.value));
+        s.style.fontSize = `${f.fontSize || Math.min(12, Math.max(6, f.rect.height * 0.6))}px`;
+        el = s;
+        break;
+      }
+      case "signature": {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = "Sign here";
+        b.addEventListener("click", () => this.host.sign(f));
+        el = b;
+        break;
+      }
+      default: {
+        el = document.createElement("div");
+      }
+    }
+    el.className = `ff ff-${f.kind}`;
+    el.dataset.id = String(f.id);
+    el.title = f.label || f.name;
+    el.setAttribute("aria-label", f.label || f.name);
+    if (f.readOnly && "disabled" in el) (el as HTMLInputElement).disabled = true;
+    el.style.left = `${f.rect.x}px`;
+    el.style.top = `${f.rect.y}px`;
+    el.style.width = `${f.rect.width}px`;
+    el.style.height = `${f.rect.height}px`;
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      void this.properties(f);
+    });
+    return el;
+  }
+
+  /** Field properties (right-click a field). */
+  async properties(f: WidgetData): Promise<void> {
+    const v = await openForm({
+      title: "Form field properties",
+      fields: [
+        { kind: "text", key: "name", label: "Name", value: f.name, required: true, hint: "Fields with the same name share a value." },
+        ...(f.kind === "combo" || f.kind === "list"
+          ? [{ kind: "textarea" as const, key: "options", label: "Choices (one per line)", value: f.options.join("\n"), rows: 5 }]
+          : []),
+        ...(f.kind === "text" ? [{ kind: "checkbox" as const, key: "multiline", label: "Multiple lines", value: f.multiline }] : []),
+        ...(f.kind === "text" || f.kind === "combo" || f.kind === "list"
+          ? [{ kind: "number" as const, key: "fontSize", label: "Font size (0 = fit)", value: f.fontSize, min: 0, max: 72 }]
+          : []),
+        { kind: "checkbox", key: "delete", label: "Delete this field", value: false },
+      ],
+      submitLabel: "Save",
+    });
+    if (!v) return;
+    if (v.delete) {
+      await this.host.edit({ op: "field-delete", page: f.page, id: f.id });
+      return;
+    }
+    await this.host.edit({
+      op: "field-update",
+      page: f.page,
+      id: f.id,
+      field: {
+        name: String(v.name),
+        options: v.options !== undefined ? String(v.options).split("\n").map((s) => s.trim()).filter(Boolean) : undefined,
+        multiline: v.multiline !== undefined ? !!v.multiline : undefined,
+        fontSize: v.fontSize !== undefined ? Number(v.fontSize) : undefined,
+      },
+    });
+  }
+}

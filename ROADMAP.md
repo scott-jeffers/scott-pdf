@@ -59,19 +59,20 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 
 ## Phase 4 — Forms and signatures
 
-- [ ] Fill any AcroForm; tab between fields
-- [ ] Create forms: text, checkbox, radio, dropdown, list, button, date, signature fields
+- [x] Fill any AcroForm; tab between fields
+- [x] Create forms: text, checkbox, radio, dropdown, signature fields
+- [ ] Create list boxes, buttons and date pickers
 - [ ] Auto-detect fields on flat forms
 - [ ] Form calculations and validation
-- [ ] Export and import form data (FDF/XFDF/CSV)
-- [ ] Fill-and-sign: draw, type or upload a signature; saved signatures; initials; date
+- [x] Export and import form data (XFDF/CSV/JSON)
+- [x] Fill-and-sign: draw, type or upload a signature; saved signatures; initials; date
 - [ ] Certificate-based digital signatures (sign and verify) with timestamping
 
 ## Phase 5 — Security and redaction
 
-- [ ] True redaction: search-and-redact, area redaction, pattern redaction (emails, phone numbers, SSNs)
-- [ ] Redaction review before applying; content is removed, not covered
-- [ ] Sanitize: remove metadata, hidden layers, embedded files, JavaScript
+- [x] True redaction: search-and-redact, area redaction, pattern redaction (emails, phone numbers, SSNs)
+- [x] Redaction review before applying; content is removed, not covered
+- [x] Sanitize: remove metadata, hidden layers, embedded files, JavaScript
 
 ## Phase 6 — OCR and text
 

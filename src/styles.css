@@ -1539,3 +1539,157 @@ body.organizing .view-only {
   font: inherit;
   resize: vertical;
 }
+
+/* ---- Form fields ------------------------------------------------------ */
+
+.form-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ff {
+  position: absolute;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 1px;
+  background: rgba(214, 228, 255, 0.92);
+  color: #111;
+  font-family: Helvetica, Arial, sans-serif;
+  pointer-events: auto;
+  box-shadow: inset 0 0 0 0.5px rgba(47, 111, 219, 0.5);
+}
+
+.ff:focus {
+  outline: 1px solid #2f6fdb;
+  background: #fff;
+}
+
+textarea.ff {
+  resize: none;
+  line-height: 1.15;
+}
+
+.ff-checkbox,
+.ff-radio {
+  background: rgba(214, 228, 255, 0.35);
+  cursor: pointer;
+}
+
+.ff-radio {
+  border-radius: 50%;
+}
+
+.ff-signature {
+  background: rgba(255, 236, 179, 0.85);
+  color: #7a5200;
+  font-size: 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#pages.drawing .form-layer {
+  display: none;
+}
+
+/* ---- Signature dialog ------------------------------------------------- */
+
+.sign-dialog {
+  width: min(600px, calc(100% - 32px));
+}
+
+.sign-tabs {
+  padding: 0;
+  margin: 8px 0 12px;
+}
+
+.sign-pad,
+.sign-preview {
+  width: 100%;
+  aspect-ratio: 10 / 3;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: #fff;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.sign-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.sign-name {
+  width: 100%;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 16px;
+}
+
+.sign-fonts {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.sign-font {
+  height: 64px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: #111;
+  font-size: 30px;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.sign-font.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.sign-saved {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sign-saved-item {
+  position: relative;
+  height: 56px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.sign-saved-item img {
+  height: 100%;
+}
+
+.sign-del {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--chrome);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sign-remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+}

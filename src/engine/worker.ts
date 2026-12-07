@@ -16,7 +16,8 @@ import type {
   SearchHit,
   TextLine,
 } from "./protocol";
-import { applyEdit, imagesToPdf, lastCreatedId, readMetadata, saveOptionString, type EncryptionState } from "./edit";
+import { readWidgets, formData } from "./forms";
+import { applyEdit, imagesToPdf, lastCount, lastCreatedId, readMetadata, saveOptionString, type EncryptionState } from "./edit";
 import { exportAnnots, readAnnots, textQuads } from "./annots";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -157,7 +158,7 @@ function edit(op: EngineCalls["edit"]["args"]): EngineCalls["edit"]["result"] {
     d.abandonOperation();
     throw err;
   }
-  return { ...describe(d), createdId: lastCreatedId };
+  return { ...describe(d), createdId: lastCreatedId, count: lastCount };
 }
 
 function renameLastStep(label: string): void {
@@ -345,6 +346,8 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   },
   "text-quads": ({ page, from, to }) => textQuads(requireDoc(), page, from, to),
   "export-annots": () => exportAnnots(requireDoc()),
+  widgets: ({ page }) => readWidgets(requireDoc(), page),
+  "form-data": () => formData(requireDoc()),
   close: () => {
     closeDocument();
     return null;

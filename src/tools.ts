@@ -560,6 +560,173 @@ export const TOOLS: Tool[] = [
     },
   },
 
+  // ---- Protect & forms --------------------------------------------------------
+  {
+    id: "redact-search",
+    label: "Redact text & patterns",
+    group: "Protect",
+    icon: '<rect x="4" y="9" width="16" height="6" fill="currentColor"/><path d="M4 5h16M4 19h10"/>',
+    hint: "Find names, emails, phone numbers… to remove",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Find text to redact",
+        description: "Matches are marked first so you can review them. Nothing is removed until you choose Apply redactions.",
+        fields: [
+          { kind: "textarea", key: "terms", label: "Words or phrases (one per line)", rows: 3, placeholder: "e.g. Jane Doe\nProject Falcon" },
+          { kind: "checkbox", key: "p_email", label: "Email addresses", value: false },
+          { kind: "checkbox", key: "p_phone", label: "Phone numbers", value: false },
+          { kind: "checkbox", key: "p_ssn", label: "Social Security numbers", value: false },
+          { kind: "checkbox", key: "p_card", label: "Credit card numbers", value: false },
+          { kind: "checkbox", key: "p_date", label: "Dates", value: false },
+          { kind: "checkbox", key: "p_url", label: "Web addresses", value: false },
+          { kind: "text", key: "regex", label: "Custom pattern (regular expression, optional)", placeholder: "e.g. INV-\\d{6}" },
+          { kind: "row", fields: [
+            { kind: "checkbox", key: "case", label: "Match case", value: false },
+            { kind: "checkbox", key: "whole", label: "Whole words", value: true },
+          ] },
+          pagesField(ctx),
+        ],
+        submitLabel: "Mark matches",
+        validate: (v) => {
+          if (v.regex) {
+            try {
+              new RegExp(String(v.regex));
+            } catch {
+              return "That custom pattern isn't a valid regular expression.";
+            }
+          }
+          const any = String(v.terms).trim() || String(v.regex).trim() || Object.keys(v).some((k) => k.startsWith("p_") && v[k]);
+          return any ? validatePages(ctx)(v) : "Enter something to find or pick a pattern.";
+        },
+      });
+      if (!v) return;
+      const patterns = Object.keys(v).filter((k) => k.startsWith("p_") && v[k]).map((k) => k.slice(2));
+      const before = ctx.info();
+      void before;
+      await ctx.edit({
+        op: "redact-mark",
+        search: {
+          terms: String(v.terms).split("\n"),
+          patterns,
+          regex: String(v.regex).trim() || undefined,
+          caseSensitive: !!v.case,
+          wholeWord: !!v.whole,
+          pages: String(v.pages).trim() ? pagesFrom(v, ctx) : undefined,
+        },
+      });
+      ctx.toast("Matches are outlined in red. Review them, then use Tools → Apply redactions.");
+    },
+  },
+  {
+    id: "redact-apply",
+    label: "Apply redactions",
+    group: "Protect",
+    icon: '<rect x="4" y="5" width="16" height="14" fill="currentColor"/>',
+    hint: "Permanently remove everything marked",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Apply redactions",
+        description: "Text, images and drawings under every redaction mark are permanently removed from the file. This can be undone until you close the document, but not after you save and close it.",
+        fields: [{ kind: "checkbox", key: "black", label: "Cover removed areas with black boxes", value: true }],
+        submitLabel: "Remove permanently",
+      });
+      if (!v) return;
+      await ctx.edit({ op: "redact-apply", blackBoxes: !!v.black });
+      ctx.toast("Redactions applied. Save the file to keep them.");
+    },
+  },
+  {
+    id: "sanitize",
+    label: "Remove hidden information",
+    group: "Protect",
+    icon: '<path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/>',
+    hint: "Metadata, scripts, attachments…",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Remove hidden information",
+        description: "Strip things people often share by accident.",
+        fields: [
+          { kind: "checkbox", key: "metadata", label: "Metadata (author, title, software, dates)", value: true },
+          { kind: "checkbox", key: "javascript", label: "Scripts and automatic actions", value: true },
+          { kind: "checkbox", key: "attachments", label: "Attached files", value: true },
+          { kind: "checkbox", key: "thumbnails", label: "Embedded page thumbnails", value: true },
+          { kind: "checkbox", key: "comments", label: "Comments and markup", value: false },
+          { kind: "checkbox", key: "hiddenLayers", label: "Layer settings (hidden layers become visible)", value: false },
+        ],
+        submitLabel: "Remove",
+      });
+      if (!v) return;
+      await ctx.edit({
+        op: "sanitize",
+        options: { metadata: !!v.metadata, javascript: !!v.javascript, attachments: !!v.attachments, comments: !!v.comments, hiddenLayers: !!v.hiddenLayers, thumbnails: !!v.thumbnails },
+      });
+      ctx.toast("Hidden information removed. Save to keep the change.");
+    },
+  },
+  {
+    id: "form-data",
+    label: "Form data",
+    group: "Protect",
+    icon: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+    hint: "Export, import or clear form answers",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Form data",
+        fields: [
+          {
+            kind: "select",
+            key: "action",
+            label: "What would you like to do?",
+            value: "export-csv",
+            options: [
+              ["export-csv", "Export answers as CSV (spreadsheets)"],
+              ["export-json", "Export answers as JSON"],
+              ["export-xfdf", "Export answers as XFDF (Acrobat)"],
+              ["import", "Import answers from CSV, JSON or XFDF"],
+              ["reset", "Clear all answers"],
+            ],
+          },
+          { kind: "file", key: "file", label: "File to import", accept: ".csv,.json,.xfdf,.xml,text/csv,application/json" },
+        ],
+        submitLabel: "Continue",
+        onChange: (v, form) => showField(form, "file", v.action === "import"),
+        validate: (v) => (v.action === "import" && !(v.file as File[]).length ? "Choose a file to import." : null),
+      });
+      if (!v) return;
+      const base = baseName(ctx.fileName());
+      if (v.action === "reset") {
+        await ctx.edit({ op: "form-reset" });
+        return;
+      }
+      if (v.action === "import") {
+        const file = (v.file as File[])[0];
+        const values = parseFormData(await file.text(), file.name);
+        await ctx.edit({ op: "form-fill", values });
+        ctx.toast(`Filled ${Object.keys(values).length} field value${Object.keys(values).length === 1 ? "" : "s"}.`);
+        return;
+      }
+      const data = await ctx.engine.call("form-data", {});
+      if (!data.length) {
+        ctx.toast("This PDF has no form fields.");
+        return;
+      }
+      if (v.action === "export-json") {
+        const obj = Object.fromEntries(data.map((d) => [d.name, d.value]));
+        downloadFiles([{ name: `${base}-form.json`, data: new TextEncoder().encode(JSON.stringify(obj, null, 2)), type: "application/json" }], "");
+      } else if (v.action === "export-csv") {
+        const esc = (x: string) => (/[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x);
+        const csv = [data.map((d) => esc(d.name)).join(","), data.map((d) => esc(d.value)).join(",")].join("\r\n");
+        downloadFiles([{ name: `${base}-form.csv`, data: new TextEncoder().encode("\ufeff" + csv), type: "text/csv" }], "");
+      } else {
+        const x = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">\n<fields>\n${data
+          .map((d) => `<field name="${x(d.name)}"><value>${x(d.value)}</value></field>`)
+          .join("\n")}\n</fields>\n<f href="${x(ctx.fileName())}"/>\n</xfdf>`;
+        downloadFiles([{ name: `${base}-form.xfdf`, data: new TextEncoder().encode(xml), type: "application/vnd.adobe.xfdf" }], "");
+      }
+    },
+  },
+
   // ---- File ---------------------------------------------------------------
   {
     id: "compress",
@@ -755,4 +922,58 @@ export function buildToolsMenu(menu: HTMLElement, ctx: ToolContext, onPick: (too
     item.addEventListener("click", () => onPick(tool));
     menu.append(item);
   }
+}
+
+/** Read form answers from JSON ({name: value}), CSV (header row + value row) or XFDF. */
+function parseFormData(text: string, name: string): Record<string, string> {
+  const t = text.replace(/^\ufeff/, "").trim();
+  if (/\.json$/i.test(name) || t.startsWith("{")) {
+    const obj = JSON.parse(t) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, typeof v === "boolean" ? (v ? "Yes" : "Off") : String(v ?? "")]));
+  }
+  if (/\.(xfdf|xml)$/i.test(name) || t.startsWith("<")) {
+    const doc = new DOMParser().parseFromString(t, "application/xml");
+    const out: Record<string, string> = {};
+    const walk = (el: Element, prefix: string) => {
+      for (const f of Array.from(el.children).filter((c) => c.localName === "field")) {
+        const full = prefix + (f.getAttribute("name") ?? "");
+        const value = Array.from(f.children).find((c) => c.localName === "value");
+        if (value) out[full] = value.textContent ?? "";
+        walk(f, full + ".");
+      }
+    };
+    const fields = doc.getElementsByTagName("fields")[0];
+    if (fields) walk(fields, "");
+    return out;
+  }
+  const rows = parseCsv(t);
+  if (rows.length < 2) throw new Error("The CSV needs a header row of field names and a row of values.");
+  return Object.fromEntries(rows[0].map((h, i) => [h, rows[1][i] ?? ""]));
+}
+
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [[]];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") {
+      rows[rows.length - 1].push(cell);
+      cell = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      rows[rows.length - 1].push(cell);
+      cell = "";
+      rows.push([]);
+    } else cell += c;
+  }
+  rows[rows.length - 1].push(cell);
+  return rows.filter((r) => r.some((c) => c !== ""));
 }

@@ -2,13 +2,15 @@
 // Everything is saved as standard PDF annotations, so other PDF apps show it.
 
 import type { Engine } from "./engine/client";
-import type { AnnotData, AnnotSpec, DocumentInfo, EditOp, Pt, RGB } from "./engine/protocol";
+import type { AnnotData, AnnotSpec, DocumentInfo, EditOp, FieldKind, Pt, RGB } from "./engine/protocol";
+import { imageSize } from "./sign";
 import { openForm } from "./dialog";
 import type { Viewer } from "./viewer";
 
 export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
-  | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp";
+  | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
+  | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig";
 
 export interface Style {
   color: RGB;
@@ -21,6 +23,8 @@ export interface Style {
 
 export interface AnnotatorHost {
   edit(op: EditOp): Promise<(DocumentInfo & { createdId?: number }) | null>;
+  /** Ask for a signature or initials image (PNG), or null if cancelled. */
+  signature(kind: "signature" | "initials"): Promise<ArrayBuffer | null>;
   author(): string;
   onChange(): void;
   onToolChange(tool: ToolId, style: Style): void;
@@ -30,7 +34,14 @@ export interface AnnotatorHost {
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
-const ONE_SHOT = new Set<ToolId>(["note", "text", "stamp"]);
+const ONE_SHOT = new Set<ToolId>(["note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig"]);
+const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
+  "field-text": "text",
+  "field-check": "checkbox",
+  "field-radio": "radio",
+  "field-combo": "combo",
+  "field-sig": "signature",
+};
 
 const DEFAULTS: Record<ToolId, Style> = (() => {
   const base: Style = { color: [0.86, 0.15, 0.15], fill: null, opacity: 1, width: 2, fontSize: 14, stamp: "Approved" };
@@ -52,6 +63,14 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     cloud: s({}),
     ink: s({ color: [0.1, 0.3, 0.85] }),
     stamp: s({ color: [0.1, 0.5, 0.2] }),
+    redact: s({ color: [0, 0, 0] }),
+    sign: s({}),
+    initials: s({}),
+    "field-text": s({}),
+    "field-check": s({}),
+    "field-radio": s({}),
+    "field-combo": s({}),
+    "field-sig": s({}),
   };
 })();
 
@@ -87,8 +106,16 @@ export class Annotator {
     return this.annots.get(this.selected.page)?.find((a) => a.id === this.selected!.id) ?? null;
   }
 
-  setTool(tool: ToolId): void {
+  /** The signature image waiting to be placed by the Sign tools. */
+  private pendingSignature: ArrayBuffer | null = null;
+
+  async setTool(tool: ToolId): Promise<void> {
     this.finishPoly(false);
+    if (tool === "sign" || tool === "initials") {
+      const png = await this.host.signature(tool === "sign" ? "signature" : "initials");
+      if (!png) return;
+      this.pendingSignature = png;
+    }
     this.tool = tool;
     this.pagesEl.classList.toggle("drawing", tool !== "select");
     this.pagesEl.dataset.tool = tool;
@@ -338,7 +365,7 @@ export class Annotator {
       }
       return;
     }
-    const markup = MARKUP[this.tool];
+    const markup = MARKUP[this.tool] ?? (this.tool === "redact" ? "Redact" : undefined);
     if (markup) {
       if (g.pending) return;
       g.pending = true;
@@ -347,7 +374,7 @@ export class Annotator {
         g.quads = quads;
         if (this.gesture !== g) return;
         if (quads.length) g.svg.innerHTML = quads.map((q) => quadRect(q, `fill="${color}" fill-opacity="0.35"`)).join("");
-        else if (this.tool === "highlight") g.svg.innerHTML = rectEl(sx, sy, ex, ey, `fill="${color}" fill-opacity="0.35"`);
+        else if (this.tool === "highlight" || this.tool === "redact") g.svg.innerHTML = rectEl(sx, sy, ex, ey, `fill="${color}" fill-opacity="0.35"`);
         else g.svg.innerHTML = "";
       });
       return;
@@ -406,15 +433,41 @@ export class Annotator {
     }
     const st = this.style;
     const box = { x: Math.min(sx, ex), y: Math.min(sy, ey), width: Math.abs(ex - sx), height: Math.abs(ey - sy) };
-    const markup = MARKUP[this.tool];
+    const markup = MARKUP[this.tool] ?? (this.tool === "redact" ? "Redact" : undefined);
     if (markup) {
       let quads = await this.engine.call("text-quads", { page: g.page, from: g.start, to: [ex, ey] });
-      if (!quads.length && this.tool === "highlight" && box.width > 3 && box.height > 3) {
+      if ((!quads.length || (this.tool === "redact" && box.height > 24)) && (this.tool === "highlight" || this.tool === "redact") && box.width > 3 && box.height > 3) {
         const { x, y, width: w, height: h } = box;
         quads = [[x, y, x + w, y, x, y + h, x + w, y + h]]; // area highlight, e.g. on a scan
       }
       if (!quads.length) return;
-      await this.create(g.page, { type: markup, quads, color: st.color, opacity: st.opacity });
+      if (markup === "Redact") await this.create(g.page, { type: "Redact", quads });
+      else await this.create(g.page, { type: markup, quads, color: st.color, opacity: st.opacity });
+      return;
+    }
+    const fieldKind = FIELD_KINDS[this.tool];
+    if (fieldKind) {
+      const small = fieldKind === "checkbox" || fieldKind === "radio";
+      const def = small ? { width: 14, height: 14 } : fieldKind === "signature" ? { width: 180, height: 40 } : { width: 160, height: 22 };
+      const r = moved && box.width > 6 ? box : { x: sx, y: sy - def.height / 2, ...def };
+      let options: string[] | undefined;
+      if (fieldKind === "combo") {
+        const v = await openForm({ title: "Dropdown choices", fields: [{ kind: "textarea", key: "o", label: "Choices (one per line)", value: "Option 1\nOption 2\nOption 3", rows: 5 }], submitLabel: "Add dropdown" });
+        if (!v) return;
+        options = String(v.o).split("\n").map((x) => x.trim()).filter(Boolean);
+      }
+      this.setTool("select");
+      await this.host.edit({ op: "field-add", page: g.page, field: { kind: fieldKind, rect: r, options } });
+      return;
+    }
+    if ((this.tool === "sign" || this.tool === "initials") && this.pendingSignature) {
+      const png = this.pendingSignature;
+      const { width, height } = await imageSize(png);
+      const target = moved && box.width > 10 ? box : { x: sx, y: sy, width: this.tool === "sign" ? 150 : 60, height: 9999 };
+      const k = Math.min(target.width / width, target.height / height);
+      const r = { x: target.x, y: target.y, width: width * k, height: height * k };
+      if (!(moved && box.width > 10)) r.y = sy - r.height / 2; // centre on the click
+      await this.create(g.page, { type: "Stamp", rect: r, image: png });
       return;
     }
     switch (this.tool) {

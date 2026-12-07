@@ -3,6 +3,8 @@ import { registerSW } from "virtual:pwa-register";
 import { Annotator, css, type Style, type ToolId } from "./annotate";
 import { CommentsPanel } from "./comments";
 import { confirmDialog } from "./dialog";
+import { FormLayer } from "./formfields";
+import { getSignature, imageSize } from "./sign";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
 import { Organizer } from "./organizer";
@@ -20,8 +22,14 @@ const viewer = new Viewer(
   {
     onPageChange: updatePageControls,
     onZoomChange: updateZoomControls,
-    onPageShown: (page, layer) => void annotator.pageShown(page, layer),
-    onPageHidden: (page, layer) => annotator.pageHidden(page, layer),
+    onPageShown: (page, layer) => {
+      void annotator.pageShown(page, layer);
+      void formLayer.pageShown(page);
+    },
+    onPageHidden: (page, layer) => {
+      annotator.pageHidden(page, layer);
+      formLayer.pageHidden(page);
+    },
   },
 );
 
@@ -54,12 +62,30 @@ function authorName(): string {
 
 const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   edit: (op) => edit(op),
+  signature: (kind) => getSignature(kind),
   author: authorName,
   onChange: () => comments.refresh(),
   onToolChange: (tool, style) => showToolState(tool, style),
   onSelect: (a) => {
     if (a) showStyle({ color: (a.type === "FreeText" ? a.textColor : a.color) ?? [0, 0, 0], fill: a.interior, opacity: a.opacity, width: a.borderWidth, fontSize: a.fontSize ?? 12, stamp: "" }, a.type);
     else showToolState(annotator.tool, annotator.style);
+  },
+});
+
+const formLayer: FormLayer = new FormLayer(engine, viewer, {
+  edit: (op) => edit(op),
+  async sign(field) {
+    const png = await getSignature("signature");
+    if (!png) return;
+    const { width, height } = await imageSize(png);
+    const k = Math.min(field.rect.width / width, field.rect.height / height);
+    const w = width * k;
+    const h = height * k;
+    await edit({
+      op: "annot-add",
+      page: field.page,
+      spec: { type: "Stamp", image: png, rect: { x: field.rect.x + (field.rect.width - w) / 2, y: field.rect.y + (field.rect.height - h) / 2, width: w, height: h }, author: authorName() || undefined },
+    });
   },
 });
 
@@ -82,7 +108,15 @@ const comments: CommentsPanel = new CommentsPanel(engine, $("comments"), {
 });
 
 const TOOL_HINTS: Partial<Record<ToolId, string>> = {
-  select: "Click a markup to select it · drag to move · double-click to edit · Del to delete",
+  select: "Click a markup to select it · drag to move · double-click to edit · Del to delete · right-click a form field for its properties",
+  redact: "Drag across text or draw a box · then Tools → Apply redactions",
+  sign: "Click or drag where your signature goes",
+  initials: "Click or drag where your initials go",
+  "field-text": "Drag a box for the text field",
+  "field-check": "Click where the checkbox goes",
+  "field-radio": "Click where the option goes · give options in a group the same name",
+  "field-combo": "Drag a box for the dropdown",
+  "field-sig": "Drag a box for the signature field",
   highlight: "Drag across text · drag a box on scans",
   underline: "Drag across text",
   strikeout: "Drag across text",
@@ -219,6 +253,7 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
   try {
     search.reset();
     annotator.reset();
+    formLayer.reset();
     comments.clear();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
@@ -313,10 +348,12 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): 
       viewer.update(info);
       viewer.refresh(pages);
       void annotator.reload(pages);
+      void formLayer.reload(pages);
       if (organizer.isOpen) organizer.load(info, organizer.selection);
     } else {
       search.reset();
       annotator.reset();
+      formLayer.reset();
       viewer.load(info, { page: viewer.currentPage });
       if (organizer.isOpen) organizer.load(info, organizer.selection);
     }
@@ -399,7 +436,11 @@ async function edit(op: EditOp): Promise<(DocumentInfo & { createdId?: number })
     const transfer = op.op === "insert-file" ? [op.data] : [];
     const info = await busy("Working…", () => engine.call("edit", op, transfer));
     const pages =
-      op.op === "annot-add" || op.op === "annot-update" ? [op.page] : op.op === "annot-delete" ? [...new Set(op.items.map((i) => i.page))] : true;
+      op.op === "annot-add" || op.op === "annot-update" || op.op.startsWith("field-")
+        ? [(op as { page: number }).page]
+        : op.op === "annot-delete"
+          ? [...new Set(op.items.map((i) => i.page))]
+          : true;
     applyInfo(info, pages);
     return info;
   } catch (err) {

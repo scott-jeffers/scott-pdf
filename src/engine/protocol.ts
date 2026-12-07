@@ -180,7 +180,67 @@ export type EditOp =
   | { op: "annot-update"; page: number; id: number; spec: Partial<AnnotSpec>; move?: { dx: number; dy: number } }
   | { op: "annot-delete"; items: { page: number; id: number }[] }
   | { op: "annot-import"; items: XfdfAnnot[] }
-  | { op: "flatten"; annotations: boolean; forms: boolean };
+  | { op: "flatten"; annotations: boolean; forms: boolean }
+  | { op: "field-set"; page: number; id: number; value: string }
+  | { op: "field-add"; page: number; field: FieldSpec }
+  | { op: "field-update"; page: number; id: number; field: Partial<FieldSpec> }
+  | { op: "field-delete"; page: number; id: number }
+  | { op: "form-fill"; values: Record<string, string> }
+  | { op: "form-reset" }
+  | { op: "redact-mark"; search: RedactSearch }
+  | { op: "redact-apply"; blackBoxes: boolean }
+  | { op: "sanitize"; options: SanitizeOptions };
+
+export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "signature" | "button";
+
+export interface WidgetData {
+  id: number;
+  page: number;
+  kind: FieldKind;
+  name: string;
+  label: string;
+  rect: { x: number; y: number; width: number; height: number };
+  value: string;
+  options: string[];
+  readOnly: boolean;
+  multiline: boolean;
+  password: boolean;
+  maxLen: number;
+  /** Export value when a checkbox/radio is on. */
+  onState: string;
+  /** 0 = auto size. */
+  fontSize: number;
+}
+
+export interface FieldSpec {
+  kind: FieldKind;
+  rect: { x: number; y: number; width: number; height: number };
+  name?: string;
+  options?: string[];
+  multiline?: boolean;
+  fontSize?: number;
+  required?: boolean;
+}
+
+export interface RedactSearch {
+  terms: string[];
+  /** Named patterns: email, phone, ssn, card, date, url. */
+  patterns: string[];
+  regex?: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  pages?: number[];
+  label?: string;
+}
+
+export interface SanitizeOptions {
+  metadata: boolean;
+  javascript: boolean;
+  attachments: boolean;
+  comments: boolean;
+  hiddenLayers: boolean;
+  thumbnails: boolean;
+}
 
 /** An annotation in raw PDF coordinates (bottom-left origin), as XFDF stores it. */
 export interface XfdfAnnot {
@@ -228,7 +288,7 @@ export interface EngineCalls {
   render: { args: { page: number; scale: number }; result: RenderResult };
   text: { args: { page: number }; result: TextLine[] };
   search: { args: { page: number; query: string }; result: SearchHit[] };
-  edit: { args: EditOp; result: DocumentInfo & { createdId?: number } };
+  edit: { args: EditOp; result: DocumentInfo & { createdId?: number; count?: number } };
   undo: { args: Record<string, never>; result: DocumentInfo };
   redo: { args: Record<string, never>; result: DocumentInfo };
   save: { args: SaveOptions; result: { data: ArrayBuffer; info: DocumentInfo } };
@@ -239,6 +299,8 @@ export interface EngineCalls {
   "all-annots": { args: Record<string, never>; result: AnnotData[] };
   "text-quads": { args: { page: number; from: Pt; to: Pt }; result: number[][] };
   "export-annots": { args: Record<string, never>; result: XfdfAnnot[] };
+  widgets: { args: { page: number }; result: WidgetData[] };
+  "form-data": { args: Record<string, never>; result: { name: string; kind: FieldKind; value: string; page: number }[] };
   close: { args: Record<string, never>; result: null };
 }
 

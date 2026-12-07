@@ -4,6 +4,7 @@
 import * as mupdf from "mupdf";
 import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
 import { addAnnot, deleteAnnots, importAnnot, updateAnnot } from "./annots";
+import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField } from "./forms";
 
 type Rect = [number, number, number, number];
 
@@ -45,8 +46,10 @@ function rectArray(doc: mupdf.PDFDocument, r: Rect): mupdf.PDFObject {
 
 // ---- Operations -------------------------------------------------------------
 
-/** The id of the annotation the last "annot-add" created. */
+/** The id of the annotation or field the last add created. */
 export let lastCreatedId: number | undefined;
+/** A count reported by the last operation (matches marked, fields filled…). */
+export let lastCount: number | undefined;
 
 const ANNOT_NAMES: Record<string, string> = {
   Text: "note", FreeText: "text box", Line: "line", Square: "rectangle", Circle: "ellipse", Polygon: "polygon",
@@ -56,7 +59,37 @@ const ANNOT_NAMES: Record<string, string> = {
 
 export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
   lastCreatedId = undefined;
+  lastCount = undefined;
   switch (op.op) {
+    case "field-set":
+      setField(doc, op.page, op.id, op.value);
+      return "Fill form field";
+    case "field-add":
+      lastCreatedId = addField(doc, op.page, op.field);
+      return "Add form field";
+    case "field-update":
+      updateField(doc, op.page, op.id, op.field);
+      return "Edit form field";
+    case "field-delete":
+      deleteField(doc, op.page, op.id);
+      return "Delete form field";
+    case "form-fill":
+      lastCount = fillForm(doc, op.values);
+      return "Import form data";
+    case "form-reset":
+      resetForm(doc);
+      return "Clear form";
+    case "redact-mark":
+      lastCount = markRedactions(doc, op.search);
+      if (!lastCount) throw new Error("Nothing matched, so nothing was marked.");
+      return "Mark for redaction";
+    case "redact-apply":
+      lastCount = applyRedactions(doc, op.blackBoxes);
+      if (!lastCount) throw new Error("There are no marked redactions to apply.");
+      return "Apply redactions";
+    case "sanitize":
+      lastCount = sanitize(doc, op.options).length;
+      return "Sanitize document";
     case "annot-add": {
       lastCreatedId = addAnnot(doc, op.page, op.spec);
       return op.spec.replyTo ? "Add reply" : `Add ${ANNOT_NAMES[op.spec.type] ?? "markup"}`;
