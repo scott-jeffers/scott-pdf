@@ -65,6 +65,7 @@ export class Annotator {
   private selected: { page: number; id: number } | null = null;
   private gesture: Gesture | null = null;
   private poly: { page: number; pts: Pt[]; svg: SVGSVGElement } | null = null;
+  private lastPolyDown: { t: number; x: number; y: number } | null = null;
 
   constructor(
     private engine: Engine,
@@ -252,6 +253,14 @@ export class Annotator {
     if (!hit) return;
     e.preventDefault();
     if (this.tool === "polygon" || this.tool === "polyline" || this.tool === "cloud") {
+      // A second press in the same spot finishes the shape (double-click).
+      const last = this.lastPolyDown;
+      this.lastPolyDown = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+      if (this.poly && last && e.timeStamp - last.t < 450 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 6) {
+        this.lastPolyDown = null;
+        this.finishPoly(true);
+        return;
+      }
       this.addPolyPoint(hit.page, [hit.x, hit.y]);
       return;
     }
@@ -527,8 +536,6 @@ export class Annotator {
   private onDoubleClick(e: MouseEvent): void {
     if (this.poly) {
       e.preventDefault();
-      // The double-click's own clicks added a point; drop the duplicate.
-      this.poly.pts.pop();
       this.finishPoly(true);
       return;
     }
