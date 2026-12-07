@@ -1,7 +1,7 @@
 :root {
   --ink: #1c1b1a;
   --ink-2: #4a4744;
-  --ink-3: #85807b;
+  --ink-3: #6b6661;
   --paper: #ffffff;
   --chrome: #fbfaf8;
   --line: #e4e0db;
@@ -9,6 +9,8 @@
   --accent: #c8402b;
   --accent-ink: #ffffff;
   --accent-soft: #f7e3df;
+  /* Accent for text and icons on light fills (meets WCAG AA contrast). */
+  --accent-text: #a5321f;
   --focus: #2f6fdb;
   --radius: 8px;
   --toolbar-h: 52px;
@@ -31,6 +33,7 @@
     --desk: #161514;
     --accent: #e2594a;
     --accent-soft: #3a2420;
+    --accent-text: #ff8b7c;
     --focus: #6b9bf0;
     --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 20px rgba(0, 0, 0, 0.35);
   }
@@ -166,7 +169,7 @@ body:not(.has-doc) .doc-only {
 }
 
 #toggle-sidebar[aria-pressed="true"] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .page-nav {
@@ -210,6 +213,8 @@ body:not(.has-doc) .doc-only {
 }
 
 .doc-title {
+  margin: 0;
+  font-size: inherit;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -359,7 +364,7 @@ body.sidebar-collapsed .sidebar {
 }
 
 .thumb.current .thumb-label {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 650;
 }
 
@@ -594,7 +599,7 @@ body.sidebar-collapsed .sidebar {
   border-radius: 16px;
   font-size: 20px;
   font-weight: 650;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 dialog {
@@ -792,11 +797,11 @@ body:not(.has-doc) .toolbar .group:first-child {
 }
 
 .search-count.none {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 #search-toggle[aria-pressed="true"] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 @media (max-width: 720px) {
@@ -814,7 +819,7 @@ body:not(.has-doc) .toolbar .group:first-child {
 /* ---- Editing chrome --------------------------------------------------- */
 
 #save-btn.attention {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 #save-btn.attention::after {
@@ -828,7 +833,7 @@ body:not(.has-doc) .toolbar .group:first-child {
 
 #organize-btn[aria-pressed="true"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 body.organizing .view-only {
@@ -889,7 +894,7 @@ body.organizing .view-only {
 }
 
 .menu-item svg {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .menu-item span {
@@ -1003,7 +1008,7 @@ body.organizing .view-only {
 }
 
 .org-card.selected .org-label {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 650;
 }
 
@@ -1170,7 +1175,7 @@ body.organizing .view-only {
 
 .form-error {
   margin: 14px 0 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 550;
 }
 
@@ -1184,7 +1189,7 @@ body.organizing .view-only {
 
 #markup-btn[aria-pressed="true"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .markup-bar {
@@ -1204,7 +1209,7 @@ body.organizing .view-only {
 
 .tool-btn[aria-pressed="true"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .style-controls {
@@ -1910,7 +1915,7 @@ body {
 
 .opt-btn[aria-pressed="true"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .searchbar {
@@ -1940,7 +1945,7 @@ body {
 }
 
 #spread-btn[aria-pressed="true"] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .shortcuts {
@@ -2176,4 +2181,9 @@ body.presenting .tabbar {
   background: var(--accent);
   color: #fff;
   font: 600 8px/14px system-ui, sans-serif;
+}
+
+/* Keeps its space in the toolbar, but isn't announced as an empty heading. */
+.doc-title:empty {
+  visibility: hidden;
 }

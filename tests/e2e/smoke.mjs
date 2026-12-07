@@ -59,8 +59,12 @@ signedPage.on("pageerror", (e) => errors.push(e.message));
 await signedPage.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
 await signedPage.goto(base);
 await signedPage.setInputFiles("#file-input", fixture("signed.pdf"));
-await signedPage.waitForSelector(".toast:has-text('digital signatures')", { timeout: 30000 });
-check((await signedPage.textContent(".toast:has-text('digital signatures')")).includes("2 valid"), "checks digital signatures");
+await signedPage.waitForSelector(".page.rendered", { timeout: 30000 });
+await signedPage.click("#tools-btn");
+await signedPage.click('.menu-item strong:text-is("Signatures")');
+await signedPage.waitForSelector("dialog.tool-dialog[open] .form-note", { timeout: 30000 });
+const notes = await signedPage.$$eval("dialog.tool-dialog .form-note", (n) => n.map((x) => x.textContent));
+check(notes.length === 2 && notes.every((t) => t.includes("hasn't changed since it was signed")), "checks digital signatures");
 
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join("; ") : ""}`);
 await browser.close();

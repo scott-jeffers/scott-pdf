@@ -121,6 +121,7 @@ High-fidelity Office conversion is the hardest problem on this list. The goal is
 - [x] Edit bookmarks
 - [x] Search: match case, whole words, find & replace
 - [x] Keyboard shortcuts help
+- [x] Interface passes an automated accessibility audit (axe): contrast, landmarks, headings
 
 ## Later
 
