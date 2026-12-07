@@ -2,6 +2,7 @@ import "./styles.css";
 import { registerSW } from "virtual:pwa-register";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, OpenResult } from "./engine/protocol";
+import { Search } from "./search";
 import { Viewer, type ZoomMode } from "./viewer";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -12,6 +13,16 @@ const viewer = new Viewer(
   { scroller: $("scroller"), pages: $("pages"), thumbs: $("thumbs"), outline: $("outline") },
   { onPageChange: updatePageControls, onZoomChange: updateZoomControls },
 );
+
+const search = new Search(engine, viewer, {
+  bar: $("searchbar"),
+  input: $<HTMLInputElement>("search-input"),
+  count: $("search-count"),
+  prev: $<HTMLButtonElement>("search-prev"),
+  next: $<HTMLButtonElement>("search-next"),
+  close: $<HTMLButtonElement>("search-close"),
+  toggle: $("search-toggle"),
+});
 
 const fileInput = $<HTMLInputElement>("file-input");
 const pageInput = $<HTMLInputElement>("page-input");
@@ -32,6 +43,7 @@ async function openFile(file: File): Promise<void> {
   setLoading(`Opening ${file.name}…`);
   try {
     const data = await file.arrayBuffer();
+    search.reset();
     viewer.clear();
     let result = await engine.call("open", { data }, [data]);
     while (result.status !== "ok") {
@@ -74,6 +86,7 @@ function showDocument(info: DocumentInfo): void {
 
 function showWelcome(): void {
   currentName = "";
+  search.close();
   $<HTMLButtonElement>("toggle-sidebar").disabled = true;
   document.body.classList.remove("has-doc");
   $("welcome").hidden = false;
@@ -231,7 +244,15 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (!viewer.pageCount) return;
-  if (mod && (e.key === "=" || e.key === "+")) {
+  if (mod && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    search.open();
+  } else if (e.key === "F3") {
+    e.preventDefault();
+    if (!search.isOpen) search.open();
+    else if (e.shiftKey) search.previous();
+    else search.next();
+  } else if (mod && (e.key === "=" || e.key === "+")) {
     e.preventDefault();
     viewer.zoomIn();
   } else if (mod && e.key === "-") {

@@ -681,3 +681,126 @@ body:not(.has-doc) #toggle-sidebar {
 body:not(.has-doc) .toolbar .group:first-child {
   border-right: 0;
 }
+
+/* ---- Text and search layers ------------------------------------------- */
+
+.page canvas {
+  user-select: none;
+}
+
+.page-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.text-layer,
+.hit-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.text-layer {
+  line-height: 1;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.text-layer span {
+  position: absolute;
+  white-space: pre;
+  color: transparent;
+  transform-origin: 0 0;
+  cursor: text;
+}
+
+.text-layer br {
+  user-select: text;
+}
+
+.text-layer ::selection {
+  background: rgba(47, 111, 219, 0.3);
+  color: transparent;
+}
+
+.hit {
+  position: absolute;
+  border-radius: 1px;
+  background: rgba(255, 196, 0, 0.42);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.hit.active {
+  background: rgba(255, 128, 0, 0.6);
+  box-shadow: 0 0 0 1.5px rgba(214, 96, 0, 0.9);
+}
+
+/* ---- Search bar ------------------------------------------------------- */
+
+.searchbar {
+  position: absolute;
+  top: 10px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--chrome);
+  box-shadow: 0 8px 24px rgba(28, 27, 26, 0.14);
+  z-index: 4;
+}
+
+.searchbar[hidden] {
+  display: none;
+}
+
+.searchbar > svg {
+  color: var(--ink-3);
+  margin-right: 4px;
+}
+
+#search-input {
+  width: 220px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+
+#search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-count {
+  min-width: 72px;
+  padding: 0 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.search-count.none {
+  color: var(--accent);
+}
+
+#search-toggle[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+@media (max-width: 720px) {
+  .searchbar {
+    left: 8px;
+    right: 8px;
+  }
+  #search-input {
+    width: auto;
+    flex: 1;
+    min-width: 0;
+  }
+}

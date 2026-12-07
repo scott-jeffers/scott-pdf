@@ -12,6 +12,8 @@ import type {
   RenderResult,
   Request,
   Response,
+  SearchHit,
+  TextLine,
 } from "./protocol";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -39,7 +41,7 @@ function describe(d: mupdf.Document): DocumentInfo {
   for (let i = 0; i < pageCount; i++) {
     const page = d.loadPage(i);
     const [x0, y0, x1, y1] = page.getBounds();
-    pages.push({ width: x1 - x0, height: y1 - y0 });
+    pages.push({ width: x1 - x0, height: y1 - y0, x0, y0 });
     page.destroy();
   }
   let outline: OutlineEntry[] = [];
@@ -103,10 +105,70 @@ function render({ page: index, scale }: EngineCalls["render"]["args"]): RenderRe
   return { page: index, width, height, pixels: out.buffer };
 }
 
+interface StextLine {
+  wmode: number;
+  bbox: { x: number; y: number; w: number; h: number };
+  font: { family: string; weight: string; style: string; size: number };
+  dir?: { x: number; y: number };
+  text: string;
+}
+
+function text({ page: index }: EngineCalls["text"]["args"]): TextLine[] {
+  if (!doc) throw new Error("No document is open.");
+  const page = doc.loadPage(index);
+  const [px, py] = page.getBounds();
+  const stext = page.toStructuredText("preserve-whitespace");
+  const json = JSON.parse(stext.asJSON()) as { blocks: { type: string; lines?: StextLine[] }[] };
+  stext.destroy();
+  page.destroy();
+  const lines: TextLine[] = [];
+  for (const block of json.blocks) {
+    if (block.type !== "text" || !block.lines) continue;
+    for (const line of block.lines) {
+      if (!line.text.trim() || line.wmode !== 0) continue;
+      lines.push({
+        x: line.bbox.x - px,
+        y: line.bbox.y - py,
+        width: line.bbox.w,
+        height: line.bbox.h,
+        size: line.font.size,
+        family: line.font.family,
+        bold: line.font.weight === "bold",
+        italic: line.font.style === "italic",
+        dir: line.dir ? [line.dir.x, line.dir.y] : [1, 0],
+        text: line.text,
+      });
+    }
+  }
+  return lines;
+}
+
+function search({ page: index, query }: EngineCalls["search"]["args"]): SearchHit[] {
+  if (!doc) throw new Error("No document is open.");
+  const page = doc.loadPage(index);
+  const [px, py] = page.getBounds();
+  const hits = page.search(query, {});
+  page.destroy();
+  return hits.map((quads) =>
+    quads.map(([ulx, uly, urx, ury, llx, lly, lrx, lry]) => {
+      const x = Math.min(ulx, llx, urx, lrx);
+      const y = Math.min(uly, ury, lly, lry);
+      return {
+        x: x - px,
+        y: y - py,
+        width: Math.max(ulx, llx, urx, lrx) - x,
+        height: Math.max(uly, ury, lly, lry) - y,
+      };
+    }),
+  );
+}
+
 const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls[K]["result"] } = {
   open,
   unlock,
   render,
+  text,
+  search,
   close: () => {
     closeDocument();
     return null;

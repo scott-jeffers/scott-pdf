@@ -6,7 +6,30 @@ export interface PageSize {
   width: number;
   /** Height in PDF points (1/72 inch), after the page's own rotation. */
   height: number;
+  /** Top-left corner of the page box; text and search positions are relative to it. */
+  x0: number;
+  y0: number;
 }
+
+/** One line of text on a page, in PDF points relative to the page's top-left. */
+export interface TextLine {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Font size in points. */
+  size: number;
+  /** Font family hint from the PDF: "serif", "sans-serif" or "monospace". */
+  family: string;
+  bold: boolean;
+  italic: boolean;
+  /** Writing direction of the line as a unit vector; [1, 0] for ordinary text. */
+  dir: [number, number];
+  text: string;
+}
+
+/** A search match: one or more rectangles (a match can wrap across lines). */
+export type SearchHit = { x: number; y: number; width: number; height: number }[];
 
 export interface OutlineEntry {
   title: string;
@@ -41,6 +64,8 @@ export interface EngineCalls {
   open: { args: { data: ArrayBuffer }; result: OpenResult };
   unlock: { args: { password: string }; result: OpenResult };
   render: { args: { page: number; scale: number }; result: RenderResult };
+  text: { args: { page: number }; result: TextLine[] };
+  search: { args: { page: number; query: string }; result: SearchHit[] };
   close: { args: Record<string, never>; result: null };
 }
 

@@ -58,6 +58,12 @@
         </button>
       </div>
 
+      <div class="group doc-only">
+        <button class="icon-btn" id="search-toggle" title="Find in document (Ctrl+F)" aria-label="Find in document" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+        </button>
+      </div>
+
       <div class="doc-title" id="doc-title"></div>
 
       <div class="brand" aria-label="ScottPDF">
@@ -79,6 +85,21 @@
       <section class="scroller" id="scroller" tabindex="0" aria-label="Document pages">
         <div class="pages" id="pages"></div>
       </section>
+
+      <div class="searchbar" id="searchbar" role="search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+        <input id="search-input" type="search" placeholder="Find in document" aria-label="Find in document" autocomplete="off" spellcheck="false" />
+        <span class="search-count" id="search-count" aria-live="polite"></span>
+        <button class="icon-btn" id="search-prev" title="Previous match (Shift+Enter)" aria-label="Previous match">
+          <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>
+        </button>
+        <button class="icon-btn" id="search-next" title="Next match (Enter)" aria-label="Next match">
+          <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <button class="icon-btn" id="search-close" title="Close (Esc)" aria-label="Close search">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
 
       <section class="welcome" id="welcome">
         <div class="welcome-card">

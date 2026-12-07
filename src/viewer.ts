@@ -3,7 +3,7 @@
 // and pages far off screen release their pixels to keep memory low.
 
 import { Engine, RenderCancelled } from "./engine/client";
-import type { DocumentInfo, OutlineEntry } from "./engine/protocol";
+import type { DocumentInfo, OutlineEntry, SearchHit, TextLine } from "./engine/protocol";
 
 /** CSS pixels per PDF point at 100% zoom (96 dpi screen / 72 pt per inch). */
 const PT_TO_PX = 96 / 72;
@@ -23,6 +23,11 @@ interface PageView {
   index: number;
   el: HTMLDivElement;
   canvas: HTMLCanvasElement;
+  /** Holds the text and search layers, laid out in PDF points and scaled with CSS. */
+  layer: HTMLDivElement;
+  textLayer: HTMLDivElement;
+  hitLayer: HTMLDivElement;
+  textState: "none" | "loading" | "done";
   renderedScale: number;
   wantedScale: number;
 }
@@ -108,6 +113,8 @@ export class Viewer {
     this.els.pages.replaceChildren();
     this.els.thumbs.replaceChildren();
     this.els.outline.replaceChildren();
+    this.hits.clear();
+    this.activeHit = null;
     this.info = null;
   }
 
@@ -237,9 +244,21 @@ export class Viewer {
       el.setAttribute("role", "img");
       el.setAttribute("aria-label", `Page ${i + 1} of ${info.pageCount}`);
       const canvas = document.createElement("canvas");
-      el.append(canvas);
+      const size = info.pages[i];
+      const layer = document.createElement("div");
+      layer.className = "page-layer";
+      layer.style.width = `${size.width}px`;
+      layer.style.height = `${size.height}px`;
+      const hitLayer = document.createElement("div");
+      hitLayer.className = "hit-layer";
+      const textLayer = document.createElement("div");
+      textLayer.className = "text-layer";
+      layer.append(hitLayer, textLayer);
+      el.append(canvas, layer);
       frag.append(el);
-      const view: PageView = { index: i, el, canvas, renderedScale: 0, wantedScale: 0 };
+      const view: PageView = { index: i, el, canvas, layer, textLayer, hitLayer, textState: "none", renderedScale: 0, wantedScale: 0 };
+      const hits = this.hits.get(i);
+      if (hits) this.paintHits(view, hits);
       this.pages.push(view);
       this.pageObserver.observe(el);
     }
@@ -250,6 +269,7 @@ export class Viewer {
     const size = this.info!.pages[view.index];
     view.el.style.width = `${Math.round(size.width * PT_TO_PX * this.zoom)}px`;
     view.el.style.height = `${Math.round(size.height * PT_TO_PX * this.zoom)}px`;
+    view.layer.style.transform = `scale(${PT_TO_PX * this.zoom})`;
   }
 
   private targetScale(index: number): number {
@@ -269,6 +289,7 @@ export class Viewer {
     if (!this.info) return;
     for (const view of this.pages) {
       if (this.visible.has(view.index)) {
+        if (view.textState === "none") this.loadText(view);
         const scale = this.targetScale(view.index);
         if (Math.abs(view.renderedScale - scale) < 0.001 || Math.abs(view.wantedScale - scale) < 0.001) continue;
         view.wantedScale = scale;
@@ -285,8 +306,10 @@ export class Viewer {
             if (view.wantedScale === scale) view.wantedScale = 0;
             console.error(err);
           });
-      } else if (view.renderedScale || view.wantedScale) {
-        // Off screen: stop any pending work and free the bitmap.
+      } else if (view.renderedScale || view.wantedScale || view.textState === "done") {
+        // Off screen: stop any pending work and free the bitmap and text.
+        view.textLayer.replaceChildren();
+        view.textState = "none";
         this.engine.cancelRender(`p${view.index}`);
         view.canvas.width = 0;
         view.canvas.height = 0;
@@ -295,6 +318,88 @@ export class Viewer {
         view.el.classList.remove("rendered");
       }
     }
+  }
+
+  // ---- Text layer ---------------------------------------------------------
+  // Invisible text placed exactly over the rendered page, so the browser's own
+  // selection, copy and accessibility tools work on PDF text.
+
+  private loadText(view: PageView): void {
+    view.textState = "loading";
+    const info = this.info;
+    this.engine
+      .call("text", { page: view.index })
+      .then((lines) => {
+        if (this.info !== info || view.textState !== "loading") return;
+        buildTextLayer(view.textLayer, lines);
+        view.textState = "done";
+      })
+      .catch((err) => {
+        view.textState = "none";
+        console.error(err);
+      });
+  }
+
+  // ---- Search highlights --------------------------------------------------
+
+  private hits = new Map<number, SearchHit[]>();
+  private activeHit: { page: number; index: number } | null = null;
+
+  /** Show the search matches for one page. */
+  setPageHits(page: number, hits: SearchHit[]): void {
+    if (hits.length) this.hits.set(page, hits);
+    else this.hits.delete(page);
+    const view = this.pages[page];
+    if (view) this.paintHits(view, hits);
+  }
+
+  clearHits(): void {
+    for (const page of this.hits.keys()) this.pages[page]?.hitLayer.replaceChildren();
+    this.hits.clear();
+    this.activeHit = null;
+  }
+
+  /** Mark one match as the current one and scroll it into view. */
+  setActiveHit(page: number, index: number): void {
+    if (this.activeHit) this.markActive(this.activeHit, false);
+    this.activeHit = { page, index };
+    this.markActive(this.activeHit, true);
+    const rect = this.hits.get(page)?.[index]?.[0];
+    const view = this.pages[page];
+    if (!rect || !view) return;
+    const k = PT_TO_PX * this.zoom;
+    const scroller = this.els.scroller;
+    const top = view.el.offsetTop + rect.y * k;
+    const left = view.el.offsetLeft + rect.x * k;
+    if (top < scroller.scrollTop + 40 || top + rect.height * k > scroller.scrollTop + scroller.clientHeight - 40) {
+      scroller.scrollTop = top - scroller.clientHeight / 3;
+    }
+    if (left < scroller.scrollLeft || left + rect.width * k > scroller.scrollLeft + scroller.clientWidth) {
+      scroller.scrollLeft = left - scroller.clientWidth / 3;
+    }
+  }
+
+  private markActive(hit: { page: number; index: number }, on: boolean): void {
+    const marks = this.pages[hit.page]?.hitLayer.querySelectorAll(`[data-hit="${hit.index}"]`) ?? [];
+    for (const m of marks) m.classList.toggle("active", on);
+  }
+
+  private paintHits(view: PageView, hits: SearchHit[]): void {
+    const frag = document.createDocumentFragment();
+    hits.forEach((hit, i) => {
+      for (const r of hit) {
+        const mark = document.createElement("div");
+        mark.className = "hit";
+        mark.dataset.hit = String(i);
+        mark.style.left = `${r.x}px`;
+        mark.style.top = `${r.y}px`;
+        mark.style.width = `${r.width}px`;
+        mark.style.height = `${r.height}px`;
+        if (this.activeHit?.page === view.index && this.activeHit.index === i) mark.classList.add("active");
+        frag.append(mark);
+      }
+    });
+    view.hitLayer.replaceChildren(frag);
   }
 
   // ---- Thumbnails ---------------------------------------------------------
@@ -394,6 +499,36 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, pixels: 
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+function buildTextLayer(container: HTMLElement, lines: TextLine[]): void {
+  measureCtx ??= document.createElement("canvas").getContext("2d");
+  const frag = document.createDocumentFragment();
+  for (const line of lines) {
+    const span = document.createElement("span");
+    span.textContent = line.text;
+    const family = line.family === "serif" ? "serif" : line.family === "monospace" ? "monospace" : "sans-serif";
+    const font = `${line.italic ? "italic " : ""}${line.bold ? "bold " : ""}${line.size}px ${family}`;
+    span.style.font = font;
+    span.style.left = `${line.x}px`;
+    span.style.top = `${line.y}px`;
+    span.style.lineHeight = `${line.height}px`;
+    span.style.height = `${line.height}px`;
+    let transform = "";
+    const angle = Math.atan2(line.dir[1], line.dir[0]);
+    if (Math.abs(angle) > 0.01) transform += `rotate(${angle}rad) `;
+    if (measureCtx) {
+      measureCtx.font = font;
+      const measured = measureCtx.measureText(line.text).width;
+      const length = Math.abs(angle) > 0.01 ? Math.hypot(line.width, line.height) : line.width;
+      if (measured > 0) transform += `scaleX(${length / measured})`;
+    }
+    if (transform) span.style.transform = transform;
+    frag.append(span, document.createElement("br"));
+  }
+  container.replaceChildren(frag);
 }
 
 function ignoreCancel(err: unknown): void {

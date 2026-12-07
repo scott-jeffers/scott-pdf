@@ -11,8 +11,8 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Thumbnail sidebar and document outline (bookmarks)
 - [x] Installable and works offline
 - [x] Password-protected PDFs (prompt and unlock)
-- [ ] Text selection and copy
-- [ ] Search within document, with highlighted results
+- [x] Text selection and copy
+- [x] Search within document, with highlighted results
 - [ ] Hi-DPI rendering tuned for large drawings; tiled rendering at high zoom
 - [ ] Automated tests and continuous integration
 
