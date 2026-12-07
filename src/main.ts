@@ -5,6 +5,7 @@ import { CommentsPanel } from "./comments";
 import { confirmDialog } from "./dialog";
 import { FormLayer } from "./formfields";
 import { getSignature, imageSize } from "./sign";
+import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength } from "./measure";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
 import { Organizer } from "./organizer";
@@ -63,6 +64,31 @@ function authorName(): string {
 const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   edit: (op) => edit(op),
   signature: (kind) => getSignature(kind),
+  measureLabel(page, kind, pts) {
+    const scale = state.info?.scales[page] ?? DEFAULT_SCALE;
+    if (kind === "area") return `${formatArea(polyArea(pts), scale)}`;
+    return formatLength(polyLength(pts), scale);
+  },
+  async measure(page, kind, pts, style) {
+    if (!state.info) return;
+    if (kind === "calibrate") {
+      const res = await chooseScale(state.info.scales[page], polyLength(pts));
+      if (res) await setScale(page, res);
+      return;
+    }
+    const scale = state.info.scales[page] ?? DEFAULT_SCALE;
+    if (!state.info.scales[page] && !scaleHintShown) {
+      scaleHintShown = true;
+      toast("No scale set for this page, so measuring at full size. Set one with the Scale tool.");
+    }
+    let label: string;
+    if (kind === "count") {
+      countIndex++;
+      label = `Count ${countIndex}`;
+    } else if (kind === "area") label = `${formatArea(polyArea(pts), scale)} (perimeter ${formatLength(polyLength(pts, true), scale)})`;
+    else label = formatLength(polyLength(pts), scale);
+    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined });
+  },
   author: authorName,
   onChange: () => comments.refresh(),
   onToolChange: (tool, style) => showToolState(tool, style),
@@ -88,6 +114,16 @@ const formLayer: FormLayer = new FormLayer(engine, viewer, {
     });
   },
 });
+
+let scaleHintShown = false;
+let countIndex = 0;
+
+async function setScale(page: number, res: { scale: import("./engine/protocol").PageScale | null; allPages: boolean }): Promise<void> {
+  if (!state.info) return;
+  const pages = res.allPages ? [...Array(state.info.pageCount).keys()] : [page];
+  await edit({ op: "set-scale", pages, scale: res.scale });
+  toast(res.scale ? `Scale set: ${res.scale.label}` : "Scale removed.");
+}
 
 const comments: CommentsPanel = new CommentsPanel(engine, $("comments"), {
   edit: (op) => edit(op),
@@ -117,6 +153,11 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "field-radio": "Click where the option goes · give options in a group the same name",
   "field-combo": "Drag a box for the dropdown",
   "field-sig": "Drag a box for the signature field",
+  "m-scale": "Draw along a dimension you know the length of",
+  "m-distance": "Drag to measure a distance",
+  "m-perimeter": "Click each point · double-click or Enter to finish",
+  "m-area": "Click around the area · double-click or Enter to finish",
+  "m-count": "Click each item to count it",
   highlight: "Drag across text · drag a box on scans",
   underline: "Drag across text",
   strikeout: "Drag across text",
@@ -862,4 +903,11 @@ registerSW({
   onOfflineReady() {
     toast("ScottPDF is ready to work offline.");
   },
+});
+
+$("scale-btn").addEventListener("click", async () => {
+  if (!state.info) return;
+  const page = viewer.currentPage;
+  const res = await chooseScale(state.info.scales[page], null);
+  if (res) await setScale(page, res);
 });

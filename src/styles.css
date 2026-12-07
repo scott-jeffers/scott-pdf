@@ -1693,3 +1693,10 @@ textarea.ff {
   margin-top: 12px;
   font-size: 13px;
 }
+
+.measure-readout {
+  font: 600 11px ui-sans-serif, system-ui, sans-serif;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+}

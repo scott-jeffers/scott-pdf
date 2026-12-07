@@ -91,9 +91,17 @@ function describe(d: mupdf.PDFDocument): DocumentInfo {
     // A broken outline should never stop a document from opening.
   }
   const metadata = readMetadata(d);
+  const scales = [];
+  for (let i = 0; i < pageCount; i++) {
+    const sc = d.findPage(i).get("SPDFScale");
+    scales.push(
+      sc.isArray() && sc.length >= 3 ? { unitsPerPoint: sc.get(0).asNumber(), unit: sc.get(1).asString(), label: sc.get(2).asString() } : null,
+    );
+  }
   return {
     pageCount,
     pages,
+    scales,
     title: metadata.title || null,
     author: metadata.author || null,
     metadata,

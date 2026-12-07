@@ -10,7 +10,8 @@ import type { Viewer } from "./viewer";
 export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
-  | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig";
+  | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig"
+  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count";
 
 export interface Style {
   color: RGB;
@@ -25,6 +26,10 @@ export interface AnnotatorHost {
   edit(op: EditOp): Promise<(DocumentInfo & { createdId?: number }) | null>;
   /** Ask for a signature or initials image (PNG), or null if cancelled. */
   signature(kind: "signature" | "initials"): Promise<ArrayBuffer | null>;
+  /** Finish a measurement drawn on a page. */
+  measure(page: number, kind: "distance" | "perimeter" | "area" | "count" | "calibrate", points: Pt[], style: Style): Promise<void>;
+  /** Live reading while drawing a measurement. */
+  measureLabel(page: number, kind: "distance" | "perimeter" | "area", points: Pt[]): string;
   author(): string;
   onChange(): void;
   onToolChange(tool: ToolId, style: Style): void;
@@ -34,7 +39,7 @@ export interface AnnotatorHost {
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
-const ONE_SHOT = new Set<ToolId>(["note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig"]);
+const ONE_SHOT = new Set<ToolId>(["m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig"]);
 const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
   "field-text": "text",
   "field-check": "checkbox",
@@ -71,6 +76,11 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "field-radio": s({}),
     "field-combo": s({}),
     "field-sig": s({}),
+    "m-scale": s({ color: [0.85, 0.1, 0.6] }),
+    "m-distance": s({ color: [0.85, 0.1, 0.1], width: 1 }),
+    "m-perimeter": s({ color: [0.1, 0.45, 0.9], width: 1.5 }),
+    "m-area": s({ color: [0.1, 0.55, 0.3], width: 1.5 }),
+    "m-count": s({ color: [0.9, 0.3, 0.1] }),
   };
 })();
 
@@ -279,7 +289,11 @@ export class Annotator {
     const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
     if (!hit) return;
     e.preventDefault();
-    if (this.tool === "polygon" || this.tool === "polyline" || this.tool === "cloud") {
+    if (this.tool === "m-count") {
+      void this.host.measure(hit.page, "count", [[hit.x, hit.y]], this.style);
+      return;
+    }
+    if (this.tool === "polygon" || this.tool === "polyline" || this.tool === "cloud" || this.tool === "m-perimeter" || this.tool === "m-area") {
       // A second press in the same spot finishes the shape (double-click).
       const last = this.lastPolyDown;
       this.lastPolyDown = { t: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -383,6 +397,14 @@ export class Annotator {
       case "ink":
         g.svg.innerHTML = `<polyline points="${g.points.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${st.opacity}"/>`;
         break;
+      case "m-distance":
+      case "m-scale": {
+        const text = this.tool === "m-distance" ? this.host.measureLabel(g.page, "distance", [g.start, [ex, ey]]) : "";
+        g.svg.innerHTML =
+          `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}" stroke-dasharray="${this.tool === "m-scale" ? "4 2" : ""}"/>` +
+          (text ? `<text x="${ex + 6}" y="${ey - 6}" class="measure-readout" fill="${color}">${text}</text>` : "");
+        break;
+      }
       case "line":
       case "arrow":
         g.svg.innerHTML = `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}"/>` + (this.tool === "arrow" ? arrowHead(sx, sy, ex, ey, color, w) : "");
@@ -471,6 +493,11 @@ export class Annotator {
       return;
     }
     switch (this.tool) {
+      case "m-distance":
+      case "m-scale":
+        if (moved) await this.host.measure(g.page, this.tool === "m-scale" ? "calibrate" : "distance", [g.start, [ex, ey]], st);
+        if (this.tool === "m-scale") this.setTool("select");
+        break;
       case "ink":
         if (g.points.length > 1) await this.create(g.page, { type: "Ink", ink: [simplify(g.points, 0.4)], color: st.color, borderWidth: st.width, opacity: st.opacity });
         break;
@@ -561,8 +588,15 @@ export class Annotator {
     if (!this.poly) return;
     const st = this.style;
     const pts = [...this.poly.pts, cursor];
-    const closed = this.tool !== "polyline";
+    const closed = this.tool !== "polyline" && this.tool !== "m-perimeter";
+    const reading =
+      this.tool === "m-area" && pts.length > 2
+        ? this.host.measureLabel(this.poly.page, "area", pts)
+        : this.tool === "m-perimeter" && pts.length > 1
+          ? this.host.measureLabel(this.poly.page, "perimeter", pts)
+          : "";
     this.poly.svg.innerHTML =
+      (reading ? `<text x="${cursor[0] + 8}" y="${cursor[1] - 8}" class="measure-readout" fill="${css(st.color)}">${reading}</text>` : "") +
       `<polyline points="${pts.map((p) => p.join(",")).join(" ")}${closed && pts.length > 2 ? " " + pts[0].join(",") : ""}" fill="none" stroke="${css(st.color)}" stroke-width="${Math.max(st.width, 0.75)}" stroke-dasharray="${this.tool === "cloud" ? "3 2" : ""}"/>` +
       this.poly.pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${css(st.color)}"/>`).join("");
   }
@@ -573,8 +607,12 @@ export class Annotator {
     this.poly = null;
     poly.svg.remove();
     const st = this.style;
-    const closed = this.tool !== "polyline";
+    const closed = this.tool !== "polyline" && this.tool !== "m-perimeter";
     if (!commit || poly.pts.length < (closed ? 3 : 2)) return;
+    if (this.tool === "m-perimeter" || this.tool === "m-area") {
+      void this.host.measure(poly.page, this.tool === "m-area" ? "area" : "perimeter", poly.pts, st);
+      return;
+    }
     void this.create(poly.page, {
       type: closed ? "Polygon" : "PolyLine",
       vertices: poly.pts,

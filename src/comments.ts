@@ -142,7 +142,7 @@ export class CommentsPanel {
     text.textContent = a.contents;
     if (!a.contents) text.remove();
     const rep = el.querySelector(".cm-replies")!;
-    for (const r of replies.filter((r) => r.contents)) {
+    for (const r of replies.filter((r) => r.contents && r.type === "Text")) {
       const p = document.createElement("p");
       p.className = "cm-reply";
       const b = document.createElement("b");

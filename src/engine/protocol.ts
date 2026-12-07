@@ -57,9 +57,18 @@ export interface History {
   dirty: boolean;
 }
 
+/** A drawing scale: real-world units per PDF point. */
+export interface PageScale {
+  unitsPerPoint: number;
+  unit: string;
+  label: string;
+}
+
 export interface DocumentInfo {
   pageCount: number;
   pages: PageSize[];
+  /** Measurement scale per page (null = not calibrated). */
+  scales: (PageScale | null)[];
   title: string | null;
   author: string | null;
   metadata: Metadata;
@@ -189,7 +198,9 @@ export type EditOp =
   | { op: "form-reset" }
   | { op: "redact-mark"; search: RedactSearch }
   | { op: "redact-apply"; blackBoxes: boolean }
-  | { op: "sanitize"; options: SanitizeOptions };
+  | { op: "sanitize"; options: SanitizeOptions }
+  | { op: "set-scale"; pages: number[]; scale: PageScale | null }
+  | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "count"; points: Pt[]; label: string; color: RGB; width: number; author?: string };
 
 export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "signature" | "button";
 

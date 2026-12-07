@@ -87,6 +87,22 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       lastCount = applyRedactions(doc, op.blackBoxes);
       if (!lastCount) throw new Error("There are no marked redactions to apply.");
       return "Apply redactions";
+    case "set-scale":
+      for (const i of op.pages) {
+        const page = pageObject(doc, i);
+        if (!op.scale) page.delete("SPDFScale");
+        else {
+          const arr = doc.newArray();
+          arr.push(op.scale.unitsPerPoint);
+          arr.push(doc.newString(op.scale.unit));
+          arr.push(doc.newString(op.scale.label));
+          page.put("SPDFScale", arr);
+        }
+      }
+      return op.scale ? "Set scale" : "Remove scale";
+    case "measure":
+      lastCreatedId = addMeasurement(doc, op);
+      return op.kind === "count" ? "Count" : `Measure ${op.kind}`;
     case "sanitize":
       lastCount = sanitize(doc, op.options).length;
       return "Sanitize document";
@@ -527,4 +543,67 @@ function randomPassword(): string {
 function escapeOpt(s: string): string {
   if (/[,=]/.test(s)) throw new Error("Passwords can't contain commas or equals signs yet.");
   return s;
+}
+
+// ---- Measurements -------------------------------------------------------------
+
+function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measure" }>): number {
+  const page = doc.loadPage(op.page);
+  const [ox, oy] = page.getBounds();
+  const abs = (p: [number, number]): mupdf.Point => [p[0] + ox, p[1] + oy];
+  const stamp = (a: mupdf.PDFAnnotation) => {
+    if (op.author) a.setAuthor(op.author);
+    a.setCreationDate(new Date());
+    a.setModificationDate(new Date());
+    a.getObject().put("Subj", doc.newString("Measurement"));
+  };
+  let main: mupdf.PDFAnnotation;
+  if (op.kind === "distance") {
+    main = page.createAnnotation("Line");
+    main.setLine(abs(op.points[0]), abs(op.points[1]));
+    main.setLineEndingStyles("Butt", "Butt");
+    main.getObject().put("Cap", true);
+    main.getObject().put("IT", doc.newName("LineDimension"));
+  } else if (op.kind === "count") {
+    main = page.createAnnotation("Circle");
+    const [x, y] = abs(op.points[0]);
+    main.setRect([x - 5, y - 5, x + 5, y + 5]);
+    main.setInteriorColor(op.color);
+  } else {
+    main = page.createAnnotation(op.kind === "area" ? "Polygon" : "PolyLine");
+    main.setVertices(op.points.map(abs));
+    main.getObject().put("IT", doc.newName(op.kind === "area" ? "PolygonDimension" : "PolyLineDimension"));
+    if (op.kind === "area") {
+      main.setInteriorColor(op.color.map((c) => 0.75 + c * 0.25) as [number, number, number]);
+      main.setOpacity(0.55);
+    }
+  }
+  main.setColor(op.color);
+  if (op.kind !== "count") main.setBorderWidth(op.width);
+  main.setContents(op.label);
+  stamp(main);
+  main.update();
+  const mainRef = main.getObject();
+
+  // Perimeters and areas get a text label at their centre.
+  if (op.kind === "area" || op.kind === "perimeter") {
+    const pts = op.kind === "area" ? op.points : [op.points[Math.floor((op.points.length - 1) / 2)], op.points[Math.ceil((op.points.length - 1) / 2)]];
+    const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+    const cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const size = 10;
+    const w = Math.max(40, op.label.length * size * 0.55 + 8);
+    const label = page.createAnnotation("FreeText");
+    label.setRect([cx + ox - w / 2, cy + oy - size, cx + ox + w / 2, cy + oy + size * 0.6]);
+    label.setContents(op.label);
+    label.setDefaultAppearance("Helv", size, op.color);
+    label.setBorderWidth(0);
+    label.getObject().put("IRT", mainRef);
+    label.getObject().put("Subj", doc.newString("Measurement label"));
+    stamp(label);
+    label.update();
+  }
+  page.update();
+  const id = mainRef.isIndirect() ? mainRef.asIndirect() : -1;
+  page.destroy();
+  return id;
 }
