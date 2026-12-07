@@ -16,7 +16,8 @@ import type {
   SearchHit,
   TextLine,
 } from "./protocol";
-import { applyEdit, imagesToPdf, readMetadata, saveOptionString, type EncryptionState } from "./edit";
+import { applyEdit, imagesToPdf, lastCreatedId, readMetadata, saveOptionString, type EncryptionState } from "./edit";
+import { exportAnnots, readAnnots, textQuads } from "./annots";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -144,7 +145,7 @@ function unlock({ password }: EngineCalls["unlock"]["args"]): OpenResult {
   return adopt(d);
 }
 
-function edit(op: EngineCalls["edit"]["args"]): DocumentInfo {
+function edit(op: EngineCalls["edit"]["args"]): EngineCalls["edit"]["result"] {
   const d = requireDoc();
   d.beginOperation(op.op);
   try {
@@ -156,7 +157,7 @@ function edit(op: EngineCalls["edit"]["args"]): DocumentInfo {
     d.abandonOperation();
     throw err;
   }
-  return describe(d);
+  return { ...describe(d), createdId: lastCreatedId };
 }
 
 function renameLastStep(label: string): void {
@@ -334,6 +335,16 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   save,
   extract,
   "export-images": exportImages,
+  annots: ({ page }) => readAnnots(requireDoc(), page),
+  "all-annots": () => {
+    const d = requireDoc();
+    const n = d.countPages();
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(...readAnnots(d, i));
+    return out;
+  },
+  "text-quads": ({ page, from, to }) => textQuads(requireDoc(), page, from, to),
+  "export-annots": () => exportAnnots(requireDoc()),
   close: () => {
     closeDocument();
     return null;

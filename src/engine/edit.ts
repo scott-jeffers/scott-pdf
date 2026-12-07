@@ -3,6 +3,7 @@
 
 import * as mupdf from "mupdf";
 import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
+import { addAnnot, deleteAnnots, importAnnot, updateAnnot } from "./annots";
 
 type Rect = [number, number, number, number];
 
@@ -44,8 +45,38 @@ function rectArray(doc: mupdf.PDFDocument, r: Rect): mupdf.PDFObject {
 
 // ---- Operations -------------------------------------------------------------
 
+/** The id of the annotation the last "annot-add" created. */
+export let lastCreatedId: number | undefined;
+
+const ANNOT_NAMES: Record<string, string> = {
+  Text: "note", FreeText: "text box", Line: "line", Square: "rectangle", Circle: "ellipse", Polygon: "polygon",
+  PolyLine: "polyline", Highlight: "highlight", Underline: "underline", StrikeOut: "strikeout", Squiggly: "squiggly underline",
+  Ink: "drawing", Stamp: "stamp",
+};
+
 export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
+  lastCreatedId = undefined;
   switch (op.op) {
+    case "annot-add": {
+      lastCreatedId = addAnnot(doc, op.page, op.spec);
+      return op.spec.replyTo ? "Add reply" : `Add ${ANNOT_NAMES[op.spec.type] ?? "markup"}`;
+    }
+    case "annot-update": {
+      updateAnnot(doc, op.page, op.id, op.spec, op.move);
+      return op.move ? "Move markup" : "Edit markup";
+    }
+    case "annot-delete": {
+      deleteAnnots(doc, op.items);
+      return op.items.length > 1 ? `Delete ${op.items.length} markups` : "Delete markup";
+    }
+    case "annot-import": {
+      for (const item of op.items) importAnnot(doc, item);
+      return "Import comments";
+    }
+    case "flatten": {
+      doc.bake(op.annotations, op.forms);
+      return "Flatten";
+    }
     case "rotate": {
       for (const i of op.pages) {
         const page = pageObject(doc, i);

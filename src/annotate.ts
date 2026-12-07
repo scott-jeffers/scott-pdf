@@ -1,0 +1,659 @@
+// Markup: drawing, selecting, moving and editing annotations on the pages.
+// Everything is saved as standard PDF annotations, so other PDF apps show it.
+
+import type { Engine } from "./engine/client";
+import type { AnnotData, AnnotSpec, DocumentInfo, EditOp, Pt, RGB } from "./engine/protocol";
+import { openForm } from "./dialog";
+import type { Viewer } from "./viewer";
+
+export type ToolId =
+  | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
+  | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp";
+
+export interface Style {
+  color: RGB;
+  fill: RGB | null;
+  opacity: number;
+  width: number;
+  fontSize: number;
+  stamp: string;
+}
+
+export interface AnnotatorHost {
+  edit(op: EditOp): Promise<(DocumentInfo & { createdId?: number }) | null>;
+  author(): string;
+  onChange(): void;
+  onToolChange(tool: ToolId, style: Style): void;
+  onSelect(a: AnnotData | null): void;
+}
+
+const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
+const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
+/** Tools that switch back to Select after placing one item. */
+const ONE_SHOT = new Set<ToolId>(["note", "text", "stamp"]);
+
+const DEFAULTS: Record<ToolId, Style> = (() => {
+  const base: Style = { color: [0.86, 0.15, 0.15], fill: null, opacity: 1, width: 2, fontSize: 14, stamp: "Approved" };
+  const s = (o: Partial<Style>): Style => ({ ...base, ...o });
+  return {
+    select: s({}),
+    highlight: s({ color: [1, 0.85, 0.1] }),
+    underline: s({ color: [0.1, 0.45, 0.9] }),
+    strikeout: s({ color: [0.86, 0.15, 0.15] }),
+    squiggly: s({ color: [0.1, 0.6, 0.3] }),
+    note: s({ color: [1, 0.8, 0.1] }),
+    text: s({ color: [0.1, 0.1, 0.1], width: 0 }),
+    line: s({}),
+    arrow: s({}),
+    rect: s({}),
+    ellipse: s({}),
+    polygon: s({}),
+    polyline: s({}),
+    cloud: s({}),
+    ink: s({ color: [0.1, 0.3, 0.85] }),
+    stamp: s({ color: [0.1, 0.5, 0.2] }),
+  };
+})();
+
+const SVG = "http://www.w3.org/2000/svg";
+
+export class Annotator {
+  tool: ToolId = "select";
+  private styles: Record<ToolId, Style> = loadStyles();
+  private annots = new Map<number, AnnotData[]>();
+  private layers = new Map<number, HTMLElement>();
+  private selected: { page: number; id: number } | null = null;
+  private gesture: Gesture | null = null;
+  private poly: { page: number; pts: Pt[]; svg: SVGSVGElement } | null = null;
+
+  constructor(
+    private engine: Engine,
+    private viewer: Viewer,
+    private pagesEl: HTMLElement,
+    private host: AnnotatorHost,
+  ) {
+    pagesEl.addEventListener("pointerdown", (e) => this.onPointerDown(e));
+    pagesEl.addEventListener("dblclick", (e) => this.onDoubleClick(e));
+    window.addEventListener("keydown", (e) => this.onKey(e), true);
+  }
+
+  get style(): Style {
+    return this.styles[this.tool];
+  }
+
+  get selection(): AnnotData | null {
+    if (!this.selected) return null;
+    return this.annots.get(this.selected.page)?.find((a) => a.id === this.selected!.id) ?? null;
+  }
+
+  setTool(tool: ToolId): void {
+    this.finishPoly(false);
+    this.tool = tool;
+    this.pagesEl.classList.toggle("drawing", tool !== "select");
+    this.pagesEl.dataset.tool = tool;
+    if (tool !== "select") this.select(null);
+    this.host.onToolChange(tool, this.style);
+  }
+
+  /** Change the style of the current tool, and of the selected markup if any. */
+  async setStyle(patch: Partial<Style>): Promise<void> {
+    const sel = this.selection;
+    if (sel && this.tool === "select") {
+      const spec: Partial<AnnotSpec> = {};
+      if (patch.color) {
+        if (sel.type === "FreeText") spec.textColor = patch.color;
+        else spec.color = patch.color;
+      }
+      if (patch.fill !== undefined) spec.interior = patch.fill;
+      if (patch.opacity !== undefined) spec.opacity = patch.opacity;
+      if (patch.width !== undefined) spec.borderWidth = patch.width;
+      if (patch.fontSize !== undefined) spec.fontSize = patch.fontSize;
+      if (Object.keys(spec).length) await this.host.edit({ op: "annot-update", page: sel.page, id: sel.id, spec });
+      return;
+    }
+    Object.assign(this.styles[this.tool], patch);
+    saveStyles(this.styles);
+  }
+
+  // ---- Layers ---------------------------------------------------------------
+
+  async pageShown(page: number, layer: HTMLElement): Promise<void> {
+    this.layers.set(page, layer);
+    await this.load(page);
+  }
+
+  pageHidden(page: number, layer: HTMLElement): void {
+    this.layers.delete(page);
+    this.annots.delete(page);
+    layer.replaceChildren();
+  }
+
+  /** Re-read annotations for pages on screen (after an edit, undo, redo). */
+  async reload(pages?: number[]): Promise<void> {
+    const list = pages ?? [...this.layers.keys()];
+    await Promise.all(list.filter((p) => this.layers.has(p)).map((p) => this.load(p)));
+    if (this.selected && !this.selection) this.select(null);
+    else this.host.onSelect(this.selection);
+  }
+
+  reset(): void {
+    this.annots.clear();
+    this.layers.clear();
+    this.selected = null;
+    this.finishPoly(false);
+    this.host.onSelect(null);
+  }
+
+  private async load(page: number): Promise<void> {
+    let list: AnnotData[];
+    try {
+      list = await this.engine.call("annots", { page });
+    } catch {
+      return;
+    }
+    const layer = this.layers.get(page);
+    if (!layer) return;
+    this.annots.set(page, list);
+    this.renderBoxes(page);
+  }
+
+  private renderBoxes(page: number): void {
+    const layer = this.layers.get(page);
+    if (!layer) return;
+    const frag = document.createDocumentFragment();
+    for (const a of this.annots.get(page) ?? []) {
+      if (a.replyTo !== null || !a.editable) continue;
+      const box = document.createElement("div");
+      box.className = "annot-box";
+      box.dataset.id = String(a.id);
+      box.dataset.page = String(page);
+      const pad = 2;
+      box.style.left = `${a.rect.x - pad}px`;
+      box.style.top = `${a.rect.y - pad}px`;
+      box.style.width = `${a.rect.width + pad * 2}px`;
+      box.style.height = `${a.rect.height + pad * 2}px`;
+      box.title = [a.author, a.contents].filter(Boolean).join(": ") || typeName(a.type);
+      if (this.selected?.page === page && this.selected.id === a.id) {
+        box.classList.add("selected");
+        if (RECT_TYPES.has(a.type)) {
+          for (const corner of ["nw", "ne", "sw", "se"]) {
+            const h = document.createElement("span");
+            h.className = `annot-handle ${corner}`;
+            h.dataset.corner = corner;
+            box.append(h);
+          }
+        }
+      }
+      frag.append(box);
+    }
+    layer.replaceChildren(frag);
+  }
+
+  select(target: { page: number; id: number } | null): void {
+    const prev = this.selected?.page;
+    this.selected = target;
+    if (prev !== undefined) this.renderBoxes(prev);
+    if (target && target.page !== prev) this.renderBoxes(target.page);
+    this.host.onSelect(this.selection);
+  }
+
+  /** Select a markup that may be on a page not yet on screen. */
+  async reveal(page: number, id: number): Promise<void> {
+    this.setTool("select");
+    this.viewer.goTo(page);
+    const a = (this.annots.get(page) ?? (await this.engine.call("annots", { page }))).find((x) => x.id === id);
+    if (a) {
+      const scroller = this.pagesEl.parentElement!;
+      const pageEl = this.pagesEl.querySelector<HTMLElement>(`.page[data-index="${page}"]`)!;
+      scroller.scrollTop = pageEl.offsetTop + a.rect.y * this.viewer.scale - scroller.clientHeight / 3;
+    }
+    this.selected = { page, id };
+    this.renderBoxes(page);
+    this.host.onSelect(this.selection);
+  }
+
+  async deleteSelected(): Promise<void> {
+    const sel = this.selected;
+    if (!sel) return;
+    this.select(null);
+    await this.host.edit({ op: "annot-delete", items: [sel] });
+  }
+
+  async editContents(a: AnnotData): Promise<void> {
+    const v = await openForm({
+      title: a.type === "FreeText" ? "Edit text" : "Comment",
+      fields: [{ kind: "textarea", key: "contents", label: a.type === "FreeText" ? "Text" : "Comment", value: a.contents, rows: 5 }],
+      submitLabel: "Save",
+    });
+    if (v) await this.host.edit({ op: "annot-update", page: a.page, id: a.id, spec: { contents: String(v.contents) } });
+  }
+
+  // ---- Pointer handling -----------------------------------------------------
+
+  private onPointerDown(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (this.tool === "select") {
+      const box = target.closest<HTMLElement>(".annot-box");
+      if (!box) {
+        if (this.selected) this.select(null);
+        return;
+      }
+      e.preventDefault();
+      const page = Number(box.dataset.page);
+      const id = Number(box.dataset.id);
+      if (this.selected?.id !== id || this.selected.page !== page) this.select({ page, id });
+      const corner = target.dataset.corner;
+      const selBox = this.pagesEl.querySelector<HTMLElement>(`.annot-box[data-id="${id}"][data-page="${page}"]`)!;
+      this.track(e, page, corner ? "resize" : "move", selBox, corner);
+      return;
+    }
+    const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
+    if (!hit) return;
+    e.preventDefault();
+    if (this.tool === "polygon" || this.tool === "polyline" || this.tool === "cloud") {
+      this.addPolyPoint(hit.page, [hit.x, hit.y]);
+      return;
+    }
+    if (this.tool === "note") {
+      void this.create(hit.page, { type: "Text", rect: { x: hit.x - 10, y: hit.y - 10, width: 20, height: 20 }, icon: "Comment" }, true);
+      return;
+    }
+    this.track(e, hit.page, "draw");
+  }
+
+  /** Follow a drag on one page: drawing a new markup, moving or resizing one. */
+  private track(e: PointerEvent, page: number, mode: "draw" | "move" | "resize", box?: HTMLElement, corner?: string): void {
+    const layer = this.viewer.pageLayer(page);
+    if (!layer) return;
+    const start = this.viewer.pointOnPage(page, e.clientX, e.clientY);
+    const svg = document.createElementNS(SVG, "svg");
+    svg.classList.add("draw-preview");
+    const size = this.viewer.document!.pages[page];
+    svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
+    svg.style.width = `${size.width}px`;
+    svg.style.height = `${size.height}px`;
+    layer.append(svg);
+    const g: Gesture = { page, mode, start: [start.x, start.y], points: [[start.x, start.y]], svg, box, corner, quads: [], pending: false };
+    this.gesture = g;
+    this.pagesEl.setPointerCapture(e.pointerId);
+
+    const move = (ev: PointerEvent) => {
+      const events = typeof ev.getCoalescedEvents === "function" ? ev.getCoalescedEvents() : [ev];
+      for (const ce of events.length ? events : [ev]) {
+        const p = this.viewer.pointOnPage(page, ce.clientX, ce.clientY);
+        g.points.push([clamp(p.x, 0, size.width), clamp(p.y, 0, size.height)]);
+      }
+      this.preview(g);
+    };
+    const up = async (ev: PointerEvent) => {
+      this.pagesEl.removeEventListener("pointermove", move);
+      this.pagesEl.removeEventListener("pointerup", up);
+      this.pagesEl.removeEventListener("pointercancel", up);
+      try {
+        this.pagesEl.releasePointerCapture(ev.pointerId);
+      } catch {
+        /* already released */
+      }
+      this.gesture = null;
+      if (ev.type === "pointercancel") {
+        svg.remove();
+        if (box) box.style.transform = "";
+        return;
+      }
+      await this.finish(g);
+      svg.remove();
+    };
+    this.pagesEl.addEventListener("pointermove", move);
+    this.pagesEl.addEventListener("pointerup", up);
+    this.pagesEl.addEventListener("pointercancel", up);
+  }
+
+  private preview(g: Gesture): void {
+    const [sx, sy] = g.start;
+    const [ex, ey] = g.points[g.points.length - 1];
+    const st = this.style;
+    const color = css(st.color);
+    const w = Math.max(st.width, 0.75);
+    if (g.mode === "move" && g.box) {
+      g.box.style.transform = `translate(${ex - sx}px, ${ey - sy}px)`;
+      return;
+    }
+    if (g.mode === "resize" && g.box) {
+      const r = this.resizedRect(g);
+      if (r) {
+        g.box.style.left = `${r.x - 2}px`;
+        g.box.style.top = `${r.y - 2}px`;
+        g.box.style.width = `${r.width + 4}px`;
+        g.box.style.height = `${r.height + 4}px`;
+      }
+      return;
+    }
+    const markup = MARKUP[this.tool];
+    if (markup) {
+      if (g.pending) return;
+      g.pending = true;
+      void this.engine.call("text-quads", { page: g.page, from: g.start, to: [ex, ey] }).then((quads) => {
+        g.pending = false;
+        g.quads = quads;
+        if (this.gesture !== g) return;
+        if (quads.length) g.svg.innerHTML = quads.map((q) => quadRect(q, `fill="${color}" fill-opacity="0.35"`)).join("");
+        else if (this.tool === "highlight") g.svg.innerHTML = rectEl(sx, sy, ex, ey, `fill="${color}" fill-opacity="0.35"`);
+        else g.svg.innerHTML = "";
+      });
+      return;
+    }
+    switch (this.tool) {
+      case "ink":
+        g.svg.innerHTML = `<polyline points="${g.points.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${st.opacity}"/>`;
+        break;
+      case "line":
+      case "arrow":
+        g.svg.innerHTML = `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}"/>` + (this.tool === "arrow" ? arrowHead(sx, sy, ex, ey, color, w) : "");
+        break;
+      case "ellipse":
+        g.svg.innerHTML = `<ellipse cx="${(sx + ex) / 2}" cy="${(sy + ey) / 2}" rx="${Math.abs(ex - sx) / 2}" ry="${Math.abs(ey - sy) / 2}" fill="${st.fill ? css(st.fill) : "none"}" stroke="${color}" stroke-width="${w}"/>`;
+        break;
+      default:
+        g.svg.innerHTML = rectEl(sx, sy, ex, ey, `fill="${st.fill && this.tool === "rect" ? css(st.fill) : "none"}" stroke="${color}" stroke-width="${w}" stroke-dasharray="${this.tool === "rect" ? "" : "4 3"}"`);
+    }
+  }
+
+  private resizedRect(g: Gesture): AnnotData["rect"] | null {
+    const a = this.selection;
+    if (!a) return null;
+    const [sx, sy] = g.start;
+    const [ex, ey] = g.points[g.points.length - 1];
+    const dx = ex - sx;
+    const dy = ey - sy;
+    let { x, y, width, height } = a.rect;
+    if (g.corner?.includes("w")) {
+      x += dx;
+      width -= dx;
+    } else width += dx;
+    if (g.corner?.includes("n")) {
+      y += dy;
+      height -= dy;
+    } else height += dy;
+    if (width < 4) width = 4;
+    if (height < 4) height = 4;
+    return { x, y, width, height };
+  }
+
+  private async finish(g: Gesture): Promise<void> {
+    const [sx, sy] = g.start;
+    const [ex, ey] = g.points[g.points.length - 1];
+    const moved = Math.hypot(ex - sx, ey - sy) > 2;
+    const sel = this.selection;
+    if (g.mode === "move") {
+      if (moved && sel) await this.host.edit({ op: "annot-update", page: g.page, id: sel.id, spec: {}, move: { dx: ex - sx, dy: ey - sy } });
+      else if (g.box) g.box.style.transform = "";
+      return;
+    }
+    if (g.mode === "resize") {
+      const r = this.resizedRect(g);
+      if (moved && sel && r) await this.host.edit({ op: "annot-update", page: g.page, id: sel.id, spec: { rect: r } });
+      return;
+    }
+    const st = this.style;
+    const box = { x: Math.min(sx, ex), y: Math.min(sy, ey), width: Math.abs(ex - sx), height: Math.abs(ey - sy) };
+    const markup = MARKUP[this.tool];
+    if (markup) {
+      let quads = await this.engine.call("text-quads", { page: g.page, from: g.start, to: [ex, ey] });
+      if (!quads.length && this.tool === "highlight" && box.width > 3 && box.height > 3) {
+        const { x, y, width: w, height: h } = box;
+        quads = [[x, y, x + w, y, x, y + h, x + w, y + h]]; // area highlight, e.g. on a scan
+      }
+      if (!quads.length) return;
+      await this.create(g.page, { type: markup, quads, color: st.color, opacity: st.opacity });
+      return;
+    }
+    switch (this.tool) {
+      case "ink":
+        if (g.points.length > 1) await this.create(g.page, { type: "Ink", ink: [simplify(g.points, 0.4)], color: st.color, borderWidth: st.width, opacity: st.opacity });
+        break;
+      case "line":
+      case "arrow":
+        if (moved)
+          await this.create(g.page, {
+            type: "Line",
+            line: [g.start, [ex, ey]],
+            lineEnds: ["None", this.tool === "arrow" ? "OpenArrow" : "None"],
+            color: st.color,
+            borderWidth: st.width,
+            opacity: st.opacity,
+          });
+        break;
+      case "rect":
+      case "ellipse": {
+        const r = moved ? box : { x: sx - 50, y: sy - 30, width: 100, height: 60 };
+        await this.create(g.page, { type: this.tool === "rect" ? "Square" : "Circle", rect: r, color: st.color, interior: st.fill, borderWidth: st.width, opacity: st.opacity });
+        break;
+      }
+      case "text": {
+        const r = moved && box.width > 20 ? box : { x: sx, y: sy, width: 200, height: Math.round(st.fontSize * 2.2) };
+        const v = await openForm({ title: "Add text", fields: [{ kind: "textarea", key: "text", label: "Text", rows: 3 }], submitLabel: "Add" });
+        if (!v || !String(v.text).trim()) return;
+        const lines = String(v.text).split("\n");
+        r.height = Math.max(r.height, Math.round(lines.length * st.fontSize * 1.3 + 8));
+        await this.create(g.page, { type: "FreeText", rect: r, contents: String(v.text), fontSize: st.fontSize, textColor: st.color, opacity: st.opacity });
+        break;
+      }
+      case "stamp": {
+        const r = moved && box.width > 20 ? box : { x: sx - 80, y: sy - 25, width: 160, height: 50 };
+        if (st.stamp === "image") {
+          const image = await pickImage();
+          if (!image) return;
+          await this.create(g.page, { type: "Stamp", rect: r, image, opacity: st.opacity });
+        } else {
+          await this.create(g.page, { type: "Stamp", rect: r, icon: st.stamp, color: st.color, opacity: st.opacity });
+        }
+        break;
+      }
+    }
+  }
+
+  private async create(page: number, spec: AnnotSpec, editAfter = false): Promise<void> {
+    const author = this.host.author();
+    const info = await this.host.edit({ op: "annot-add", page, spec: { ...spec, author: author || undefined } });
+    const id = info?.createdId;
+    const oneShot = ONE_SHOT.has(this.tool);
+    if (oneShot) this.setTool("select");
+    if (id !== undefined && (oneShot || editAfter)) {
+      await this.reload([page]);
+      this.select({ page, id });
+      const a = this.selection;
+      if (editAfter && a) await this.editContents(a);
+    }
+  }
+
+  // ---- Polygons -------------------------------------------------------------
+
+  private addPolyPoint(page: number, pt: Pt): void {
+    if (this.poly && this.poly.page !== page) this.finishPoly(false);
+    if (!this.poly) {
+      const layer = this.viewer.pageLayer(page);
+      if (!layer) return;
+      const svg = document.createElementNS(SVG, "svg");
+      svg.classList.add("draw-preview");
+      const size = this.viewer.document!.pages[page];
+      svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
+      svg.style.width = `${size.width}px`;
+      svg.style.height = `${size.height}px`;
+      layer.append(svg);
+      this.poly = { page, pts: [], svg };
+      const onMove = (e: PointerEvent) => {
+        if (!this.poly) return this.pagesEl.removeEventListener("pointermove", onMove);
+        const p = this.viewer.pointOnPage(page, e.clientX, e.clientY);
+        this.drawPoly([p.x, p.y]);
+      };
+      this.pagesEl.addEventListener("pointermove", onMove);
+    }
+    const last = this.poly.pts[this.poly.pts.length - 1];
+    if (last && Math.hypot(last[0] - pt[0], last[1] - pt[1]) < 1) return;
+    this.poly.pts.push(pt);
+    this.drawPoly(pt);
+  }
+
+  private drawPoly(cursor: Pt): void {
+    if (!this.poly) return;
+    const st = this.style;
+    const pts = [...this.poly.pts, cursor];
+    const closed = this.tool !== "polyline";
+    this.poly.svg.innerHTML =
+      `<polyline points="${pts.map((p) => p.join(",")).join(" ")}${closed && pts.length > 2 ? " " + pts[0].join(",") : ""}" fill="none" stroke="${css(st.color)}" stroke-width="${Math.max(st.width, 0.75)}" stroke-dasharray="${this.tool === "cloud" ? "3 2" : ""}"/>` +
+      this.poly.pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${css(st.color)}"/>`).join("");
+  }
+
+  private finishPoly(commit: boolean): void {
+    const poly = this.poly;
+    if (!poly) return;
+    this.poly = null;
+    poly.svg.remove();
+    const st = this.style;
+    const closed = this.tool !== "polyline";
+    if (!commit || poly.pts.length < (closed ? 3 : 2)) return;
+    void this.create(poly.page, {
+      type: closed ? "Polygon" : "PolyLine",
+      vertices: poly.pts,
+      color: st.color,
+      interior: closed ? st.fill : undefined,
+      borderWidth: st.width,
+      opacity: st.opacity,
+      cloudy: this.tool === "cloud",
+    });
+  }
+
+  private onDoubleClick(e: MouseEvent): void {
+    if (this.poly) {
+      e.preventDefault();
+      // The double-click's own clicks added a point; drop the duplicate.
+      this.poly.pts.pop();
+      this.finishPoly(true);
+      return;
+    }
+    if (this.tool !== "select") return;
+    const box = (e.target as HTMLElement).closest<HTMLElement>(".annot-box");
+    if (!box) return;
+    const a = this.annots.get(Number(box.dataset.page))?.find((x) => x.id === Number(box.dataset.id));
+    if (a) void this.editContents(a);
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (document.querySelector("dialog[open]")) return;
+    const t = e.target as HTMLElement;
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+    if (this.poly && e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      this.finishPoly(true);
+    } else if (e.key === "Escape" && (this.poly || this.tool !== "select" || this.selected)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.poly) this.finishPoly(false);
+      else if (this.selected) this.select(null);
+      else this.setTool("select");
+    } else if ((e.key === "Delete" || e.key === "Backspace") && this.selected && !document.body.classList.contains("organizing")) {
+      e.preventDefault();
+      e.stopPropagation();
+      void this.deleteSelected();
+    }
+  }
+}
+
+interface Gesture {
+  page: number;
+  mode: "draw" | "move" | "resize";
+  start: Pt;
+  points: Pt[];
+  svg: SVGSVGElement;
+  box?: HTMLElement;
+  corner?: string;
+  quads: number[][];
+  pending: boolean;
+}
+
+// ---- Helpers ------------------------------------------------------------------
+
+export function typeName(type: string): string {
+  const names: Record<string, string> = {
+    Text: "Note", FreeText: "Text box", Line: "Line", Square: "Rectangle", Circle: "Ellipse", Polygon: "Polygon",
+    PolyLine: "Polyline", Highlight: "Highlight", Underline: "Underline", StrikeOut: "Strikeout", Squiggly: "Squiggly",
+    Ink: "Drawing", Stamp: "Stamp", Caret: "Insert text", FileAttachment: "Attachment", Redact: "Redaction",
+  };
+  return names[type] ?? type;
+}
+
+export function css(c: RGB): string {
+  return `rgb(${c.map((v) => Math.round(v * 255)).join(",")})`;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function rectEl(x0: number, y0: number, x1: number, y1: number, attrs: string): string {
+  return `<rect x="${Math.min(x0, x1)}" y="${Math.min(y0, y1)}" width="${Math.abs(x1 - x0)}" height="${Math.abs(y1 - y0)}" ${attrs}/>`;
+}
+
+function quadRect(q: number[], attrs: string): string {
+  const xs = [q[0], q[2], q[4], q[6]];
+  const ys = [q[1], q[3], q[5], q[7]];
+  return rectEl(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), attrs);
+}
+
+function arrowHead(sx: number, sy: number, ex: number, ey: number, color: string, w: number): string {
+  const a = Math.atan2(ey - sy, ex - sx);
+  const len = Math.max(8, w * 4);
+  const p1 = [ex - len * Math.cos(a - 0.45), ey - len * Math.sin(a - 0.45)];
+  const p2 = [ex - len * Math.cos(a + 0.45), ey - len * Math.sin(a + 0.45)];
+  return `<polyline points="${p1.join(",")} ${ex},${ey} ${p2.join(",")}" fill="none" stroke="${color}" stroke-width="${w}"/>`;
+}
+
+/** Drop points closer than `tol` to the line through their neighbours (Ramer–Douglas–Peucker). */
+function simplify(points: Pt[], tol: number): Pt[] {
+  if (points.length < 3) return points;
+  const [a, b] = [points[0], points[points.length - 1]];
+  let max = 0;
+  let idx = 0;
+  for (let i = 1; i < points.length - 1; i++) {
+    const p = points[i];
+    const d = Math.abs((b[1] - a[1]) * p[0] - (b[0] - a[0]) * p[1] + b[0] * a[1] - b[1] * a[0]) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1);
+    if (d > max) {
+      max = d;
+      idx = i;
+    }
+  }
+  if (max <= tol) return [a, b];
+  return [...simplify(points.slice(0, idx + 1), tol).slice(0, -1), ...simplify(points.slice(idx), tol)];
+}
+
+function pickImage(): Promise<ArrayBuffer | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.addEventListener("change", async () => resolve(input.files?.[0] ? await input.files[0].arrayBuffer() : null));
+    input.addEventListener("cancel", () => resolve(null));
+    input.click();
+  });
+}
+
+function loadStyles(): Record<ToolId, Style> {
+  const styles = structuredClone(DEFAULTS);
+  try {
+    const saved = JSON.parse(localStorage.getItem("scottpdf.styles") ?? "{}") as Partial<Record<ToolId, Partial<Style>>>;
+    for (const k of Object.keys(saved) as ToolId[]) if (styles[k]) Object.assign(styles[k], saved[k]);
+  } catch {
+    /* storage unavailable */
+  }
+  return styles;
+}
+
+function saveStyles(styles: Record<ToolId, Style>): void {
+  try {
+    localStorage.setItem("scottpdf.styles", JSON.stringify(styles));
+  } catch {
+    /* storage unavailable */
+  }
+}

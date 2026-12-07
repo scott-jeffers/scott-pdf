@@ -3,6 +3,7 @@
 
 export type Field =
   | { kind: "text" | "password"; key: string; label: string; value?: string; placeholder?: string; hint?: string; required?: boolean }
+  | { kind: "textarea"; key: string; label: string; value?: string; placeholder?: string; hint?: string; rows?: number }
   | { kind: "number"; key: string; label: string; value: number; min?: number; max?: number; step?: number; hint?: string; unit?: string }
   | { kind: "select"; key: string; label: string; value: string; options: [string, string][]; hint?: string }
   | { kind: "checkbox"; key: string; label: string; value: boolean; hint?: string }
@@ -70,7 +71,7 @@ export function openForm(opts: FormOptions): Promise<FormValues | null> {
 
   const read = (): FormValues => {
     const values: FormValues = {};
-    for (const el of form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]")) {
+    for (const el of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("[data-key]")) {
       const key = el.dataset.key!;
       if (el instanceof HTMLInputElement && el.type === "checkbox") values[key] = el.checked;
       else if (el instanceof HTMLInputElement && el.type === "file") values[key] = Array.from(el.files ?? []);
@@ -86,7 +87,7 @@ export function openForm(opts: FormOptions): Promise<FormValues | null> {
   changed();
 
   dialog.showModal();
-  (form.querySelector<HTMLElement>("input:not([type=checkbox]):not([type=hidden]), select") ?? submit).focus();
+  (form.querySelector<HTMLElement>("textarea, input:not([type=checkbox]):not([type=hidden]), select") ?? submit).focus();
 
   return new Promise((resolve) => {
     const finish = (v: FormValues | null) => {
@@ -145,8 +146,16 @@ function renderField(f: Field): HTMLElement {
   label.htmlFor = id;
   label.textContent = f.label;
 
-  let input: HTMLInputElement | HTMLSelectElement;
+  let input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   switch (f.kind) {
+    case "textarea": {
+      const t = document.createElement("textarea");
+      t.value = f.value ?? "";
+      t.rows = f.rows ?? 4;
+      if (f.placeholder) t.placeholder = f.placeholder;
+      input = t;
+      break;
+    }
     case "select": {
       const sel = document.createElement("select");
       for (const [value, text] of f.options) {

@@ -27,6 +27,7 @@ interface PageView {
   layer: HTMLDivElement;
   textLayer: HTMLDivElement;
   hitLayer: HTMLDivElement;
+  annotLayer: HTMLDivElement;
   textState: "none" | "loading" | "done";
   renderedScale: number;
   wantedScale: number;
@@ -48,6 +49,10 @@ export interface ViewerElements {
 export interface ViewerEvents {
   onPageChange(page: number, count: number): void;
   onZoomChange(zoom: number, mode: ZoomMode): void;
+  /** A page came near the screen; its annotation layer can be filled. */
+  onPageShown?(page: number, layer: HTMLElement): void;
+  /** A page went far off screen; its annotation layer can be emptied. */
+  onPageHidden?(page: number, layer: HTMLElement): void;
 }
 
 export class Viewer {
@@ -131,6 +136,63 @@ export class Viewer {
     this.hits.clear();
     this.activeHit = null;
     this.info = null;
+  }
+
+  /** CSS pixels per PDF point at the current zoom. */
+  get scale(): number {
+    return PT_TO_PX * this.zoom;
+  }
+
+  get document(): DocumentInfo | null {
+    return this.info;
+  }
+
+  /** Which page is under a screen point, and where on it (page-relative points). */
+  pageFromPoint(clientX: number, clientY: number, clamp = false): { page: number; x: number; y: number } | null {
+    const el = (document.elementFromPoint(clientX, clientY) as HTMLElement | null)?.closest<HTMLElement>(".page");
+    if (!el && !clamp) return null;
+    return el ? this.pointOnPage(Number(el.dataset.index), clientX, clientY) : null;
+  }
+
+  pointOnPage(page: number, clientX: number, clientY: number): { page: number; x: number; y: number } {
+    const r = this.pages[page].el.getBoundingClientRect();
+    const k = r.width / this.info!.pages[page].width;
+    return { page, x: (clientX - r.left) / k, y: (clientY - r.top) / k };
+  }
+
+  pageLayer(page: number): HTMLElement | null {
+    return this.pages[page]?.layer ?? null;
+  }
+
+  /**
+   * Redraw pages after their content changed (e.g. an annotation was added),
+   * keeping the old pixels on screen until the new ones are ready.
+   */
+  refresh(pages?: number[]): void {
+    const list = pages ?? this.pages.map((p) => p.index);
+    for (const i of list) {
+      const view = this.pages[i];
+      if (!view) continue;
+      view.wantedScale = 0;
+      view.renderedScale = 0;
+      const thumb = this.thumbs[i];
+      if (thumb?.rendered) {
+        const size = this.info!.pages[i];
+        const scale = (THUMB_WIDTH * (window.devicePixelRatio || 1)) / size.width;
+        this.engine
+          .requestRender(`t${i}`, i, scale, 10_000 + i)
+          .then((r) => draw(thumb.canvas, r.width, r.height, r.pixels))
+          .catch(ignoreCancel);
+      }
+    }
+    this.scheduleRender();
+  }
+
+  /** Replace document info without rebuilding (same pages, same sizes). */
+  update(info: DocumentInfo): void {
+    this.info = info;
+    this.els.outline.replaceChildren();
+    this.buildOutline(info.outline);
   }
 
   // ---- Zoom ---------------------------------------------------------------
@@ -268,10 +330,12 @@ export class Viewer {
       hitLayer.className = "hit-layer";
       const textLayer = document.createElement("div");
       textLayer.className = "text-layer";
-      layer.append(hitLayer, textLayer);
+      const annotLayer = document.createElement("div");
+      annotLayer.className = "annot-layer";
+      layer.append(hitLayer, textLayer, annotLayer);
       el.append(canvas, layer);
       frag.append(el);
-      const view: PageView = { index: i, el, canvas, layer, textLayer, hitLayer, textState: "none", renderedScale: 0, wantedScale: 0 };
+      const view: PageView = { index: i, el, canvas, layer, textLayer, hitLayer, annotLayer, textState: "none", renderedScale: 0, wantedScale: 0 };
       const hits = this.hits.get(i);
       if (hits) this.paintHits(view, hits);
       this.pages.push(view);
@@ -304,7 +368,10 @@ export class Viewer {
     if (!this.info) return;
     for (const view of this.pages) {
       if (this.visible.has(view.index)) {
-        if (view.textState === "none") this.loadText(view);
+        if (view.textState === "none") {
+          this.loadText(view);
+          this.events.onPageShown?.(view.index, view.annotLayer);
+        }
         const scale = this.targetScale(view.index);
         if (Math.abs(view.renderedScale - scale) < 0.001 || Math.abs(view.wantedScale - scale) < 0.001) continue;
         view.wantedScale = scale;
@@ -312,6 +379,7 @@ export class Viewer {
           .requestRender(`p${view.index}`, view.index, scale, Math.abs(view.index - this.current))
           .then((r) => {
             if (view.wantedScale !== scale || !this.visible.has(view.index)) return;
+            // Keep the old bitmap visible while a refreshed one is drawn.
             draw(view.canvas, r.width, r.height, r.pixels);
             view.renderedScale = scale;
             view.el.classList.add("rendered");
@@ -324,6 +392,7 @@ export class Viewer {
       } else if (view.renderedScale || view.wantedScale || view.textState === "done") {
         // Off screen: stop any pending work and free the bitmap and text.
         view.textLayer.replaceChildren();
+        if (view.textState !== "none") this.events.onPageHidden?.(view.index, view.annotLayer);
         view.textState = "none";
         this.engine.cancelRender(`p${view.index}`);
         view.canvas.width = 0;

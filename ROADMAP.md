@@ -2,7 +2,7 @@
 
 The target is a full professional PDF editor: everything people pay Adobe Acrobat Pro or Bluebeam for, free, in the browser, with no uploads. Phases are ordered by what people need most and what later work depends on. Every feature runs locally on the user's device unless marked otherwise.
 
-## Phase 0 — Foundation *(in progress)*
+## Phase 0 — Foundation
 
 - [x] MuPDF engine running in a Web Worker
 - [x] Open PDFs by button, drag-and-drop, or as the system's PDF app (installed PWA)
@@ -34,17 +34,19 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 
 ## Phase 2 — Annotation and markup
 
-- [ ] Highlight, underline, strikeout, squiggly (text-aware)
-- [ ] Sticky notes and comment threads with replies and status
-- [ ] Text boxes and callouts
-- [ ] Shapes: line, arrow, rectangle, ellipse, polygon, polyline, cloud
-- [ ] Freehand ink with pressure support (stylus)
-- [ ] Stamps: standard (Approved, Draft…) and custom image stamps
-- [ ] Markup properties panel: color, opacity, line width, fonts
-- [ ] Markups list: filter, sort, jump to, export to CSV
-- [ ] All markups saved as standard PDF annotations (open correctly in Acrobat, Preview, etc.)
-- [ ] Flatten annotations
-- [ ] Import and export annotations (XFDF)
+- [x] Highlight, underline, strikeout, squiggly (text-aware)
+- [x] Sticky notes and comment threads with replies and status
+- [x] Text boxes
+- [ ] Callouts (text box with leader line)
+- [x] Shapes: line, arrow, rectangle, ellipse, polygon, polyline, cloud
+- [x] Freehand ink (mouse, pen, touch)
+- [ ] Pressure-sensitive ink width
+- [x] Stamps: standard (Approved, Draft…) and custom image stamps
+- [x] Markup properties panel: color, opacity, line width, fonts
+- [x] Markups list: filter, sort, jump to, export to CSV
+- [x] All markups saved as standard PDF annotations (open correctly in Acrobat, Preview, etc.)
+- [x] Flatten annotations
+- [x] Import and export annotations (XFDF)
 - [x] Undo and redo for everything
 
 ## Phase 3 — Saving work and projects

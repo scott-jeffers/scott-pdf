@@ -12,7 +12,7 @@ export interface ToolContext {
   fileSize(): number;
   currentPage(): number;
   selection(): number[];
-  edit(op: EditOp): Promise<void>;
+  edit(op: EditOp): Promise<unknown>;
   /** Save the document to a new file the person picks or downloads. */
   saveCopy(opts: SaveOptions, name: string, markSaved: boolean): Promise<number | null>;
   insertFiles(at: number, files?: File[]): Promise<void>;
@@ -536,6 +536,27 @@ export const TOOLS: Tool[] = [
         margin: 36,
       });
       await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps: [s], label: "Add watermark" });
+    },
+  },
+
+  {
+    id: "flatten",
+    label: "Flatten markup",
+    group: "Add to pages",
+    icon: '<path d="M4 8l8-4 8 4-8 4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/>',
+    hint: "Make comments and form fields part of the page",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Flatten",
+        description: "Flattened markup and form fields become part of the page: they print and display everywhere, but can no longer be edited or moved.",
+        fields: [
+          { kind: "checkbox", key: "annots", label: "Comments and markup", value: true },
+          { kind: "checkbox", key: "forms", label: "Form fields", value: false },
+        ],
+        submitLabel: "Flatten",
+        validate: (v) => (v.annots || v.forms ? null : "Choose something to flatten."),
+      });
+      if (v) await ctx.edit({ op: "flatten", annotations: !!v.annots, forms: !!v.forms });
     },
   },
 

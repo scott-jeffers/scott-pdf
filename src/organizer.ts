@@ -8,7 +8,7 @@ import type { DocumentInfo, EditOp } from "./engine/protocol";
 const CARD = 168; // longest side of a thumbnail, CSS px
 
 export interface OrganizerActions {
-  edit(op: EditOp): Promise<void>;
+  edit(op: EditOp): Promise<unknown>;
   extract(pages: number[]): void;
   insertFiles(at: number): void;
   close(): void;

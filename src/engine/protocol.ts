@@ -84,6 +84,64 @@ export interface RenderResult {
 
 export type FileKind = "pdf" | "image";
 
+export type Pt = [number, number];
+export type RGB = [number, number, number];
+
+/** An annotation as the interface sees it. Positions are page-relative points. */
+export interface AnnotData {
+  /** PDF object number; stable while the document is open. */
+  id: number;
+  page: number;
+  type: string;
+  editable: boolean;
+  rect: { x: number; y: number; width: number; height: number };
+  color: RGB | null;
+  interior: RGB | null;
+  opacity: number;
+  borderWidth: number;
+  contents: string;
+  author: string;
+  /** ISO date. */
+  modified: string;
+  replyTo: number | null;
+  /** Review state such as "Accepted" (on replies that set a status). */
+  state: string | null;
+  quads?: number[][];
+  vertices?: Pt[];
+  ink?: Pt[][];
+  line?: [Pt, Pt];
+  lineEnds?: [string, string];
+  cloudy?: boolean;
+  icon?: string;
+  fontSize?: number;
+  textColor?: RGB | null;
+}
+
+/** What to create or change. */
+export interface AnnotSpec {
+  type: string;
+  rect?: { x: number; y: number; width: number; height: number };
+  color?: RGB | null;
+  interior?: RGB | null;
+  opacity?: number;
+  borderWidth?: number;
+  contents?: string;
+  author?: string;
+  quads?: number[][];
+  vertices?: Pt[];
+  ink?: Pt[][];
+  line?: [Pt, Pt];
+  lineEnds?: [string, string];
+  cloudy?: boolean;
+  icon?: string;
+  fontSize?: number;
+  textColor?: RGB;
+  replyTo?: number | null;
+  state?: string | null;
+  /** Image bytes for a custom stamp. */
+  image?: ArrayBuffer;
+}
+
 export type StampPosition = "top-left" | "top-center" | "top-right" | "bottom-left" | "bottom-center" | "bottom-right" | "center";
 
 /** Text added to pages: page numbers, headers, footers, Bates numbers, watermarks. */
@@ -117,7 +175,34 @@ export type EditOp =
   | { op: "resize"; pages: number[]; width: number; height: number }
   | { op: "metadata"; metadata: Partial<Metadata> }
   | { op: "stamp"; pages: number[]; stamps: StampSpec[]; label: string }
-  | { op: "compress-images"; maxDpi: number; quality: number };
+  | { op: "compress-images"; maxDpi: number; quality: number }
+  | { op: "annot-add"; page: number; spec: AnnotSpec }
+  | { op: "annot-update"; page: number; id: number; spec: Partial<AnnotSpec>; move?: { dx: number; dy: number } }
+  | { op: "annot-delete"; items: { page: number; id: number }[] }
+  | { op: "annot-import"; items: XfdfAnnot[] }
+  | { op: "flatten"; annotations: boolean; forms: boolean };
+
+/** An annotation in raw PDF coordinates (bottom-left origin), as XFDF stores it. */
+export interface XfdfAnnot {
+  page: number;
+  type: string;
+  rect: number[];
+  color?: RGB;
+  interior?: RGB;
+  opacity?: number;
+  width?: number;
+  contents?: string;
+  author?: string;
+  date?: string;
+  quads?: number[];
+  vertices?: number[];
+  ink?: number[][];
+  line?: number[];
+  lineEnds?: [string, string];
+  icon?: string;
+  cloudy?: boolean;
+  fontSize?: number;
+}
 
 export interface SaveOptions {
   /** Remove unused objects and compact the file. */
@@ -143,13 +228,17 @@ export interface EngineCalls {
   render: { args: { page: number; scale: number }; result: RenderResult };
   text: { args: { page: number }; result: TextLine[] };
   search: { args: { page: number; query: string }; result: SearchHit[] };
-  edit: { args: EditOp; result: DocumentInfo };
+  edit: { args: EditOp; result: DocumentInfo & { createdId?: number } };
   undo: { args: Record<string, never>; result: DocumentInfo };
   redo: { args: Record<string, never>; result: DocumentInfo };
   save: { args: SaveOptions; result: { data: ArrayBuffer; info: DocumentInfo } };
   /** Copy page groups into new PDFs (split / extract). */
   extract: { args: { groups: number[][] }; result: ArrayBuffer[] };
   "export-images": { args: { pages: number[]; dpi: number; format: "png" | "jpeg"; quality: number }; result: ArrayBuffer[] };
+  annots: { args: { page: number }; result: AnnotData[] };
+  "all-annots": { args: Record<string, never>; result: AnnotData[] };
+  "text-quads": { args: { page: number; from: Pt; to: Pt }; result: number[][] };
+  "export-annots": { args: Record<string, never>; result: XfdfAnnot[] };
   close: { args: Record<string, never>; result: null };
 }
 

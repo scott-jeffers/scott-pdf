@@ -1,5 +1,7 @@
 import "./styles.css";
 import { registerSW } from "virtual:pwa-register";
+import { Annotator, css, type Style, type ToolId } from "./annotate";
+import { CommentsPanel } from "./comments";
 import { confirmDialog } from "./dialog";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
@@ -15,7 +17,12 @@ const engine = new Engine();
 const viewer = new Viewer(
   engine,
   { scroller: $("scroller"), pages: $("pages"), thumbs: $("thumbs"), outline: $("outline") },
-  { onPageChange: updatePageControls, onZoomChange: updateZoomControls },
+  {
+    onPageChange: updatePageControls,
+    onZoomChange: updateZoomControls,
+    onPageShown: (page, layer) => void annotator.pageShown(page, layer),
+    onPageHidden: (page, layer) => annotator.pageHidden(page, layer),
+  },
 );
 
 const search = new Search(engine, viewer, {
@@ -34,6 +41,123 @@ const organizer = new Organizer(engine, $("organizer"), $("org-grid"), $("org-st
   insertFiles: (at) => pickInsertFiles(at),
   close: () => setOrganize(false),
 });
+
+// ---- Markup -------------------------------------------------------------------
+
+function authorName(): string {
+  try {
+    return localStorage.getItem("scottpdf.author") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
+  edit: (op) => edit(op),
+  author: authorName,
+  onChange: () => comments.refresh(),
+  onToolChange: (tool, style) => showToolState(tool, style),
+  onSelect: (a) => {
+    if (a) showStyle({ color: (a.type === "FreeText" ? a.textColor : a.color) ?? [0, 0, 0], fill: a.interior, opacity: a.opacity, width: a.borderWidth, fontSize: a.fontSize ?? 12, stamp: "" }, a.type);
+    else showToolState(annotator.tool, annotator.style);
+  },
+});
+
+const comments: CommentsPanel = new CommentsPanel(engine, $("comments"), {
+  edit: (op) => edit(op),
+  reveal: (page, id) => {
+    if (!document.body.classList.contains("marking")) setMarkup(true);
+    void annotator.reveal(page, id);
+  },
+  author: authorName,
+  setAuthor: (name) => {
+    try {
+      localStorage.setItem("scottpdf.author", name);
+    } catch {
+      /* storage unavailable */
+    }
+  },
+  fileName: () => state.name,
+  toast: (m) => toast(m),
+});
+
+const TOOL_HINTS: Partial<Record<ToolId, string>> = {
+  select: "Click a markup to select it · drag to move · double-click to edit · Del to delete",
+  highlight: "Drag across text · drag a box on scans",
+  underline: "Drag across text",
+  strikeout: "Drag across text",
+  squiggly: "Drag across text",
+  note: "Click where the note goes",
+  text: "Drag a box or click, then type",
+  stamp: "Click or drag where the stamp goes",
+  polygon: "Click each corner · double-click or Enter to finish",
+  polyline: "Click each point · double-click or Enter to finish",
+  cloud: "Click around the area · double-click or Enter to finish",
+  ink: "Draw with the mouse, pen or finger",
+};
+
+const toHex = (c: [number, number, number]) => "#" + c.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+const fromHex = (h: string): [number, number, number] => {
+  const n = parseInt(h.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+};
+
+function showToolState(tool: ToolId, style: Style): void {
+  for (const b of document.querySelectorAll<HTMLElement>(".tool-btn")) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+  $("markup-hint").textContent = TOOL_HINTS[tool] ?? "";
+  showStyle(style, tool);
+}
+
+/** Show the style controls that matter for a tool or a selected markup type. */
+function showStyle(style: Style, kind: string): void {
+  const k = kind.toLowerCase();
+  const shapes = ["rect", "ellipse", "polygon", "cloud", "square", "circle"];
+  const stroked = [...shapes, "line", "arrow", "polyline", "ink"];
+  const visible: Record<string, boolean> = {
+    width: stroked.includes(k),
+    fill: shapes.includes(k),
+    font: k === "text" || k === "freetext",
+    stamp: k === "stamp",
+    opacity: k !== "select",
+  };
+  for (const el of document.querySelectorAll<HTMLElement>(".style-field")) el.hidden = !visible[el.dataset.for!];
+  document.querySelector<HTMLElement>(".swatches")!.hidden = k === "select";
+  const hex = toHex(style.color);
+  for (const s of document.querySelectorAll<HTMLElement>(".swatch")) s.classList.toggle("on", s.dataset.color === hex);
+  $<HTMLInputElement>("style-color").value = hex;
+  $<HTMLSelectElement>("style-width").value = String(style.width);
+  $<HTMLSelectElement>("style-fill").value = style.fill ? toHex(style.fill) : "";
+  $<HTMLSelectElement>("style-font").value = String(style.fontSize);
+  $<HTMLSelectElement>("style-opacity").value = String(style.opacity);
+  if (style.stamp) $<HTMLSelectElement>("style-stamp").value = style.stamp;
+  void css;
+}
+
+function setMarkup(on: boolean): void {
+  if (on && !state.info) return;
+  document.body.classList.toggle("marking", on);
+  $("markup-bar").hidden = !on;
+  $("markup-btn").setAttribute("aria-pressed", String(on));
+  if (!on) annotator.setTool("select");
+  else showToolState(annotator.tool, annotator.style);
+}
+
+$("markup-btn").addEventListener("click", () => setMarkup($("markup-bar").hidden));
+for (const b of document.querySelectorAll<HTMLElement>(".tool-btn")) b.addEventListener("click", () => annotator.setTool(b.dataset.tool as ToolId));
+for (const s of document.querySelectorAll<HTMLElement>(".swatch")) s.addEventListener("click", () => void annotator.setStyle({ color: fromHex(s.dataset.color!) }).then(refreshStyle));
+$("style-color").addEventListener("change", (e) => void annotator.setStyle({ color: fromHex((e.target as HTMLInputElement).value) }).then(refreshStyle));
+$("style-width").addEventListener("change", (e) => void annotator.setStyle({ width: Number((e.target as HTMLSelectElement).value) }));
+$("style-fill").addEventListener("change", (e) => {
+  const v = (e.target as HTMLSelectElement).value;
+  void annotator.setStyle({ fill: v ? fromHex(v) : null });
+});
+$("style-font").addEventListener("change", (e) => void annotator.setStyle({ fontSize: Number((e.target as HTMLSelectElement).value) }));
+$("style-opacity").addEventListener("change", (e) => void annotator.setStyle({ opacity: Number((e.target as HTMLSelectElement).value) }));
+$("style-stamp").addEventListener("change", (e) => void annotator.setStyle({ stamp: (e.target as HTMLSelectElement).value }));
+function refreshStyle(): void {
+  const a = annotator.selection;
+  if (!a) showToolState(annotator.tool, annotator.style);
+}
 
 const fileInput = $<HTMLInputElement>("file-input");
 const insertInput = $<HTMLInputElement>("insert-input");
@@ -94,6 +218,8 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
   setLoading(files.length > 1 ? `Opening ${files.length} files…` : `Opening ${first.name}…`);
   try {
     search.reset();
+    annotator.reset();
+    comments.clear();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     let result: OpenResult;
@@ -164,6 +290,9 @@ function showWelcome(): void {
   state.handle = null;
   search.close();
   if (organizer.isOpen) setOrganize(false);
+  setMarkup(false);
+  annotator.reset();
+  comments.clear();
   $<HTMLButtonElement>("toggle-sidebar").disabled = true;
   document.body.classList.remove("has-doc");
   $("welcome").hidden = false;
@@ -172,12 +301,26 @@ function showWelcome(): void {
 }
 
 /** Bring the interface up to date with the document. */
-function applyInfo(info: DocumentInfo, reloadViews = true): void {
+function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): void {
+  const before = state.info;
   state.info = info;
   if (reloadViews) {
-    search.reset();
-    viewer.load(info, { page: viewer.currentPage });
-    if (organizer.isOpen) organizer.load(info, organizer.selection);
+    const samePages =
+      !!before && before.pageCount === info.pageCount && before.pages.every((p, i) => p.width === info.pages[i].width && p.height === info.pages[i].height && p.x0 === info.pages[i].x0 && p.y0 === info.pages[i].y0);
+    if (samePages) {
+      // Same pages, new content: redraw in place without rebuilding the view.
+      const pages = Array.isArray(reloadViews) ? reloadViews : undefined;
+      viewer.update(info);
+      viewer.refresh(pages);
+      void annotator.reload(pages);
+      if (organizer.isOpen) organizer.load(info, organizer.selection);
+    } else {
+      search.reset();
+      annotator.reset();
+      viewer.load(info, { page: viewer.currentPage });
+      if (organizer.isOpen) organizer.load(info, organizer.selection);
+    }
+    comments.refresh();
   }
   const h = info.history;
   const undo = $<HTMLButtonElement>("undo-btn");
@@ -250,15 +393,19 @@ async function busy<T>(label: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function edit(op: EditOp): Promise<void> {
-  if (!state.info) return;
+async function edit(op: EditOp): Promise<(DocumentInfo & { createdId?: number }) | null> {
+  if (!state.info) return null;
   try {
     const transfer = op.op === "insert-file" ? [op.data] : [];
     const info = await busy("Working…", () => engine.call("edit", op, transfer));
-    applyInfo(info);
+    const pages =
+      op.op === "annot-add" || op.op === "annot-update" ? [op.page] : op.op === "annot-delete" ? [...new Set(op.items.map((i) => i.page))] : true;
+    applyInfo(info, pages);
+    return info;
   } catch (err) {
     console.error(err);
     toast(err instanceof Error ? err.message : "That didn't work.");
+    return null;
   }
 }
 
@@ -413,6 +560,7 @@ function setOrganize(on: boolean): void {
   $("organize-btn").setAttribute("aria-pressed", String(on));
   if (on) {
     search.close();
+    setMarkup(false);
     organizer.open(state.info!, viewer.currentPage);
   } else if (organizer.isOpen) {
     const sel = organizer.selection;
@@ -568,6 +716,7 @@ $("toggle-sidebar").addEventListener("click", () => {
 const tabs = [
   { tab: $("tab-pages"), panel: $("thumbs") },
   { tab: $("tab-outline"), panel: $("outline") },
+  { tab: $("tab-comments"), panel: $("comments") },
 ];
 for (const { tab, panel } of tabs) {
   tab.addEventListener("click", () => {
@@ -575,6 +724,8 @@ for (const { tab, panel } of tabs) {
       t.tab.setAttribute("aria-selected", String(t.tab === tab));
       t.panel.hidden = t.panel !== panel;
     }
+    document.body.classList.toggle("wide-sidebar", panel.id === "comments");
+    if (panel.id === "comments") comments.refresh();
   });
 }
 
@@ -603,6 +754,9 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && e.shiftKey && key === "o") {
     e.preventDefault();
     setOrganize(!organizer.isOpen);
+  } else if (mod && e.shiftKey && key === "m") {
+    e.preventDefault();
+    if (!organizer.isOpen) setMarkup($("markup-bar").hidden);
   } else if (organizer.isOpen) {
     return; // the organizer handles its own keys
   } else if (mod && key === "f") {
