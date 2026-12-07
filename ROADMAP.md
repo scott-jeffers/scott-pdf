@@ -76,8 +76,9 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 
 ## Phase 6 — OCR and text
 
-- [ ] OCR for scanned PDFs (local, via a WebAssembly OCR engine), many languages
-- [ ] Make scanned PDFs searchable and selectable
+- [x] OCR for scanned PDFs (local, Tesseract WebAssembly), English
+- [ ] OCR in more languages
+- [x] Make scanned PDFs searchable and selectable
 - [ ] Edit existing text: change words, fonts, size and color in place
 - [ ] Edit, replace, move and resize images
 - [ ] Add and edit links

@@ -199,6 +199,7 @@ export type EditOp =
   | { op: "redact-mark"; search: RedactSearch }
   | { op: "redact-apply"; blackBoxes: boolean }
   | { op: "sanitize"; options: SanitizeOptions }
+  | { op: "ocr-text"; pages: { page: number; words: { text: string; x: number; y: number; width: number; height: number }[] }[] }
   | { op: "compare"; data: ArrayBuffer; password?: string; color: RGB }
   | { op: "set-scale"; pages: number[]; scale: PageScale | null }
   | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "count"; points: Pt[]; label: string; color: RGB; width: number; author?: string };
@@ -312,6 +313,7 @@ export interface EngineCalls {
   "text-quads": { args: { page: number; from: Pt; to: Pt }; result: number[][] };
   "export-annots": { args: Record<string, never>; result: XfdfAnnot[] };
   widgets: { args: { page: number }; result: WidgetData[] };
+  "page-has-text": { args: { pages: number[] }; result: boolean[] };
   "form-data": { args: Record<string, never>; result: { name: string; kind: FieldKind; value: string; page: number }[] };
   close: { args: Record<string, never>; result: null };
 }

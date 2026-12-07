@@ -7,7 +7,9 @@
 - **Works offline.** Install it as an app from your browser and use it without an internet connection.
 - **Open source.** Licensed under the AGPL-3.0, so it stays free and open, forever.
 
-> **Status:** early development. The viewer works; the editing tools are on the way. See the [roadmap](ROADMAP.md).
+> **Status:** in active development. Viewing, page tools, markup, forms, signatures, redaction, OCR, measuring and comparing all work today. See the [roadmap](ROADMAP.md).
+
+Try it: **https://scott-jeffers.github.io/scott-pdf/**
 
 ## Why ScottPDF exists
 
@@ -33,6 +35,7 @@ npm run check     # type-check
 |---|---|---|
 | PDF engine | [MuPDF.js](https://mupdf.readthedocs.io/) (WebAssembly) | Fast, accurate rendering plus real editing, redaction and conversion |
 | App | TypeScript + [Vite](https://vite.dev) | Fast builds, no heavy framework lock-in |
+| OCR | [Tesseract.js](https://tesseract.projectnaptha.com/) (WebAssembly) | Recognizes scanned text on the device |
 | Offline | Progressive Web App (service worker) | Installable, works without internet |
 
 The PDF engine runs in a **Web Worker**, so heavy work (rendering, saving, OCR) never freezes the interface. The interface talks to the worker through a small typed message layer in `src/engine/`.

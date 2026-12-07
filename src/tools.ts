@@ -588,6 +588,55 @@ export const TOOLS: Tool[] = [
     },
   },
 
+  {
+    id: "ocr",
+    label: "Recognize text (OCR)",
+    group: "Pages",
+    icon: '<path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M8 9h8M8 12h8M8 15h5"/>',
+    hint: "Make scanned pages searchable and selectable",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Recognize text (OCR)",
+        description: "Finds the text in scanned pages and adds it invisibly behind the image, so you can search, select and copy it. Runs entirely on this device; the first run loads the 11 MB English text engine.",
+        fields: [
+          pagesField(ctx),
+          { kind: "checkbox", key: "skip", label: "Skip pages that already have text", value: true },
+          { kind: "select", key: "dpi", label: "Quality", value: "300", options: [["200", "Fast (200 dpi)"], ["300", "Accurate (300 dpi)"], ["400", "Small print (400 dpi)"]] },
+          { kind: "note", text: "Language: English. More languages are planned." },
+        ],
+        submitLabel: "Recognize",
+        validate: validatePages(ctx),
+      });
+      if (!v) return;
+      let pages = pagesFrom(v, ctx);
+      if (v.skip) {
+        const has = await ctx.engine.call("page-has-text", { pages });
+        pages = pages.filter((_, i) => !has[i]);
+        if (!pages.length) {
+          ctx.toast("Every chosen page already has text. Untick “Skip pages that already have text” to recognize them anyway.");
+          return;
+        }
+      }
+      const { recognize } = await import("./ocr");
+      const dpi = Number(v.dpi);
+      const results: { page: number; words: Awaited<ReturnType<typeof recognize>> }[] = [];
+      for (let i = 0; i < pages.length; i++) {
+        const words = await ctx.busy(`Recognizing text: page ${i + 1} of ${pages.length}…`, async () => {
+          const [png] = await ctx.engine.call("export-images", { pages: [pages[i]], dpi, format: "png", quality: 90 });
+          return recognize(new Blob([png], { type: "image/png" }), dpi);
+        });
+        results.push({ page: pages[i], words });
+      }
+      const total = results.reduce((n, r) => n + r.words.length, 0);
+      if (!total) {
+        ctx.toast("No text was found on those pages.");
+        return;
+      }
+      await ctx.edit({ op: "ocr-text", pages: results });
+      ctx.toast(`Recognized ${total.toLocaleString()} words on ${results.filter((r) => r.words.length).length} page${results.length === 1 ? "" : "s"}. They're now searchable.`);
+    },
+  },
+
   // ---- Protect & forms --------------------------------------------------------
   {
     id: "redact-search",

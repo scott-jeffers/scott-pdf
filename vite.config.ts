@@ -34,7 +34,16 @@ export default defineConfig({
       workbox: {
         // The MuPDF engine is about 10 MB; cache it so the app works offline.
         globPatterns: ["**/*.{js,css,html,svg,png,wasm}"],
+        // OCR files are large; cache them the first time OCR is used instead.
+        globIgnores: ["**/ocr/**"],
         maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.includes("/ocr/"),
+            handler: "CacheFirst",
+            options: { cacheName: "scottpdf-ocr", expiration: { maxEntries: 20 } },
+          },
+        ],
       },
     }),
   ],

@@ -65,6 +65,11 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
   lastCount = undefined;
   lastReport = undefined;
   switch (op.op) {
+    case "ocr-text": {
+      for (const p of op.pages) addInvisibleText(doc, p.page, p.words);
+      lastCount = op.pages.reduce((n, p) => n + p.words.length, 0);
+      return "Recognize text";
+    }
     case "compare": {
       const other = openPdf(op.data, op.password);
       const report = compareDocs(doc, other, op.color);
@@ -622,4 +627,46 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
   const id = mainRef.isIndirect() ? mainRef.asIndirect() : -1;
   page.destroy();
   return id;
+}
+
+// ---- OCR text layer -------------------------------------------------------------
+
+/** Add recognized words as invisible text (render mode 3) so scans become searchable. */
+function addInvisibleText(doc: mupdf.PDFDocument, index: number, words: { text: string; x: number; y: number; width: number; height: number }[]): void {
+  if (!words.length) return;
+  const page = pageObject(doc, index);
+  const font = loadFont("Helvetica");
+  const fontRef = doc.addSimpleFont(font, "Latin");
+  const key = `SPDFOCR${fontRef.isIndirect() ? fontRef.asIndirect() : 0}`;
+  const [x0, y0, x1, y1] = visibleBox(page);
+  const rot = rotation(page);
+  const H = rot % 180 === 0 ? y1 - y0 : x1 - x0;
+  const base = rot === 90 ? [0, 1, -1, 0, x1, y0] : rot === 180 ? [-1, 0, 0, -1, x1, y1] : rot === 270 ? [0, -1, 1, 0, x0, y1] : [1, 0, 0, 1, x0, y0];
+  let content = `q ${base.map(fmt).join(" ")} cm BT 3 Tr /${key} 1 Tf\n`;
+  for (const w of words) {
+    const text = w.text.trim();
+    if (!text) continue;
+    const size = w.height * 0.9;
+    const advance = textWidth(font, text, 1);
+    if (advance <= 0) continue;
+    const sx = w.width / advance;
+    const baseline = H - (w.y + w.height) + w.height * 0.18;
+    content += `${fmt(sx)} 0 0 ${fmt(size)} ${fmt(w.x)} ${fmt(baseline)} Tm (${pdfString(text)}) Tj\n`;
+  }
+  content += "ET Q\n";
+  let res = page.get("Resources");
+  if (res.isNull()) {
+    const inherited = page.getInheritable("Resources");
+    const own = doc.newDictionary();
+    if (!inherited.isNull()) inherited.forEach((val, k) => own.put(k as string, val));
+    page.put("Resources", own);
+    res = page.get("Resources");
+  }
+  let fonts = res.get("Font");
+  if (fonts.isNull()) {
+    res.put("Font", doc.newDictionary());
+    fonts = res.get("Font");
+  }
+  fonts.put(key, fontRef);
+  wrapContents(doc, page, "", content);
 }

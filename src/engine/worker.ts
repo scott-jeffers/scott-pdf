@@ -355,6 +355,15 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   "text-quads": ({ page, from, to }) => textQuads(requireDoc(), page, from, to),
   "export-annots": () => exportAnnots(requireDoc()),
   widgets: ({ page }) => readWidgets(requireDoc(), page),
+  "page-has-text": ({ pages }) =>
+    pages.map((i) => {
+      const page = requireDoc().loadPage(i);
+      const st = page.toStructuredText("");
+      const has = st.asText().replace(/\s/g, "").length > 20;
+      st.destroy();
+      page.destroy();
+      return has;
+    }),
   "form-data": () => formData(requireDoc()),
   close: () => {
     closeDocument();
