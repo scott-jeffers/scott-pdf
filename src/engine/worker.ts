@@ -270,14 +270,33 @@ function exportImages({ pages, dpi, format, quality }: EngineCalls["export-image
   });
 }
 
-function render({ page: index, scale }: EngineCalls["render"]["args"]): RenderResult {
+function render({ page: index, scale, clip }: EngineCalls["render"]["args"]): RenderResult {
   const page = requireDoc().loadPage(index);
-  const pixmap = page.toPixmap(
-    mupdf.Matrix.scale(scale, scale),
-    mupdf.ColorSpace.DeviceRGB,
-    false, // no alpha: pages render onto white paper
-    true, // include annotations and form widgets
-  );
+  let pixmap: mupdf.Pixmap;
+  if (clip) {
+    // Only part of the page, for sharp detail at high zoom on big drawings.
+    const [ox, oy] = page.getBounds();
+    const bbox: mupdf.Rect = [
+      Math.floor(clip.x * scale),
+      Math.floor(clip.y * scale),
+      Math.ceil((clip.x + clip.width) * scale),
+      Math.ceil((clip.y + clip.height) * scale),
+    ];
+    pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, bbox, false);
+    pixmap.clear(255);
+    const ctm: mupdf.Matrix = [scale, 0, 0, scale, -ox * scale, -oy * scale];
+    const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, pixmap);
+    page.run(dev, ctm);
+    dev.close();
+    dev.destroy();
+  } else {
+    pixmap = page.toPixmap(
+      mupdf.Matrix.scale(scale, scale),
+      mupdf.ColorSpace.DeviceRGB,
+      false, // no alpha: pages render onto white paper
+      true, // include annotations and form widgets
+    );
+  }
   const width = pixmap.getWidth();
   const height = pixmap.getHeight();
   const stride = pixmap.getStride();

@@ -2038,3 +2038,117 @@ body.presenting .tabbar {
   font-size: 11px;
   height: 22px;
 }
+
+.page canvas.detail {
+  position: absolute;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+}
+
+/* ---- Phones and tablets ------------------------------------------------ */
+
+.scroller {
+  touch-action: pan-x pan-y;
+}
+
+@media (max-width: 900px) {
+  .toolbar {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  .toolbar > * {
+    flex: none;
+  }
+  .doc-title {
+    display: none;
+  }
+  .markup-bar,
+  .org-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .markup-bar > *,
+  .org-bar > * {
+    flex: none;
+  }
+  .markup-hint,
+  .org-tip {
+    display: none;
+  }
+  .style-controls {
+    flex-wrap: nowrap;
+  }
+  .menu {
+    position: fixed;
+    top: 56px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+  }
+}
+
+@media (max-width: 720px) {
+  body.has-doc .brand {
+    display: none;
+  }
+  #save-as-btn,
+  #present-btn,
+  #spread-btn,
+  #zoom-select {
+    display: none;
+  }
+  /* Sidebar slides over the page instead of squeezing it. */
+  .workspace {
+    grid-template-columns: 0 1fr !important;
+  }
+  body.has-doc:not(.sidebar-collapsed) .sidebar.open-mobile {
+    visibility: visible;
+  }
+  #toggle-sidebar {
+    display: inline-flex !important;
+  }
+  .sidebar.open-mobile {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(300px, 85vw);
+    z-index: 6;
+    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.2);
+  }
+  .pages {
+    padding: 8px;
+    gap: 8px;
+  }
+  .org-card {
+    width: 46vw;
+    height: auto;
+  }
+  .searchbar {
+    top: 6px;
+  }
+  .welcome-card {
+    padding: 28px 18px 20px;
+  }
+  .tool-dialog,
+  dialog {
+    width: calc(100% - 16px);
+    padding: 18px;
+  }
+  .btn,
+  .icon-btn {
+    min-height: 40px;
+  }
+  .icon-btn {
+    min-width: 40px;
+  }
+}
+
+@media (max-width: 720px) {
+  body:not(.has-doc) #toggle-sidebar {
+    display: none !important;
+  }
+}

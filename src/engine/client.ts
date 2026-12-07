@@ -13,6 +13,7 @@ interface RenderJob {
   page: number;
   scale: number;
   priority: number;
+  clip?: { x: number; y: number; width: number; height: number };
   resolve: (r: EngineCalls["render"]["result"]) => void;
   reject: (e: Error) => void;
 }
@@ -79,10 +80,10 @@ export class Engine {
    * Ask for a page bitmap. A second request with the same key replaces the
    * first. Lower priority numbers are drawn first.
    */
-  requestRender(key: string, page: number, scale: number, priority: number): Promise<EngineCalls["render"]["result"]> {
+  requestRender(key: string, page: number, scale: number, priority: number, clip?: RenderJob["clip"]): Promise<EngineCalls["render"]["result"]> {
     this.cancelRender(key);
     return new Promise((resolve, reject) => {
-      this.renderQueue.push({ key, page, scale, priority, resolve, reject });
+      this.renderQueue.push({ key, page, scale, priority, clip, resolve, reject });
       void this.pump();
     });
   }
@@ -104,7 +105,7 @@ export class Engine {
         this.renderQueue.sort((a, b) => a.priority - b.priority);
         const job = this.renderQueue.shift()!;
         try {
-          job.resolve(await this.call("render", { page: job.page, scale: job.scale }));
+          job.resolve(await this.call("render", { page: job.page, scale: job.scale, clip: job.clip }));
         } catch (err) {
           job.reject(err as Error);
         }

@@ -949,8 +949,21 @@ zoomSelect.addEventListener("change", () => {
 });
 
 $("toggle-sidebar").addEventListener("click", () => {
+  if (window.matchMedia("(max-width: 720px)").matches) {
+    // On phones the sidebar slides over the page.
+    const open = $("sidebar").classList.toggle("open-mobile");
+    $("toggle-sidebar").setAttribute("aria-pressed", String(open));
+    return;
+  }
   const collapsed = document.body.classList.toggle("sidebar-collapsed");
   $("toggle-sidebar").setAttribute("aria-pressed", String(!collapsed));
+});
+// Close the phone sidebar after choosing a page or bookmark.
+$("sidebar").addEventListener("click", (e) => {
+  if ((e.target as HTMLElement).closest(".thumb, .outline-item") && window.matchMedia("(max-width: 720px)").matches) {
+    $("sidebar").classList.remove("open-mobile");
+    $("toggle-sidebar").setAttribute("aria-pressed", "false");
+  }
 });
 
 const tabs = [

@@ -35,13 +35,20 @@ export default defineConfig({
         // The MuPDF engine is about 10 MB; cache it so the app works offline.
         globPatterns: ["**/*.{js,css,html,svg,png,wasm}"],
         // OCR files are large; cache them the first time OCR is used instead.
-        globIgnores: ["**/ocr/**"],
+        // OCR and the Office converters are large; cache them the first time
+        // they're used rather than on the first visit.
+        globIgnores: ["**/ocr/**", "**/exceljs*", "**/mammoth*", "**/pptxgen*"],
         maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.includes("/ocr/"),
             handler: "CacheFirst",
             options: { cacheName: "scottpdf-ocr", expiration: { maxEntries: 20 } },
+          },
+          {
+            urlPattern: ({ url }) => /\/assets\/(exceljs|mammoth|pptxgen)/.test(url.pathname),
+            handler: "CacheFirst",
+            options: { cacheName: "scottpdf-converters", expiration: { maxEntries: 10 } },
           },
           {
             // Extra OCR languages, downloaded only when chosen.

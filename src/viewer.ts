@@ -74,10 +74,44 @@ export class Viewer {
     private els: ViewerElements,
     private events: ViewerEvents,
   ) {
-    els.scroller.addEventListener("scroll", () => this.updateCurrentPage(), { passive: true });
+    els.scroller.addEventListener(
+      "scroll",
+      () => {
+        this.updateCurrentPage();
+        this.scheduleDetail();
+      },
+      { passive: true },
+    );
     new ResizeObserver(() => {
       if (this.info && this.mode !== "custom") this.applyZoom(this.mode === "fit-width" ? this.fitWidthZoom() : this.fitPageZoom(), this.mode);
     }).observe(els.scroller);
+    // Pinch to zoom on touch screens.
+    const touches = new Map<number, { x: number; y: number }>();
+    let pinch: { dist: number; zoom: number } | null = null;
+    let pinchFrame = 0;
+    const spread = () => {
+      const [a, b] = [...touches.values()];
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    els.scroller.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch") return;
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2 && this.info) pinch = { dist: spread(), zoom: this.zoom };
+    });
+    els.scroller.addEventListener("pointermove", (e) => {
+      if (!touches.has(e.pointerId)) return;
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!pinch || touches.size !== 2) return;
+      const next = pinch.zoom * (spread() / pinch.dist);
+      cancelAnimationFrame(pinchFrame);
+      pinchFrame = requestAnimationFrame(() => this.setZoom(next));
+    });
+    const lift = (e: PointerEvent) => {
+      touches.delete(e.pointerId);
+      if (touches.size < 2) pinch = null;
+    };
+    els.scroller.addEventListener("pointerup", lift);
+    els.scroller.addEventListener("pointercancel", lift);
     els.scroller.addEventListener(
       "wheel",
       (e) => {
@@ -262,6 +296,7 @@ export class Viewer {
     }
     this.events.onZoomChange(zoom, mode);
     this.scheduleRender();
+    this.scheduleDetail();
   }
 
   // ---- Navigation ---------------------------------------------------------
@@ -363,6 +398,54 @@ export class Viewer {
     view.layer.style.transform = `scale(${PT_TO_PX * this.zoom})`;
   }
 
+  /** The scale a page would ideally be drawn at, before the memory cap. */
+  private idealScale(): number {
+    return PT_TO_PX * this.zoom * (window.devicePixelRatio || 1);
+  }
+
+  private detailTimer = 0;
+
+  /** At high zoom on big pages, draw just the visible area at full sharpness. */
+  private scheduleDetail(): void {
+    clearTimeout(this.detailTimer);
+    for (const c of this.els.pages.querySelectorAll<HTMLCanvasElement>("canvas.detail")) {
+      if (Number(c.dataset.zoom) !== this.zoom) c.remove();
+    }
+    this.detailTimer = window.setTimeout(() => this.renderDetail(), 180);
+  }
+
+  private renderDetail(): void {
+    if (!this.info) return;
+    const ideal = this.idealScale();
+    const view = this.els.scroller.getBoundingClientRect();
+    for (const i of this.visible) {
+      const pv = this.pages[i];
+      if (!pv || this.targetScale(i) >= ideal * 0.97) continue;
+      const r = pv.el.getBoundingClientRect();
+      const x0 = Math.max(r.left, view.left);
+      const y0 = Math.max(r.top, view.top);
+      const x1 = Math.min(r.right, view.right);
+      const y1 = Math.min(r.bottom, view.bottom);
+      if (x1 <= x0 || y1 <= y0) continue;
+      const k = r.width / this.info.pages[i].width; // CSS px per point
+      const clip = { x: (x0 - r.left) / k, y: (y0 - r.top) / k, width: (x1 - x0) / k, height: (y1 - y0) / k };
+      const zoom = this.zoom;
+      this.engine
+        .requestRender(`d${i}`, i, ideal, -1, clip)
+        .then((res) => {
+          if (this.zoom !== zoom || !this.visible.has(i)) return;
+          pv.el.querySelector("canvas.detail")?.remove();
+          const c = document.createElement("canvas");
+          c.className = "detail";
+          c.dataset.zoom = String(zoom);
+          Object.assign(c.style, { left: `${clip.x * k}px`, top: `${clip.y * k}px`, width: `${clip.width * k}px`, height: `${clip.height * k}px` });
+          draw(c, res.width, res.height, res.pixels);
+          pv.canvas.after(c);
+        })
+        .catch(ignoreCancel);
+    }
+  }
+
   private targetScale(index: number): number {
     const size = this.info!.pages[index];
     let scale = PT_TO_PX * this.zoom * (window.devicePixelRatio || 1);
@@ -409,6 +492,7 @@ export class Viewer {
         this.engine.cancelRender(`p${view.index}`);
         view.canvas.width = 0;
         view.canvas.height = 0;
+        view.el.querySelector("canvas.detail")?.remove();
         view.renderedScale = 0;
         view.wantedScale = 0;
         view.el.classList.remove("rendered");

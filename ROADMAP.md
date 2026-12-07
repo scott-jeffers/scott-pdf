@@ -13,8 +13,8 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Password-protected PDFs (prompt and unlock)
 - [x] Text selection and copy
 - [x] Search within document, with highlighted results
-- [ ] Hi-DPI rendering tuned for large drawings; tiled rendering at high zoom
-- [ ] Automated tests and continuous integration
+- [x] Hi-DPI rendering tuned for large drawings; sharp detail of the visible area at high zoom
+- [x] Automated tests and continuous integration
 
 ## Phase 1 — Organize and everyday tools
 
@@ -119,7 +119,7 @@ High-fidelity Office conversion is the hardest problem on this list. The goal is
 ## Later
 
 - [ ] Desktop app (same code wrapped with Tauri) for deep OS integration
-- [ ] Mobile-first touch interface
+- [x] Phone and tablet layout, pinch to zoom
 - [ ] Translations of the interface
 - [ ] Plugin system for community tools
 

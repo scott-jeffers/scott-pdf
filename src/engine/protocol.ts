@@ -378,7 +378,8 @@ export interface EngineCalls {
   /** Build a new PDF from one or more images. */
   "open-images": { args: { images: ArrayBuffer[] }; result: OpenResult };
   unlock: { args: { password: string }; result: OpenResult };
-  render: { args: { page: number; scale: number }; result: RenderResult };
+  /** Draw a page; with `clip` (page-relative points), only that area. */
+  render: { args: { page: number; scale: number; clip?: { x: number; y: number; width: number; height: number } }; result: RenderResult };
   text: { args: { page: number }; result: TextLine[] };
   search: { args: { page: number; query: string; matchCase?: boolean; wholeWord?: boolean }; result: SearchHit[] };
   links: { args: { page: number }; result: LinkData[] };
