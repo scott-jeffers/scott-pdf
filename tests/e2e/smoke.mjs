@@ -53,6 +53,15 @@ await page.keyboard.press("Tab");
 await page.waitForTimeout(800);
 check((await page.getAttribute("#undo-btn", "title")).includes("form field"), "fills a form field");
 
+// A digitally signed PDF (two signatures, the second added as an update) is checked on open.
+const signedPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+signedPage.on("pageerror", (e) => errors.push(e.message));
+await signedPage.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+await signedPage.goto(base);
+await signedPage.setInputFiles("#file-input", fixture("signed.pdf"));
+await signedPage.waitForSelector(".toast:has-text('digital signatures')", { timeout: 30000 });
+check((await signedPage.textContent(".toast:has-text('digital signatures')")).includes("2 valid"), "checks digital signatures");
+
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join("; ") : ""}`);
 await browser.close();
 process.exit(failures.length ? 1 : 0);

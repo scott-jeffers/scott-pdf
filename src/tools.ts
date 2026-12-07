@@ -20,6 +20,7 @@ export interface ToolContext {
   insertFiles(at: number, files?: File[]): Promise<void>;
   busy<T>(label: string, fn: () => Promise<T>): Promise<T>;
   toast(message: string): void;
+  goTo(page: number): void;
 }
 
 export interface Tool {
@@ -825,6 +826,17 @@ export const TOOLS: Tool[] = [
       if (!v) return;
       await ctx.edit({ op: "redact-apply", blackBoxes: !!v.black });
       ctx.toast("Redactions applied. Save the file to keep them.");
+    },
+  },
+  {
+    id: "signatures",
+    label: "Signatures",
+    group: "Protect",
+    icon: '<path d="M3 17c3-1 4-6 6-6s1 5 3 5 2-3 4-3 2 2 5 2"/><path d="M3 21h18"/>',
+    hint: "Check digital signatures, or how to sign with a digital ID",
+    async run(ctx) {
+      const { showSignatures } = await import("./signing");
+      await showSignatures(ctx.engine, (p) => ctx.goTo(p));
     },
   },
   {

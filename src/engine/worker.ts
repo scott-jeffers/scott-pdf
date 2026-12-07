@@ -17,6 +17,7 @@ import type {
   TextLine,
 } from "./protocol";
 import { readWidgets, formData } from "./forms";
+import { hasSignatures, listSignatures, prepareSignature } from "./signatures";
 import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./reports";
 import { openPdf } from "./edit";
 import { getAttachment, imagePng, listAttachments, listImages, listLayers } from "./extras";
@@ -27,6 +28,8 @@ import { exportAnnots, readAnnots, textQuads } from "./annots";
 declare const self: DedicatedWorkerGlobalScope;
 
 let doc: mupdf.PDFDocument | null = null;
+/** The file as opened, for checking digital signatures. */
+let source: Uint8Array | null = null;
 let encrypted = false;
 let encryption: EncryptionState = { mode: "none" };
 /** Journal position at the last save (or open); anything else means unsaved changes. */
@@ -39,6 +42,7 @@ const stepLabels = new Map<number, string>();
 function closeDocument(): void {
   doc?.destroy();
   doc = null;
+  source = null;
   encrypted = false;
   encryption = { mode: "none" };
   savedPosition = 0;
@@ -134,13 +138,15 @@ function open({ data, kind, dirty }: EngineCalls["open"]["args"]): OpenResult {
     forceDirty = true;
     return adopt(imagesToPdf([data]));
   }
-  const d = mupdf.Document.openDocument(new Uint8Array(data), "application/pdf");
+  const bytes = new Uint8Array(data);
+  const d = mupdf.Document.openDocument(bytes, "application/pdf");
   const pdf = d.asPDF();
   if (!pdf) {
     d.destroy();
     throw new Error("Not a PDF file.");
   }
   doc = pdf;
+  source = bytes;
   if (pdf.needsPassword()) {
     encrypted = true;
     return { status: "needs-password" };
@@ -233,7 +239,11 @@ function save(opts: EngineCalls["save"]["args"]): EngineCalls["save"]["result"] 
   }
   const requested = opts.encryption ?? { mode: "keep" };
   const next: EncryptionState = requested.mode === "keep" ? encryption : requested.mode === "remove" ? { mode: "none" } : requested;
-  const buf = d.saveToBuffer(saveOptionString(opts, next));
+  // Rewriting a signed file would break its signatures, so add changes to the end instead.
+  const signed = hasSignatures(d);
+  if (signed && requested.mode !== "keep") throw new Error("This PDF is digitally signed. Changing its password would break the signatures.");
+  const incremental = signed && d.canBeSavedIncrementally();
+  const buf = d.saveToBuffer(incremental ? "incremental" : saveOptionString(opts, next));
   const bytes = buf.asUint8Array().slice();
   buf.destroy();
   if (opts.markSaved !== false) {
@@ -393,6 +403,30 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   check: () => checkDocument(requireDoc()),
   measurements: () => listMeasurements(requireDoc()),
   "html-to-pdf": ({ html }) => htmlToPdf(html),
+  "sign-prepare": (args) => {
+    const d = requireDoc();
+    if (encryption.mode !== "none") throw new Error("Remove the password before signing. A password can't be added to a signed PDF either, so add it before signing is not possible yet.");
+    const incremental = hasSignatures(d);
+    if (incremental && !d.canBeSavedIncrementally()) throw new Error("This signed PDF is damaged, so another signature can't be added without breaking the first.");
+    d.beginOperation("Digitally sign");
+    try {
+      prepareSignature(d, args);
+    } catch (err) {
+      d.abandonOperation();
+      throw err;
+    }
+    d.endOperation();
+    try {
+      const buf = d.saveToBuffer(incremental ? "incremental" : "garbage=3,compress=yes");
+      const bytes = buf.asUint8Array().slice();
+      buf.destroy();
+      return bytes.buffer;
+    } finally {
+      // Leave the open document as it was; the caller reopens the signed file.
+      undo();
+    }
+  },
+  signatures: () => listSignatures(requireDoc(), source),
   "compare-visual": ({ data, mode }) => {
     const other = openPdf(data);
     try {
@@ -466,7 +500,7 @@ self.onmessage = (event: MessageEvent<Request>) => {
     if (call === "render") transfer.push((result as RenderResult).pixels);
     if (call === "save") transfer.push((result as EngineCalls["save"]["result"]).data);
     if (call === "extract" || call === "export-images") transfer.push(...(result as ArrayBuffer[]));
-    if (call === "html-to-pdf" || call === "compare-visual") transfer.push(result as ArrayBuffer);
+    if (call === "html-to-pdf" || call === "compare-visual" || call === "sign-prepare") transfer.push(result as ArrayBuffer);
     reply = { id, ok: true, result };
   } catch (err) {
     reply = { id, ok: false, error: err instanceof Error ? err.message : String(err) };

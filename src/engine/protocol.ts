@@ -319,6 +319,8 @@ export interface WidgetData {
   fontSize: number;
   /** Date format when the field is a date (e.g. "mm/dd/yyyy"). */
   dateFormat?: string;
+  /** Signature fields: already holds a digital signature. */
+  signed?: boolean;
 }
 
 export interface FieldSpec {
@@ -389,6 +391,40 @@ export interface SaveOptions {
 
 export type Permission = "print" | "print-hq" | "copy" | "edit" | "annotate" | "form" | "accessibility" | "assemble";
 
+export interface SignPrepareArgs {
+  page: number;
+  widgetId: number;
+  /** Signing time, as milliseconds since 1970. */
+  date: number;
+  name?: string;
+  reason?: string;
+  location?: string;
+  contactInfo?: string;
+  /** Lines of text for the field's visible appearance. */
+  lines: string[];
+}
+
+export interface SignatureInfo {
+  field: string;
+  page: number;
+  filter: string;
+  subFilter: string;
+  name: string | null;
+  reason: string | null;
+  location: string | null;
+  contactInfo: string | null;
+  /** PDF date string (D:YYYYMMDD…). */
+  date: string | null;
+  byteRange: number[];
+  /** The CMS / PKCS #7 signature value. */
+  contents: ArrayBuffer | null;
+  /** The bytes the signature covers, from the file as opened. */
+  signedData: ArrayBuffer | null;
+  /** False when more was added to the file after this signature. */
+  coversWholeFile: boolean;
+  fileLength: number;
+}
+
 export interface EngineCalls {
   open: { args: { data: ArrayBuffer; kind: FileKind; dirty?: boolean }; result: OpenResult };
   /** Build a new PDF from one or more images. */
@@ -403,6 +439,9 @@ export interface EngineCalls {
   measurements: { args: Record<string, never>; result: MeasureItem[] };
   "html-to-pdf": { args: { html: string }; result: ArrayBuffer };
   "compare-visual": { args: { data: ArrayBuffer; mode: "overlay" | "side-by-side" }; result: ArrayBuffer };
+  /** Bytes of the document with a signature placeholder in the field (the document itself is unchanged). */
+  "sign-prepare": { args: SignPrepareArgs; result: ArrayBuffer };
+  signatures: { args: Record<string, never>; result: SignatureInfo[] };
   attachments: { args: Record<string, never>; result: { name: string; size: number; mime: string }[] };
   attachment: { args: { name: string }; result: ArrayBuffer };
   "layer-list": { args: Record<string, never>; result: LayerInfo[] };

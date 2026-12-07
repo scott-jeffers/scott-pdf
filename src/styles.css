@@ -1153,6 +1153,7 @@ body.organizing .view-only {
 }
 
 .form-note {
+  white-space: pre-line;
   margin: 0;
   padding: 10px 12px;
   border-radius: 8px;
@@ -2151,4 +2152,28 @@ body.presenting .tabbar {
   body:not(.has-doc) #toggle-sidebar {
     display: none !important;
   }
+}
+
+/* A signature field that already holds a digital signature: transparent, so the
+   signature's own appearance shows, with a small badge. */
+.form-layer button.signed {
+  background: transparent;
+  border: 1px dashed transparent;
+  cursor: pointer;
+}
+.form-layer button.signed:hover,
+.form-layer button.signed:focus-visible {
+  border-color: var(--accent);
+}
+/* Neutral on purpose: whether the signature holds is shown when it's checked. */
+.form-layer button.signed::after {
+  content: "Signed";
+  position: absolute;
+  top: -7px;
+  right: -4px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font: 600 8px/14px system-ui, sans-serif;
 }

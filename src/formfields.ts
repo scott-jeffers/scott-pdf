@@ -129,7 +129,7 @@ export class FormLayer {
       case "signature": {
         const b = document.createElement("button");
         b.type = "button";
-        b.textContent = "Sign here";
+        b.textContent = f.signed ? "" : "Sign here";
         b.addEventListener("click", () => this.host.sign(f));
         el = b;
         break;
@@ -143,6 +143,11 @@ export class FormLayer {
     el.title = f.label || f.name;
     el.setAttribute("aria-label", f.label || f.name);
     if (f.readOnly && "disabled" in el) (el as HTMLInputElement).disabled = true;
+    if (f.signed) {
+      el.classList.add("signed");
+      el.title = "Digitally signed. Click to check the signature.";
+      el.setAttribute("aria-label", `${f.label || f.name}: digitally signed. Check the signature.`);
+    }
     el.style.left = `${f.rect.x}px`;
     el.style.top = `${f.rect.y}px`;
     el.style.width = `${f.rect.width}px`;

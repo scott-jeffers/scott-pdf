@@ -1,3 +1,4 @@
+import { announceSignatures, digitalSign, showSignatures, type SigningHost } from "./signing";
 import "./styles.css";
 import { registerSW } from "virtual:pwa-register";
 import { Annotator, css, type Style, type ToolId } from "./annotate";
@@ -127,6 +128,25 @@ const formLayer: FormLayer = new FormLayer(engine, viewer, {
     if (await confirmDialog("Remove link?", `This removes the link to ${label}. The text stays.`, "Remove link")) await edit({ op: "link-delete", page, index });
   },
   async sign(field) {
+    if (field.signed) return showSignatures(engine, (p) => viewer.goTo(p));
+    const how = await openForm({
+      title: "Sign",
+      fields: [
+        {
+          kind: "select",
+          key: "how",
+          label: "How do you want to sign?",
+          value: "image",
+          options: [
+            ["image", "Signature image (draw, type or upload)"],
+            ["digital", "Digital ID (certificate), which proves who signed"],
+          ],
+        },
+      ],
+      submitLabel: "Continue",
+    });
+    if (!how) return;
+    if (how.how === "digital") return digitalSign(field, signingHost);
     const png = await getSignature("signature");
     if (!png) return;
     const { width, height } = await imageSize(png);
@@ -140,6 +160,23 @@ const formLayer: FormLayer = new FormLayer(engine, viewer, {
     });
   },
 });
+
+const signingHost: SigningHost = {
+  engine,
+  busy,
+  toast,
+  defaultName: () => authorName(),
+  async replaceAndSave(bytes) {
+    annotator.reset();
+    formLayer.reset();
+    const data = bytes.slice().buffer;
+    const result = await engine.call("open", { data, kind: "pdf", dirty: true }, [data]);
+    if (result.status !== "ok") throw new Error("The signed file couldn't be reopened.");
+    showDocument(result.info);
+    void announceSignatures(engine, toast);
+    await save();
+  },
+};
 
 // ---- Editing page text ------------------------------------------------------------
 
@@ -446,6 +483,7 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
     showDocument(result.info);
     addTab();
     if (!allImages && merged) await insertFiles(result.info.pageCount, files.slice(1));
+    else if (!allImages) void announceSignatures(engine, toast).catch(console.error);
     scheduleAutosave(200);
   } catch (err) {
     console.error(err);
@@ -828,6 +866,7 @@ const toolContext: ToolContext = {
   insertFiles,
   busy,
   toast,
+  goTo: (page) => viewer.goTo(page),
 };
 
 const toolsBtn = $("tools-btn");
@@ -1153,6 +1192,7 @@ async function openStored(id: string): Promise<void> {
     showDocument(result.info);
     addTab();
     if (doc.dirty) toast("Restored with your unsaved changes.");
+    else void announceSignatures(engine, toast).catch(console.error);
   } catch (err) {
     console.error(err);
     toast(`Couldn't reopen “${doc.name}”.`);

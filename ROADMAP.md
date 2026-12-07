@@ -54,7 +54,7 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Save directly back to the original file (File System Access API where the browser supports it)
 - [x] Autosave working sessions in local browser storage; restore after closing the tab
 - [x] Recent files list
-- [ ] Incremental saves that preserve digital signatures
+- [x] Incremental saves that preserve digital signatures
 - [x] Multiple documents open in tabs (undo history restarts when switching)
 
 ## Phase 4 — Forms and signatures
@@ -67,7 +67,8 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [ ] Form calculations and validation
 - [x] Export and import form data (XFDF/CSV/JSON)
 - [x] Fill-and-sign: draw, type or upload a signature; saved signatures; initials; date
-- [ ] Certificate-based digital signatures (sign and verify) with timestamping
+- [x] Certificate-based digital signatures: sign with a .p12/.pfx digital ID (or make one), check signatures on open
+- [ ] Signature timestamps from a timestamp server, and checking certificates against trusted authorities
 
 ## Phase 5 — Security and redaction
 

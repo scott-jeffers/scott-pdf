@@ -48,10 +48,17 @@ export function readWidgets(doc: mupdf.PDFDocument, index: number): WidgetData[]
       onState,
       fontSize: fontSizeOf(obj),
       dateFormat: kind === "text" ? dateFormatOf(obj) : undefined,
+      signed: kind === "signature" ? isSigned(obj) : undefined,
     });
   }
   page.destroy();
   return out;
+}
+
+function isSigned(obj: mupdf.PDFObject): boolean {
+  let f = obj;
+  for (let n = 0; n < 32 && f.isDictionary(); n++, f = f.get("Parent")) if (f.get("V").isDictionary()) return true;
+  return false;
 }
 
 function dateFormatOf(obj: mupdf.PDFObject): string | undefined {
