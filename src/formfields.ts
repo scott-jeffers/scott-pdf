@@ -9,6 +9,7 @@ export interface FormHost {
   edit(op: EditOp): Promise<unknown>;
   sign(field: WidgetData): void;
   goTo(page: number): void;
+  deleteLink(page: number, index: number, label: string): void;
 }
 
 export class FormLayer {
@@ -69,7 +70,7 @@ export class FormLayer {
     this.fields.set(page, list);
     // Keep the keyboard focus on the same field across a rebuild.
     const focused = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.id : undefined;
-    el.replaceChildren(...links.map((l) => this.link(l)), ...list.map((f) => this.input(f)));
+    el.replaceChildren(...links.map((l, i) => this.link(l, page, i)), ...list.map((f) => this.input(f)));
     if (focused) el.querySelector<HTMLElement>(`[data-id="${focused}"]`)?.focus();
   }
 
@@ -144,8 +145,12 @@ export class FormLayer {
     return el;
   }
 
-  private link(l: LinkData): HTMLElement {
+  private link(l: LinkData, page: number, index: number): HTMLElement {
     const a = document.createElement("a");
+    a.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      this.host.deleteLink(page, index, l.page !== null ? `page ${l.page + 1}` : l.uri);
+    });
     a.className = "pdf-link";
     Object.assign(a.style, { left: `${l.rect.x}px`, top: `${l.rect.y}px`, width: `${l.rect.width}px`, height: `${l.rect.height}px` });
     if (l.page !== null) {

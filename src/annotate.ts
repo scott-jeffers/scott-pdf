@@ -11,7 +11,8 @@ export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig"
-  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "edit-text" | "add-text";
+  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "edit-text" | "add-text"
+  | "callout" | "link" | "edit-image";
 
 export interface Style {
   color: RGB;
@@ -30,6 +31,10 @@ export interface AnnotatorHost {
   measure(page: number, kind: "distance" | "perimeter" | "area" | "count" | "calibrate", points: Pt[], style: Style): Promise<void>;
   /** Edit the existing line of text at a point, or add new page text there. */
   editText(page: number, x: number, y: number, mode: "edit" | "add", style: Style): void;
+  /** Create a link over a rectangle. */
+  addLink(page: number, rect: { x: number; y: number; width: number; height: number }): void;
+  /** Select an image on the page for moving, resizing, replacing or deleting. */
+  pickImage(page: number, x: number, y: number): void;
   /** Live reading while drawing a measurement. */
   measureLabel(page: number, kind: "distance" | "perimeter" | "area", points: Pt[]): string;
   author(): string;
@@ -41,7 +46,7 @@ export interface AnnotatorHost {
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
-const ONE_SHOT = new Set<ToolId>(["m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig"]);
+const ONE_SHOT = new Set<ToolId>(["callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig"]);
 const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
   "field-text": "text",
   "field-check": "checkbox",
@@ -85,6 +90,9 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "m-count": s({ color: [0.9, 0.3, 0.1] }),
     "edit-text": s({}),
     "add-text": s({ color: [0, 0, 0], fontSize: 11 }),
+    callout: s({ color: [0.86, 0.15, 0.15], fontSize: 12 }),
+    link: s({ color: [0.18, 0.44, 0.86] }),
+    "edit-image": s({}),
   };
 })();
 
@@ -293,6 +301,10 @@ export class Annotator {
     const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
     if (!hit) return;
     e.preventDefault();
+    if (this.tool === "edit-image") {
+      this.host.pickImage(hit.page, hit.x, hit.y);
+      return;
+    }
     if (this.tool === "edit-text" || this.tool === "add-text") {
       this.host.editText(hit.page, hit.x, hit.y, this.tool === "edit-text" ? "edit" : "add", this.style);
       return;
@@ -405,6 +417,9 @@ export class Annotator {
       case "ink":
         g.svg.innerHTML = `<polyline points="${g.points.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${st.opacity}"/>`;
         break;
+      case "callout":
+        g.svg.innerHTML = `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="1"/><rect x="${ex}" y="${ey - 12}" width="120" height="24" fill="none" stroke="${color}" stroke-dasharray="3 2"/>`;
+        break;
       case "m-distance":
       case "m-scale": {
         const text = this.tool === "m-distance" ? this.host.measureLabel(g.page, "distance", [g.start, [ex, ey]]) : "";
@@ -501,6 +516,24 @@ export class Annotator {
       return;
     }
     switch (this.tool) {
+      case "callout": {
+        if (!moved) break;
+        const v = await openForm({ title: "Callout text", fields: [{ kind: "textarea", key: "t", label: "Text", rows: 3 }], submitLabel: "Add callout" });
+        if (!v || !String(v.t).trim()) break;
+        const lines = String(v.t).split("\n");
+        const w = Math.max(80, Math.min(260, Math.max(...lines.map((l) => l.length)) * st.fontSize * 0.55 + 12));
+        const h = lines.length * st.fontSize * 1.3 + 8;
+        const leftSide = ex < sx;
+        const r = { x: leftSide ? ex - w : ex, y: ey - h / 2, width: w, height: h };
+        const edge: Pt = [leftSide ? r.x + w : r.x, ey];
+        const knee: Pt = [edge[0] + (leftSide ? 16 : -16), ey];
+        await this.create(g.page, { type: "FreeText", rect: r, contents: String(v.t), fontSize: st.fontSize, textColor: st.color, callout: [g.start, knee, edge] });
+        break;
+      }
+      case "link":
+        if (moved && box.width > 4 && box.height > 4) this.host.addLink(g.page, box);
+        this.setTool("select");
+        break;
       case "m-distance":
       case "m-scale":
         if (moved) await this.host.measure(g.page, this.tool === "m-scale" ? "calibrate" : "distance", [g.start, [ex, ey]], st);

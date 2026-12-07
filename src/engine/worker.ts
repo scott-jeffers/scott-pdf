@@ -17,6 +17,7 @@ import type {
   TextLine,
 } from "./protocol";
 import { readWidgets, formData } from "./forms";
+import { getAttachment, imagePng, listAttachments, listImages, listLayers } from "./extras";
 import { pageStructure, reflowToPdf, searchPage, searchRegex, textAt } from "./convert";
 import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, saveOptionString, type EncryptionState } from "./edit";
 import { exportAnnots, readAnnots, textQuads } from "./annots";
@@ -163,10 +164,30 @@ function unlock({ password }: EngineCalls["unlock"]["args"]): OpenResult {
 
 function edit(op: EngineCalls["edit"]["args"]): EngineCalls["edit"]["result"] {
   const d = requireDoc();
-  d.beginOperation(op.op);
+  try {
+    d.beginOperation(op.op);
+  } catch {
+    // An implicit operation (e.g. from drawing an annotation's appearance)
+    // was left open; close it and start ours.
+    try {
+      d.endOperation();
+    } catch {
+      /* nothing open after all */
+    }
+    d.beginOperation(op.op);
+  }
   try {
     const label = applyEdit(d, op);
     d.endOperation();
+    // Some engine functions open their own nested operation; close any left over.
+    for (let i = 0; i < 4; i++) {
+      try {
+        d.getJournal();
+        break;
+      } catch {
+        d.endOperation();
+      }
+    }
     // Rename the journal step to something a person understands.
     renameLastStep(label);
   } catch (err) {
@@ -348,6 +369,11 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   "export-annots": () => exportAnnots(requireDoc()),
   widgets: ({ page }) => readWidgets(requireDoc(), page),
   "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),
+  attachments: () => listAttachments(requireDoc()),
+  attachment: ({ name }) => getAttachment(requireDoc(), name),
+  "layer-list": () => listLayers(requireDoc()),
+  images: ({ page }) => listImages(requireDoc(), page),
+  "image-png": ({ page, index }) => imagePng(requireDoc(), page, index),
   links: ({ page: index }) => {
     const d = requireDoc();
     const page = d.loadPage(index);
@@ -411,6 +437,7 @@ self.onmessage = (event: MessageEvent<Request>) => {
     reply = { id, ok: true, result };
   } catch (err) {
     reply = { id, ok: false, error: err instanceof Error ? err.message : String(err) };
+    console.error("[engine]", call, (args as { op?: string })?.op ?? "", reply.error, err instanceof Error ? err.stack : "");
   }
   self.postMessage(reply, transfer);
 };

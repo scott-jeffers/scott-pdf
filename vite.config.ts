@@ -43,6 +43,12 @@ export default defineConfig({
             handler: "CacheFirst",
             options: { cacheName: "scottpdf-ocr", expiration: { maxEntries: 20 } },
           },
+          {
+            // Extra OCR languages, downloaded only when chosen.
+            urlPattern: ({ url }) => url.hostname === "cdn.jsdelivr.net" && url.pathname.includes("tesseract.js-data"),
+            handler: "CacheFirst",
+            options: { cacheName: "scottpdf-ocr-langs", expiration: { maxEntries: 40 } },
+          },
         ],
       },
     }),

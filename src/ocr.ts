@@ -3,29 +3,41 @@
 
 import type { Worker as TesseractWorker } from "tesseract.js";
 
-let worker: Promise<TesseractWorker> | null = null;
+const workers = new Map<string, Promise<TesseractWorker>>();
+
+/** Languages offered. English ships with ScottPDF; others download once (your document is never sent). */
+export const OCR_LANGUAGES: [string, string][] = [
+  ["eng", "English"], ["spa", "Spanish"], ["fra", "French"], ["deu", "German"], ["ita", "Italian"], ["por", "Portuguese"],
+  ["nld", "Dutch"], ["pol", "Polish"], ["swe", "Swedish"], ["dan", "Danish"], ["nor", "Norwegian"], ["fin", "Finnish"],
+  ["ces", "Czech"], ["ron", "Romanian"], ["hun", "Hungarian"], ["tur", "Turkish"], ["ell", "Greek"], ["rus", "Russian"],
+  ["ukr", "Ukrainian"], ["ara", "Arabic"], ["heb", "Hebrew"], ["hin", "Hindi"], ["vie", "Vietnamese"], ["tha", "Thai"],
+  ["ind", "Indonesian"], ["chi_sim", "Chinese (Simplified)"], ["chi_tra", "Chinese (Traditional)"], ["jpn", "Japanese"], ["kor", "Korean"],
+];
 
 function assetBase(): string {
   return new URL(`${import.meta.env.BASE_URL}ocr/`, location.href).href;
 }
 
-async function getWorker(): Promise<TesseractWorker> {
-  if (!worker) {
-    worker = (async () => {
+async function getWorker(lang: string): Promise<TesseractWorker> {
+  let w = workers.get(lang);
+  if (!w) {
+    w = (async () => {
       const { createWorker } = await import("tesseract.js");
       const base = assetBase();
-      return createWorker("eng", 1, {
+      const langPath = lang === "eng" ? base : `https://cdn.jsdelivr.net/npm/@tesseract.js-data/${lang}/4.0.0_best_int`;
+      return createWorker(lang, 1, {
         workerPath: base + "worker.min.js",
         corePath: base,
-        langPath: base,
+        langPath,
         gzip: true,
-        cacheMethod: "none",
+        cacheMethod: lang === "eng" ? "none" : "write",
         workerBlobURL: false,
       });
     })();
-    worker.catch(() => (worker = null));
+    w.catch(() => workers.delete(lang));
+    workers.set(lang, w);
   }
-  return worker;
+  return w;
 }
 
 export interface OcrWord {
@@ -37,8 +49,8 @@ export interface OcrWord {
 }
 
 /** Recognize words in a page image rendered at `dpi`; positions come back in PDF points. */
-export async function recognize(image: Blob, dpi: number): Promise<OcrWord[]> {
-  const w = await getWorker();
+export async function recognize(image: Blob, dpi: number, lang = "eng"): Promise<OcrWord[]> {
+  const w = await getWorker(lang);
   const { data } = await w.recognize(image, {}, { blocks: true, text: false });
   const k = 72 / dpi;
   const words: OcrWord[] = [];

@@ -54,6 +54,13 @@ export class Engine {
     });
   }
 
+  /** Stop the engine (used for one-off engines such as batch processing). */
+  terminate(): void {
+    this.worker.terminate();
+    for (const p of this.pending.values()) p.reject(new Error("Engine stopped"));
+    this.pending.clear();
+  }
+
   whenReady(): Promise<void> {
     return this.ready;
   }

@@ -27,17 +27,17 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Images to PDF; PDF to PNG/JPEG
 - [x] Headers, footers, page numbers, Bates numbering
 - [x] Text watermarks
-- [ ] Image watermarks
+- [x] Image watermarks and logos
 - [x] Encrypt and decrypt; set permissions
 - [x] Edit metadata (title, author, keywords)
-- [ ] Batch mode: apply any tool to many files at once, no limits
+- [x] Batch mode: compress, number, watermark, protect, sanitize, flatten, PDF/A or rotate many files at once
 
 ## Phase 2 — Annotation and markup
 
 - [x] Highlight, underline, strikeout, squiggly (text-aware)
 - [x] Sticky notes and comment threads with replies and status
 - [x] Text boxes
-- [ ] Callouts (text box with leader line)
+- [x] Callouts (text box with leader line)
 - [x] Shapes: line, arrow, rectangle, ellipse, polygon, polyline, cloud
 - [x] Freehand ink (mouse, pen, touch)
 - [ ] Pressure-sensitive ink width
@@ -62,7 +62,7 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Fill any AcroForm; tab between fields
 - [x] Create forms: text, checkbox, radio, dropdown, signature fields
 - [ ] Create list boxes, buttons and date pickers
-- [ ] Auto-detect fields on flat forms
+- [x] Auto-detect fields on flat forms (blank lines, underlines, boxes)
 - [ ] Form calculations and validation
 - [x] Export and import form data (XFDF/CSV/JSON)
 - [x] Fill-and-sign: draw, type or upload a signature; saved signatures; initials; date
@@ -77,20 +77,21 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 ## Phase 6 — OCR and text
 
 - [x] OCR for scanned PDFs (local, Tesseract WebAssembly), English
-- [ ] OCR in more languages
+- [x] OCR in 29 languages (English built in, others downloaded once)
 - [x] Make scanned PDFs searchable and selectable
 - [x] Edit existing text line by line (matched to a standard font of the same style, size and color)
 - [ ] Edit text keeping the original embedded font; reflow whole paragraphs
-- [ ] Edit, replace, move and resize images
+- [x] Move, resize, replace and delete images
 - [x] Clickable links (web and in-document)
-- [ ] Create and edit links
+- [x] Create and remove links
 
 ## Phase 7 — Professional and technical
 
 - [x] Measurement tools: calibrate scale, distance, perimeter, area, count
 - [x] Compare two PDFs: changed areas clouded, with words added and removed
 - [ ] Compare: side-by-side and overlay views
-- [ ] Layers (optional content): show, hide, flatten
+- [x] Layers: show and hide (saved as the default view)
+- [ ] Layers: flatten
 - [x] PDF/A-2b conversion (best effort: embeds standard fonts, sRGB output intent, XMP, removes forbidden content)
 - [ ] Full PDF/A validation built in
 - [ ] Accessibility: tag checking, reading order, alt text
@@ -108,6 +109,8 @@ High-fidelity Office conversion is the hardest problem on this list. The goal is
 ## Viewing
 
 - [x] Print
+- [x] Attachments: view, download, add, remove
+- [x] Measurement labels move with their shapes
 - [x] Two-page view and full-screen presentation
 - [x] Edit bookmarks
 - [x] Search: match case, whole words, find & replace

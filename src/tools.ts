@@ -3,6 +3,8 @@
 import type { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, Permission, SaveOptions, StampPosition, StampSpec } from "./engine/protocol";
 import { openForm, showField, type Field, type FormValues } from "./dialog";
+import { OCR_LANGUAGES } from "./ocr";
+import { Engine as EngineClass } from "./engine/client";
 import { baseName, downloadFiles, formatBytes, formatRanges, parseRanges } from "./util";
 
 export interface ToolContext {
@@ -602,7 +604,8 @@ export const TOOLS: Tool[] = [
           pagesField(ctx),
           { kind: "checkbox", key: "skip", label: "Skip pages that already have text", value: true },
           { kind: "select", key: "dpi", label: "Quality", value: "300", options: [["200", "Fast (200 dpi)"], ["300", "Accurate (300 dpi)"], ["400", "Small print (400 dpi)"]] },
-          { kind: "note", text: "Language: English. More languages are planned." },
+          { kind: "select", key: "lang", label: "Language", value: "eng", options: OCR_LANGUAGES },
+          { kind: "note", text: "English is built in. Other languages download once (2–15 MB) from jsDelivr, a public file server; your document is never sent anywhere." },
         ],
         submitLabel: "Recognize",
         validate: validatePages(ctx),
@@ -618,12 +621,13 @@ export const TOOLS: Tool[] = [
         }
       }
       const { recognize } = await import("./ocr");
+      const lang = String(v.lang || "eng");
       const dpi = Number(v.dpi);
       const results: { page: number; words: Awaited<ReturnType<typeof recognize>> }[] = [];
       for (let i = 0; i < pages.length; i++) {
         const words = await ctx.busy(`Recognizing text: page ${i + 1} of ${pages.length}…`, async () => {
           const [png] = await ctx.engine.call("export-images", { pages: [pages[i]], dpi, format: "png", quality: 90 });
-          return recognize(new Blob([png], { type: "image/png" }), dpi);
+          return recognize(new Blob([png], { type: "image/png" }), dpi, lang);
         });
         results.push({ page: pages[i], words });
       }
@@ -801,6 +805,196 @@ export const TOOLS: Tool[] = [
           .join("\n")}\n</fields>\n<f href="${x(ctx.fileName())}"/>\n</xfdf>`;
         downloadFiles([{ name: `${base}-form.xfdf`, data: new TextEncoder().encode(xml), type: "application/vnd.adobe.xfdf" }], "");
       }
+    },
+  },
+
+  {
+    id: "image-watermark",
+    label: "Image watermark or logo",
+    group: "Add to pages",
+    icon: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="10" cy="9" r="2"/><path d="M20 16l-5-5-7 7"/>',
+    hint: "Put a logo or picture on pages",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Image watermark or logo",
+        fields: [
+          { kind: "file", key: "file", label: "Image", accept: "image/*" },
+          { kind: "select", key: "position", label: "Position", value: "center", options: POSITIONS },
+          { kind: "range", key: "scale", label: "Size (width of page)", value: 0.4, min: 0.05, max: 1, step: 0.05, format: (n) => `${Math.round(n * 100)}%` },
+          { kind: "range", key: "opacity", label: "Opacity", value: 0.3, min: 0.05, max: 1, step: 0.05, format: (n) => `${Math.round(n * 100)}%` },
+          pagesField(ctx, "Apply to pages"),
+        ],
+        submitLabel: "Add",
+        validate: (v) => ((v.file as File[]).length ? validatePages(ctx)(v) : "Choose an image."),
+      });
+      if (!v) return;
+      const file = (v.file as File[])[0];
+      const bmp = await createImageBitmap(file);
+      await ctx.edit({ op: "image-stamp", pages: pagesFrom(v, ctx), data: await file.arrayBuffer(), imgWidth: bmp.width, imgHeight: bmp.height, scale: Number(v.scale), position: v.position as StampPosition, opacity: Number(v.opacity) });
+    },
+  },
+  {
+    id: "detect-fields",
+    label: "Detect form fields",
+    group: "Protect",
+    icon: '<rect x="3" y="7" width="18" height="10" rx="1"/><path d="M7 12h6M17 10v4"/>',
+    hint: "Turn fill-in lines and boxes into fields",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Detect form fields",
+        description: "Finds blank lines (____), underlines and empty boxes and turns them into fillable fields. Check the result and right-click any field to rename or delete it.",
+        fields: [pagesField(ctx)],
+        submitLabel: "Detect",
+        validate: validatePages(ctx),
+      });
+      if (!v) return;
+      const info = (await ctx.edit({ op: "detect-fields", pages: pagesFrom(v, ctx) })) as { count?: number } | null;
+      if (info?.count) ctx.toast(`Added ${info.count} field${info.count === 1 ? "" : "s"}.`);
+    },
+  },
+  {
+    id: "attachments",
+    label: "Attachments",
+    group: "File",
+    icon: '<path d="M20 11l-8 8a5 5 0 0 1-7-7l8-8a3.5 3.5 0 0 1 5 5l-8 8a2 2 0 0 1-3-3l7-7"/>',
+    hint: "Files embedded in this PDF",
+    async run(ctx) {
+      for (;;) {
+        const files = await ctx.engine.call("attachments", {});
+        const v = await openForm({
+          title: "Attachments",
+          description: files.length ? files.map((f) => `• ${f.name} (${formatBytes(f.size)})`).join("\n") : "This PDF has no attached files.",
+          fields: [
+            {
+              kind: "select",
+              key: "action",
+              label: "Action",
+              value: "add",
+              options: [["add", "Attach a file…"], ...files.flatMap((f) => [[`save:${f.name}`, `Download ${f.name}`], [`del:${f.name}`, `Remove ${f.name}`]] as [string, string][])],
+            },
+            { kind: "file", key: "file", label: "File to attach", accept: "*/*" },
+          ],
+          submitLabel: "Do it",
+          onChange: (v, form) => showField(form, "file", v.action === "add"),
+          validate: (v) => (v.action === "add" && !(v.file as File[]).length ? "Choose a file to attach." : null),
+        });
+        if (!v) return;
+        const action = String(v.action);
+        if (action === "add") {
+          const f = (v.file as File[])[0];
+          await ctx.edit({ op: "attachment-add", name: f.name, mime: f.type, data: await f.arrayBuffer() });
+        } else if (action.startsWith("save:")) {
+          const name = action.slice(5);
+          const data = await ctx.engine.call("attachment", { name });
+          downloadFiles([{ name, data: new Uint8Array(data), type: "application/octet-stream" }], "");
+          return;
+        } else await ctx.edit({ op: "attachment-delete", name: action.slice(4) });
+      }
+    },
+  },
+  {
+    id: "layers",
+    label: "Layers",
+    group: "File",
+    icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+    hint: "Show or hide layers",
+    async run(ctx) {
+      const layers = await ctx.engine.call("layer-list", {});
+      if (!layers.length) {
+        ctx.toast("This PDF has no layers.");
+        return;
+      }
+      const v = await openForm({
+        title: "Layers",
+        description: "Choose which layers show. This also becomes the default view when the file is opened elsewhere.",
+        fields: layers.map((l) => ({ kind: "checkbox" as const, key: `l${l.index}`, label: l.name, value: l.visible })),
+        submitLabel: "Apply",
+      });
+      if (!v) return;
+      await ctx.edit({ op: "layers", visible: Object.fromEntries(layers.map((l) => [l.index, !!v[`l${l.index}`]])) });
+    },
+  },
+  {
+    id: "batch",
+    label: "Batch process files",
+    group: "File",
+    icon: '<rect x="7" y="3" width="13" height="15" rx="1"/><path d="M4 7v13h12"/>',
+    hint: "Apply a tool to many PDFs at once",
+    available: () => true,
+    async run(ctx) {
+      const v = await openForm({
+        title: "Batch process files",
+        description: "Pick any number of PDFs. Each is processed on this device and the results download together as a zip. The open document isn't changed.",
+        fields: [
+          { kind: "file", key: "files", label: "PDFs", accept: "application/pdf,.pdf", multiple: true },
+          {
+            kind: "select",
+            key: "action",
+            label: "Action",
+            value: "compress",
+            options: [
+              ["compress", "Compress (balanced)"],
+              ["numbers", "Add page numbers"],
+              ["watermark", "Add a text watermark"],
+              ["protect", "Password protect"],
+              ["sanitize", "Remove hidden information"],
+              ["flatten", "Flatten markup and forms"],
+              ["pdfa", "Convert to PDF/A"],
+              ["rotate", "Rotate all pages right"],
+            ],
+          },
+          { kind: "text", key: "text", label: "Watermark text", value: "CONFIDENTIAL" },
+          { kind: "password", key: "password", label: "Password" },
+        ],
+        submitLabel: "Process",
+        onChange: (v, form) => {
+          showField(form, "text", v.action === "watermark");
+          showField(form, "password", v.action === "protect");
+        },
+        validate: (v) => (!(v.files as File[]).length ? "Choose some PDFs." : v.action === "protect" && !String(v.password) ? "Enter a password." : null),
+      });
+      if (!v) return;
+      const files = v.files as File[];
+      const action = String(v.action);
+      const engine = new EngineClass();
+      const out: { name: string; data: Uint8Array; type: string }[] = [];
+      const failed: string[] = [];
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          await ctx.busy(`Processing ${i + 1} of ${files.length}: ${f.name}…`, async () => {
+            try {
+              const data = await f.arrayBuffer();
+              const res = await engine.call("open", { data, kind: "pdf" }, [data]);
+              if (res.status !== "ok") throw new Error("password-protected");
+              const all = [...Array(res.info.pageCount).keys()];
+              let save: SaveOptions = {};
+              const op: EditOp | null =
+                action === "compress" ? { op: "compress-images", maxDpi: 150, quality: 75 }
+                : action === "numbers" ? { op: "stamp", pages: all, label: "n", stamps: [stamp({ text: "Page {n} of {total}" })] }
+                : action === "watermark" ? { op: "stamp", pages: all, label: "w", stamps: [stamp({ text: String(v.text), position: "center", size: 60, rotation: 45, opacity: 0.25, color: [0.78, 0.25, 0.17], font: "Helvetica-Bold" })] }
+                : action === "sanitize" ? { op: "sanitize", options: { metadata: true, javascript: true, attachments: true, comments: false, hiddenLayers: false, thumbnails: true } }
+                : action === "flatten" ? { op: "flatten", annotations: true, forms: true }
+                : action === "pdfa" ? { op: "pdfa" }
+                : action === "rotate" ? { op: "rotate", pages: all, degrees: 90 }
+                : null;
+              if (op) await engine.call("edit", op);
+              if (action === "compress") save = { subsetFonts: true };
+              if (action === "protect") save = { encryption: { mode: "set", userPassword: String(v.password), ownerPassword: "", permissions: ["print", "print-hq", "copy", "annotate", "form", "edit", "assemble", "accessibility"] } };
+              if (action === "pdfa") save = { encryption: { mode: "remove" } };
+              const { data: bytes } = await engine.call("save", save);
+              out.push({ name: f.name, data: new Uint8Array(bytes), type: "application/pdf" });
+            } catch (err) {
+              console.error(err);
+              failed.push(f.name);
+            }
+          });
+        }
+      } finally {
+        engine.terminate();
+      }
+      if (out.length) downloadFiles(out, `batch-${action}.zip`);
+      ctx.toast(`Processed ${out.length} file${out.length === 1 ? "" : "s"}${failed.length ? `; couldn't process ${failed.join(", ")}` : ""}.`);
     },
   },
 

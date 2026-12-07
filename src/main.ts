@@ -81,6 +81,8 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   edit: (op) => edit(op),
   signature: (kind) => getSignature(kind),
   editText: (page, x, y, mode, style) => void openTextEditor(page, x, y, mode, style),
+  addLink: (page, rect) => void addLinkDialog(page, rect),
+  pickImage: (page, x, y) => void pickImage(page, x, y),
   measureLabel(page, kind, pts) {
     const scale = state.info?.scales[page] ?? DEFAULT_SCALE;
     if (kind === "area") return `${formatArea(polyArea(pts), scale)}`;
@@ -118,6 +120,9 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
 const formLayer: FormLayer = new FormLayer(engine, viewer, {
   edit: (op) => edit(op),
   goTo: (page) => viewer.goTo(page),
+  async deleteLink(page, index, label) {
+    if (await confirmDialog("Remove link?", `This removes the link to ${label}. The text stays.`, "Remove link")) await edit({ op: "link-delete", page, index });
+  },
   async sign(field) {
     const png = await getSignature("signature");
     if (!png) return;
@@ -1468,4 +1473,110 @@ try {
   }
 } catch {
   /* storage unavailable */
+}
+
+
+// ---- Links and images ------------------------------------------------------------------
+
+async function addLinkDialog(page: number, rect: { x: number; y: number; width: number; height: number }): Promise<void> {
+  if (!state.info) return;
+  const v = await openForm({
+    title: "Add link",
+    fields: [
+      { kind: "select", key: "kind", label: "Link to", value: "web", options: [["web", "A web address"], ["page", "A page in this document"]] },
+      { kind: "text", key: "url", label: "Web address", placeholder: "https://" },
+      { kind: "number", key: "page", label: "Page", value: 1, min: 1, max: state.info.pageCount },
+    ],
+    submitLabel: "Add link",
+    onChange: (v, form) => {
+      form.querySelector<HTMLElement>('[data-field="url"]')!.hidden = v.kind !== "web";
+      form.querySelector<HTMLElement>('[data-field="page"]')!.hidden = v.kind !== "page";
+    },
+    validate: (v) => (v.kind === "web" && !/^(https?:\/\/|mailto:)\S+/i.test(String(v.url).trim()) ? "Enter a web address starting with https://" : null),
+  });
+  if (!v) return;
+  await edit({ op: "link-add", page, rect, uri: v.kind === "web" ? String(v.url).trim() : null, target: v.kind === "page" ? Number(v.page) - 1 : null });
+}
+
+async function pickImage(page: number, x: number, y: number): Promise<void> {
+  document.querySelector(".image-editor")?.remove();
+  const images = await engine.call("images", { page });
+  const hit = [...images].reverse().find((im) => x >= im.x && x <= im.x + im.width && y >= im.y && y <= im.y + im.height);
+  if (!hit) {
+    toast("There's no image there. Click on a picture on the page.");
+    return;
+  }
+  const layer = viewer.pageLayer(page);
+  if (!layer) return;
+  const box = document.createElement("div");
+  box.className = "image-editor";
+  box.tabIndex = 0;
+  const place = (r: { x: number; y: number; width: number; height: number }) =>
+    Object.assign(box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
+  let rect = { x: hit.x, y: hit.y, width: hit.width, height: hit.height };
+  place(rect);
+  box.innerHTML = `<span class="annot-handle se" data-corner="se"></span><div class="image-actions"><button class="btn small" data-a="replace">Replace…</button><button class="btn small" data-a="delete">Delete</button><button class="btn small" data-a="done">Done</button></div>`;
+  layer.append(box);
+  box.focus();
+  const original = { ...rect };
+  const commit = async () => {
+    box.remove();
+    const moved = Math.abs(rect.x - original.x) + Math.abs(rect.y - original.y) + Math.abs(rect.width - original.width) + Math.abs(rect.height - original.height) > 1;
+    if (!moved) return;
+    const png = await engine.call("image-png", { page, index: hit.index });
+    await edit({ op: "image-place", page, rect, data: png, opacity: 1, replace: original });
+  };
+  box.addEventListener("pointerdown", (e) => {
+    e.stopPropagation(); // keep the page from treating this as a new pick
+    const t = e.target as HTMLElement;
+    if (t.closest(".image-actions")) return;
+    e.preventDefault();
+    box.setPointerCapture(e.pointerId);
+    const start = { x: e.clientX, y: e.clientY, rect: { ...rect } };
+    const corner = t.dataset.corner;
+    const k = viewer.scale;
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - start.x) / k;
+      const dy = (ev.clientY - start.y) / k;
+      if (corner) {
+        const w = Math.max(10, start.rect.width + dx);
+        rect = { ...start.rect, width: w, height: (w * start.rect.height) / start.rect.width }; // keep proportions
+      } else rect = { ...start.rect, x: start.rect.x + dx, y: start.rect.y + dy };
+      place(rect);
+    };
+    const up = () => {
+      box.removeEventListener("pointermove", move);
+      box.removeEventListener("pointerup", up);
+    };
+    box.addEventListener("pointermove", move);
+    box.addEventListener("pointerup", up);
+  });
+  box.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Delete" || e.key === "Backspace") box.querySelector<HTMLElement>('[data-a="delete"]')!.click();
+    else if (e.key === "Enter") void commit();
+    else if (e.key === "Escape") box.remove();
+  });
+  box.querySelector('[data-a="done"]')!.addEventListener("click", () => void commit());
+  box.querySelector('[data-a="delete"]')!.addEventListener("click", async () => {
+    box.remove();
+    await edit({ op: "image-delete", page, rect: original });
+  });
+  box.querySelector('[data-a="replace"]')!.addEventListener("click", () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.addEventListener("change", async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      box.remove();
+      const bmp = await createImageBitmap(file);
+      // Fit the new picture inside the old one's box, keeping its proportions.
+      const kk = Math.min(rect.width / bmp.width, rect.height / bmp.height);
+      const w = bmp.width * kk;
+      const h = bmp.height * kk;
+      await edit({ op: "image-place", page, rect: { x: rect.x + (rect.width - w) / 2, y: rect.y + (rect.height - h) / 2, width: w, height: h }, data: await file.arrayBuffer(), opacity: 1, replace: original });
+    });
+    input.click();
+  });
 }

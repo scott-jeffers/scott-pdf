@@ -120,6 +120,12 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
     const color = spec.textColor ?? spec.color ?? (cur.color as [number, number, number]);
     a.setDefaultAppearance("Helv", spec.fontSize ?? cur.size, color as mupdf.AnnotColor);
   }
+  if (spec.callout && a.getType() === "FreeText") {
+    a.setIntent("FreeTextCallout");
+    a.setCalloutLine(spec.callout.map(abs));
+    a.setCalloutStyle("OpenArrow");
+    a.setBorderWidth(1);
+  }
   if (spec.replyTo !== undefined && spec.replyTo !== null) {
     a.getObject().put("IRT", doc.newIndirect(spec.replyTo));
   }
@@ -152,7 +158,17 @@ export function addAnnot(doc: mupdf.PDFDocument, index: number, spec: AnnotSpec)
 export function updateAnnot(doc: mupdf.PDFDocument, index: number, id: number, spec: Partial<AnnotSpec>, move?: { dx: number; dy: number }): void {
   const page = doc.loadPage(index);
   const a = findAnnot(page, id);
-  if (move && (move.dx || move.dy)) moveAnnot(a, move.dx, move.dy);
+  if (move && (move.dx || move.dy)) {
+    moveAnnot(a, move.dx, move.dy);
+    // Measurement labels and other attached text move along.
+    for (const other of page.getAnnotations()) {
+      const irt = other.getObject().get("IRT");
+      if (other.getType() === "FreeText" && irt.isIndirect() && irt.asIndirect() === id) {
+        moveAnnot(other, move.dx, move.dy);
+        other.update();
+      }
+    }
+  }
   applySpec(doc, a, page, { type: a.getType(), ...spec } as AnnotSpec);
   page.update();
   page.destroy();

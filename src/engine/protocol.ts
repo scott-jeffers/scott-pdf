@@ -145,6 +145,8 @@ export interface AnnotSpec {
   icon?: string;
   fontSize?: number;
   textColor?: RGB;
+  /** Leader line for a callout text box: [arrow tip, knee, box edge]. */
+  callout?: Pt[];
   replyTo?: number | null;
   state?: string | null;
   /** Image bytes for a custom stamp. */
@@ -202,6 +204,15 @@ export type EditOp =
   | { op: "text-replace"; page: number; run: TextRun; text: string }
   | { op: "text-add"; page: number; x: number; baseline: number; text: string; font: string; size: number; color: RGB }
   | { op: "pdfa" }
+  | { op: "link-add"; page: number; rect: { x: number; y: number; width: number; height: number }; uri: string | null; target: number | null }
+  | { op: "link-delete"; page: number; index: number }
+  | { op: "attachment-add"; name: string; mime: string; data: ArrayBuffer }
+  | { op: "attachment-delete"; name: string }
+  | { op: "layers"; visible: Record<number, boolean> }
+  | { op: "image-delete"; page: number; rect: { x: number; y: number; width: number; height: number } }
+  | { op: "image-place"; page: number; rect: { x: number; y: number; width: number; height: number }; data: ArrayBuffer; opacity: number; replace?: { x: number; y: number; width: number; height: number } }
+  | { op: "image-stamp"; pages: number[]; data: ArrayBuffer; imgWidth: number; imgHeight: number; scale: number; position: StampPosition; opacity: number }
+  | { op: "detect-fields"; pages: number[] }
   | { op: "outline-set"; items: OutlineInput[] }
   | { op: "find-replace"; find: string; replace: string; matchCase: boolean; wholeWord: boolean; pages?: number[] }
   | { op: "ocr-text"; pages: { page: number; words: { text: string; x: number; y: number; width: number; height: number }[] }[] }
@@ -252,6 +263,20 @@ export interface LinkData {
   uri: string;
   /** Target page for links inside the document. */
   page: number | null;
+}
+
+export interface LayerInfo {
+  index: number;
+  name: string;
+  visible: boolean;
+}
+
+export interface ImageInfo {
+  index: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface PdfaReport {
@@ -357,6 +382,11 @@ export interface EngineCalls {
   text: { args: { page: number }; result: TextLine[] };
   search: { args: { page: number; query: string; matchCase?: boolean; wholeWord?: boolean }; result: SearchHit[] };
   links: { args: { page: number }; result: LinkData[] };
+  attachments: { args: Record<string, never>; result: { name: string; size: number; mime: string }[] };
+  attachment: { args: { name: string }; result: ArrayBuffer };
+  "layer-list": { args: Record<string, never>; result: LayerInfo[] };
+  images: { args: { page: number }; result: ImageInfo[] };
+  "image-png": { args: { page: number; index: number }; result: ArrayBuffer };
   edit: { args: EditOp; result: DocumentInfo & { createdId?: number; count?: number; report?: unknown } };
   undo: { args: Record<string, never>; result: DocumentInfo };
   redo: { args: Record<string, never>; result: DocumentInfo };

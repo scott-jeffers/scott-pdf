@@ -6,6 +6,7 @@ import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./pro
 import { addAnnot, deleteAnnots, importAnnot, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
 import { findReplace, makePdfa, replaceText, searchRegex } from "./convert";
+import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers } from "./extras";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField } from "./forms";
 
 type Rect = [number, number, number, number];
@@ -62,6 +63,7 @@ const ANNOT_NAMES: Record<string, string> = {
 };
 
 export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
+  docRef = doc;
   lastCreatedId = undefined;
   lastCount = undefined;
   lastReport = undefined;
@@ -100,6 +102,48 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       });
       if (!lastCount) throw new Error(`“${op.find}” wasn't found.`);
       return "Replace text";
+    }
+    case "link-add":
+      addLink(doc, op.page, op.rect, op.uri, op.target);
+      return "Add link";
+    case "link-delete":
+      deleteLink(doc, op.page, op.index);
+      return "Delete link";
+    case "attachment-add":
+      addAttachment(doc, op.name, op.mime, op.data);
+      return "Attach file";
+    case "attachment-delete":
+      doc.deleteEmbeddedFile(op.name);
+      return "Remove attachment";
+    case "layers":
+      setLayers(doc, op.visible);
+      return "Change layers";
+    case "image-delete":
+      removeImages(doc, op.page, op.rect);
+      return "Delete image";
+    case "image-place":
+      if (op.replace) removeImages(doc, op.page, op.replace);
+      placeImage(doc, op.page, op.rect, op.data, op.opacity, imageHelpers);
+      return op.replace ? "Move image" : "Add image";
+    case "image-stamp": {
+      for (const i of op.pages) {
+        const page = doc.loadPage(i);
+        const [x0, y0, x1, y1] = page.getBounds();
+        page.destroy();
+        const rect = imageRectFor(x1 - x0, y1 - y0, op.imgWidth, op.imgHeight, op.scale, op.position, 36);
+        placeImage(doc, i, rect, op.data, op.opacity, imageHelpers);
+      }
+      return "Add image watermark";
+    }
+    case "detect-fields": {
+      let n = 0;
+      for (const i of op.pages) for (const f of detectFields(doc, i)) {
+        addField(doc, i, { kind: f.kind, rect: f.rect });
+        n++;
+      }
+      lastCount = n;
+      if (!n) throw new Error("No fill-in lines or boxes were found.");
+      return "Detect form fields";
     }
     case "pdfa": {
       lastReport = makePdfa(doc);
@@ -751,3 +795,12 @@ function addPageText(doc: mupdf.PDFDocument, index: number, x: number, baseline:
   content += "ET Q\n";
   wrapContents(doc, page, "", content);
 }
+
+const imageHelpers = {
+  pageObject: (i: number) => pageObject(docRef!, i),
+  visibleBox,
+  rotation,
+  wrap: (p: mupdf.PDFObject, after: string) => wrapContents(docRef!, p, "", after),
+  fmt,
+};
+let docRef: mupdf.PDFDocument | null = null;
