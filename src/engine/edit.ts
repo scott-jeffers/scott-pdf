@@ -4,6 +4,7 @@
 import * as mupdf from "mupdf";
 import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
 import { addAnnot, deleteAnnots, importAnnot, updateAnnot } from "./annots";
+import { compareDocs } from "./compare";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField } from "./forms";
 
 type Rect = [number, number, number, number];
@@ -50,6 +51,8 @@ function rectArray(doc: mupdf.PDFDocument, r: Rect): mupdf.PDFObject {
 export let lastCreatedId: number | undefined;
 /** A count reported by the last operation (matches marked, fields filled…). */
 export let lastCount: number | undefined;
+/** A structured report from the last operation (compare). */
+export let lastReport: unknown;
 
 const ANNOT_NAMES: Record<string, string> = {
   Text: "note", FreeText: "text box", Line: "line", Square: "rectangle", Circle: "ellipse", Polygon: "polygon",
@@ -60,7 +63,20 @@ const ANNOT_NAMES: Record<string, string> = {
 export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
   lastCreatedId = undefined;
   lastCount = undefined;
+  lastReport = undefined;
   switch (op.op) {
+    case "compare": {
+      const other = openPdf(op.data, op.password);
+      const report = compareDocs(doc, other, op.color);
+      other.destroy();
+      lastReport = report;
+      lastCount = report.regions;
+      if (!report.regions) {
+        const extra = report.pagesOnlyHere || report.pagesOnlyThere ? " (apart from the page count)" : "";
+        throw new Error(`No differences found in the ${report.pagesCompared} pages compared${extra}.`);
+      }
+      return "Compare versions";
+    }
     case "field-set":
       setField(doc, op.page, op.id, op.value);
       return "Fill form field";

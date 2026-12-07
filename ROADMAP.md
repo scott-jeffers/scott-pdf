@@ -84,8 +84,9 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 
 ## Phase 7 — Professional and technical
 
-- [ ] Measurement tools: calibrate scale, distance, perimeter, area, count
-- [ ] Compare two PDFs: text differences and visual overlay
+- [x] Measurement tools: calibrate scale, distance, perimeter, area, count
+- [x] Compare two PDFs: changed areas clouded, with words added and removed
+- [ ] Compare: side-by-side and overlay views
 - [ ] Layers (optional content): show, hide, flatten
 - [ ] PDF/A conversion and validation (archiving)
 - [ ] Accessibility: tag checking, reading order, alt text

@@ -17,7 +17,7 @@ import type {
   TextLine,
 } from "./protocol";
 import { readWidgets, formData } from "./forms";
-import { applyEdit, imagesToPdf, lastCount, lastCreatedId, readMetadata, saveOptionString, type EncryptionState } from "./edit";
+import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, saveOptionString, type EncryptionState } from "./edit";
 import { exportAnnots, readAnnots, textQuads } from "./annots";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -166,7 +166,7 @@ function edit(op: EngineCalls["edit"]["args"]): EngineCalls["edit"]["result"] {
     d.abandonOperation();
     throw err;
   }
-  return { ...describe(d), createdId: lastCreatedId, count: lastCount };
+  return { ...describe(d), createdId: lastCreatedId, count: lastCount, report: lastReport };
 }
 
 function renameLastStep(label: string): void {

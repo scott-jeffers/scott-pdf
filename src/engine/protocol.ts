@@ -199,6 +199,7 @@ export type EditOp =
   | { op: "redact-mark"; search: RedactSearch }
   | { op: "redact-apply"; blackBoxes: boolean }
   | { op: "sanitize"; options: SanitizeOptions }
+  | { op: "compare"; data: ArrayBuffer; password?: string; color: RGB }
   | { op: "set-scale"; pages: number[]; scale: PageScale | null }
   | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "count"; points: Pt[]; label: string; color: RGB; width: number; author?: string };
 
@@ -299,7 +300,7 @@ export interface EngineCalls {
   render: { args: { page: number; scale: number }; result: RenderResult };
   text: { args: { page: number }; result: TextLine[] };
   search: { args: { page: number; query: string }; result: SearchHit[] };
-  edit: { args: EditOp; result: DocumentInfo & { createdId?: number; count?: number } };
+  edit: { args: EditOp; result: DocumentInfo & { createdId?: number; count?: number; report?: unknown } };
   undo: { args: Record<string, never>; result: DocumentInfo };
   redo: { args: Record<string, never>; result: DocumentInfo };
   save: { args: SaveOptions; result: { data: ArrayBuffer; info: DocumentInfo } };

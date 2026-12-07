@@ -560,6 +560,34 @@ export const TOOLS: Tool[] = [
     },
   },
 
+  {
+    id: "compare",
+    label: "Compare with another version",
+    group: "Pages",
+    icon: '<rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/><path d="M6 9h2M16 9h2M6 13h2M16 13h2"/>',
+    hint: "Cloud every change between two PDFs",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Compare with another version",
+        description: "Pick the older (or other) version. Every changed area in this document is marked with a cloud listing the words added and removed. You can undo the marks in one step.",
+        fields: [
+          { kind: "file", key: "file", label: "Other version", accept: "application/pdf,.pdf" },
+          { kind: "color", key: "color", label: "Cloud color", value: "#dc2626" },
+        ],
+        submitLabel: "Compare",
+        validate: (v) => ((v.file as File[]).length ? null : "Choose the PDF to compare with."),
+      });
+      if (!v) return;
+      const file = (v.file as File[])[0];
+      const data = await file.arrayBuffer();
+      const info = (await ctx.edit({ op: "compare", data, color: hexToRgb(String(v.color)) })) as { count?: number; report?: { pagesCompared: number; changedPages: number[]; pagesOnlyHere: number; pagesOnlyThere: number } } | null;
+      const r = info?.report;
+      if (!r) return;
+      const extra = r.pagesOnlyHere ? ` This version has ${r.pagesOnlyHere} more page${r.pagesOnlyHere === 1 ? "" : "s"}.` : r.pagesOnlyThere ? ` The other version has ${r.pagesOnlyThere} more page${r.pagesOnlyThere === 1 ? "" : "s"}.` : "";
+      ctx.toast(`${info!.count} change${info!.count === 1 ? "" : "s"} on ${r.changedPages.length} of ${r.pagesCompared} pages.${extra} See them in the Comments tab.`);
+    },
+  },
+
   // ---- Protect & forms --------------------------------------------------------
   {
     id: "redact-search",
