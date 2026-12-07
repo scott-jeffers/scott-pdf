@@ -11,7 +11,9 @@
     "preview": "vite preview",
     "check": "tsc --noEmit",
     "predev": "node scripts/copy-ocr.mjs",
-    "prebuild": "node scripts/copy-ocr.mjs"
+    "prebuild": "node scripts/copy-ocr.mjs",
+    "test": "vitest run",
+    "test:e2e": "node tests/e2e/smoke.mjs"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
@@ -23,8 +25,10 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "happy-dom": "^20.14.6",
     "typescript": "^5.9.3",
     "vite": "^8.4.1",
-    "vite-plugin-pwa": "^1.3.0"
+    "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^3.2.7"
   }
 }

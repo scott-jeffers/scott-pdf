@@ -1,0 +1,55 @@
+// End-to-end smoke test: builds are served by `vite preview` and driven with Playwright.
+// Run: npm run build && npx vite preview --port 4173 & node tests/e2e/smoke.mjs
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+// Use the project's Playwright if installed, else a globally installed one (NODE_PATH).
+const { chromium } = await import("playwright").catch(() => createRequire(import.meta.url)("playwright"));
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixture = (n) => join(here, "..", "fixtures", n);
+const base = process.env.BASE_URL ?? "http://localhost:4173/";
+const failures = [];
+const check = (ok, what) => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+  if (!ok) failures.push(what);
+};
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+await page.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+await page.goto(base);
+
+await page.setInputFiles("#file-input", fixture("report.pdf"));
+await page.waitForSelector(".page.rendered", { timeout: 30000 });
+check((await page.textContent("#page-count")).includes("12"), "opens a 12-page PDF");
+
+await page.keyboard.press("Control+f");
+await page.keyboard.type("lazy dog");
+await page.waitForFunction(() => /of \d+$/.test(document.querySelector("#search-count").textContent), null, { timeout: 30000 });
+check((await page.textContent("#search-count")).endsWith("334"), "finds all 334 matches");
+await page.keyboard.press("Escape");
+
+await page.click("#organize-btn");
+await page.click('.org-card[data-index="0"]');
+await page.click('[data-org="rotate-right"]');
+await page.waitForTimeout(500);
+check((await page.getAttribute("#undo-btn", "title")).includes("rotate"), "rotates a page");
+await page.keyboard.press("Control+z");
+await page.waitForTimeout(500);
+check(!(await page.getAttribute("#undo-btn", "title")).includes("rotate"), "undoes it");
+await page.click('[data-org="done"]');
+
+await page.setInputFiles("#file-input", fixture("form.pdf"));
+await page.waitForSelector(".ff-text", { timeout: 30000 });
+await page.fill(".ff-text >> nth=0", "Test Name");
+await page.keyboard.press("Tab");
+await page.waitForTimeout(800);
+check((await page.getAttribute("#undo-btn", "title")).includes("form field"), "fills a form field");
+
+check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join("; ") : ""}`);
+await browser.close();
+process.exit(failures.length ? 1 : 0);
