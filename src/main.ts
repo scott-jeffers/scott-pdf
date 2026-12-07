@@ -106,7 +106,10 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
       label = `Count ${countIndex}`;
     } else if (kind === "area") label = `${formatArea(polyArea(pts), scale)} (perimeter ${formatLength(polyLength(pts, true), scale)})`;
     else label = formatLength(polyLength(pts), scale);
-    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined });
+    const upp = scale.unitsPerPoint;
+    const value = kind === "count" ? 1 : kind === "area" ? polyArea(pts) * upp * upp : polyLength(pts) * upp;
+    const unit = kind === "count" ? "items" : kind === "area" ? `sq ${scale.unit}` : scale.unit;
+    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value, unit });
   },
   author: authorName,
   onChange: () => comments.refresh(),
@@ -253,6 +256,8 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "field-radio": "Click where the option goes · give options in a group the same name",
   "field-combo": "Drag a box for the dropdown",
   "field-sig": "Drag a box for the signature field",
+  "field-date": "Drag a box for the date field",
+  "field-list": "Drag a box for the list",
   "m-scale": "Draw along a dimension you know the length of",
   "m-distance": "Drag to measure a distance",
   "m-perimeter": "Click each point · double-click or Enter to finish",

@@ -17,6 +17,8 @@ import type {
   TextLine,
 } from "./protocol";
 import { readWidgets, formData } from "./forms";
+import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./reports";
+import { openPdf } from "./edit";
 import { getAttachment, imagePng, listAttachments, listImages, listLayers } from "./extras";
 import { pageStructure, reflowToPdf, searchPage, searchRegex, textAt } from "./convert";
 import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, saveOptionString, type EncryptionState } from "./edit";
@@ -388,6 +390,17 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   "export-annots": () => exportAnnots(requireDoc()),
   widgets: ({ page }) => readWidgets(requireDoc(), page),
   "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),
+  check: () => checkDocument(requireDoc()),
+  measurements: () => listMeasurements(requireDoc()),
+  "html-to-pdf": ({ html }) => htmlToPdf(html),
+  "compare-visual": ({ data, mode }) => {
+    const other = openPdf(data);
+    try {
+      return visualCompare(requireDoc(), other, mode);
+    } finally {
+      other.destroy();
+    }
+  },
   attachments: () => listAttachments(requireDoc()),
   attachment: ({ name }) => getAttachment(requireDoc(), name),
   "layer-list": () => listLayers(requireDoc()),
@@ -453,6 +466,7 @@ self.onmessage = (event: MessageEvent<Request>) => {
     if (call === "render") transfer.push((result as RenderResult).pixels);
     if (call === "save") transfer.push((result as EngineCalls["save"]["result"]).data);
     if (call === "extract" || call === "export-images") transfer.push(...(result as ArrayBuffer[]));
+    if (call === "html-to-pdf" || call === "compare-visual") transfer.push(result as ArrayBuffer);
     reply = { id, ok: true, result };
   } catch (err) {
     reply = { id, ok: false, error: err instanceof Error ? err.message : String(err) };

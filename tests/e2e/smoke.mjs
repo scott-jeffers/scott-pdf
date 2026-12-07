@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 // Use the project's Playwright if installed, else a globally installed one (NODE_PATH).
-const { chromium } = await import("playwright").catch(() => createRequire(import.meta.url)("playwright"));
+const pw = await import("playwright").catch(() => createRequire(import.meta.url)("playwright"));
+// BROWSER=chromium (default), firefox or webkit (Safari's engine).
+const browserType = pw[process.env.BROWSER ?? "chromium"];
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (n) => join(here, "..", "fixtures", n);
@@ -16,7 +18,8 @@ const check = (ok, what) => {
   if (!ok) failures.push(what);
 };
 
-const browser = await chromium.launch();
+const browser = await browserType.launch();
+console.log(`Browser: ${process.env.BROWSER ?? "chromium"}`);
 const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));

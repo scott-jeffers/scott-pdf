@@ -40,7 +40,7 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Callouts (text box with leader line)
 - [x] Shapes: line, arrow, rectangle, ellipse, polygon, polyline, cloud
 - [x] Freehand ink (mouse, pen, touch)
-- [ ] Pressure-sensitive ink width
+- [x] Pressure-sensitive pen (saved as a filled outline, since PDF ink has one width)
 - [x] Stamps: standard (Approved, Draft…) and custom image stamps
 - [x] Markup properties panel: color, opacity, line width, fonts
 - [x] Markups list: filter, sort, jump to, export to CSV
@@ -61,7 +61,8 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 
 - [x] Fill any AcroForm; tab between fields
 - [x] Create forms: text, checkbox, radio, dropdown, signature fields
-- [ ] Create list boxes, buttons and date pickers
+- [x] Create list boxes and date fields (date picker when filling)
+- [ ] Create push buttons
 - [x] Auto-detect fields on flat forms (blank lines, underlines, boxes)
 - [ ] Form calculations and validation
 - [x] Export and import form data (XFDF/CSV/JSON)
@@ -89,11 +90,12 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 
 - [x] Measurement tools: calibrate scale, distance, perimeter, area, count
 - [x] Compare two PDFs: changed areas clouded, with words added and removed
-- [ ] Compare: side-by-side and overlay views
+- [x] Compare: side-by-side and overlay views
 - [x] Layers: show and hide (saved as the default view)
 - [ ] Layers: flatten
 - [x] PDF/A-2b conversion (best effort: embeds standard fonts, sRGB output intent, XMP, removes forbidden content)
-- [ ] Full PDF/A validation built in
+- [x] PDF/A and accessibility check (key requirements)
+- [ ] Full PDF/A validation (every rule, like veraPDF)
 - [ ] Accessibility: tag checking, reading order, alt text
 - [ ] Print production: color separations preview, output intents, PDF/X
 
@@ -109,6 +111,9 @@ High-fidelity Office conversion is the hardest problem on this list. The goal is
 ## Viewing
 
 - [x] Print
+- [x] Custom text stamps
+- [x] Measurement totals and takeoff CSV
+- [x] Comment summary PDF report
 - [x] Attachments: view, download, add, remove
 - [x] Measurement labels move with their shapes
 - [x] Two-page view and full-screen presentation

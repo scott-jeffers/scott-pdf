@@ -12,7 +12,7 @@ export type ToolId =
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig"
   | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "edit-text" | "add-text"
-  | "callout" | "link" | "edit-image";
+  | "callout" | "link" | "edit-image" | "field-date" | "field-list";
 
 export interface Style {
   color: RGB;
@@ -46,13 +46,15 @@ export interface AnnotatorHost {
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
-const ONE_SHOT = new Set<ToolId>(["callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig"]);
+const ONE_SHOT = new Set<ToolId>(["field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig"]);
 const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
   "field-text": "text",
   "field-check": "checkbox",
   "field-radio": "radio",
   "field-combo": "combo",
   "field-sig": "signature",
+  "field-date": "date",
+  "field-list": "list",
 };
 
 const DEFAULTS: Record<ToolId, Style> = (() => {
@@ -93,6 +95,8 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     callout: s({ color: [0.86, 0.15, 0.15], fontSize: 12 }),
     link: s({ color: [0.18, 0.44, 0.86] }),
     "edit-image": s({}),
+    "field-date": s({}),
+    "field-list": s({}),
   };
 })();
 
@@ -344,7 +348,7 @@ export class Annotator {
     svg.style.width = `${size.width}px`;
     svg.style.height = `${size.height}px`;
     layer.append(svg);
-    const g: Gesture = { page, mode, start: [start.x, start.y], points: [[start.x, start.y]], svg, box, corner, quads: [], pending: false };
+    const g: Gesture = { page, mode, start: [start.x, start.y], points: [[start.x, start.y]], pressures: [e.pointerType === "pen" ? e.pressure : -1], svg, box, corner, quads: [], pending: false };
     this.gesture = g;
     this.pagesEl.setPointerCapture(e.pointerId);
 
@@ -353,6 +357,7 @@ export class Annotator {
       for (const ce of events.length ? events : [ev]) {
         const p = this.viewer.pointOnPage(page, ce.clientX, ce.clientY);
         g.points.push([clamp(p.x, 0, size.width), clamp(p.y, 0, size.height)]);
+        g.pressures.push(ce.pointerType === "pen" ? ce.pressure : -1);
       }
       this.preview(g);
     };
@@ -496,10 +501,11 @@ export class Annotator {
       const def = small ? { width: 14, height: 14 } : fieldKind === "signature" ? { width: 180, height: 40 } : { width: 160, height: 22 };
       const r = moved && box.width > 6 ? box : { x: sx, y: sy - def.height / 2, ...def };
       let options: string[] | undefined;
-      if (fieldKind === "combo") {
+      if (fieldKind === "combo" || fieldKind === "list") {
         const v = await openForm({ title: "Dropdown choices", fields: [{ kind: "textarea", key: "o", label: "Choices (one per line)", value: "Option 1\nOption 2\nOption 3", rows: 5 }], submitLabel: "Add dropdown" });
         if (!v) return;
         options = String(v.o).split("\n").map((x) => x.trim()).filter(Boolean);
+        if (fieldKind === "list" && r.height < 40) r.height = Math.min(120, options.length * 14 + 4);
       }
       this.setTool("select");
       await this.host.edit({ op: "field-add", page: g.page, field: { kind: fieldKind, rect: r, options } });
@@ -539,9 +545,17 @@ export class Annotator {
         if (moved) await this.host.measure(g.page, this.tool === "m-scale" ? "calibrate" : "distance", [g.start, [ex, ey]], st);
         if (this.tool === "m-scale") this.setTool("select");
         break;
-      case "ink":
-        if (g.points.length > 1) await this.create(g.page, { type: "Ink", ink: [simplify(g.points, 0.4)], color: st.color, borderWidth: st.width, opacity: st.opacity });
+      case "ink": {
+        if (g.points.length < 2) break;
+        const pressured = g.pressures.filter((p) => p >= 0);
+        const varies = pressured.length > 3 && Math.max(...pressured) - Math.min(...pressured) > 0.15;
+        if (varies) {
+          // PDF ink strokes have one width, so a pressure stroke is saved as a filled outline.
+          const outline = strokeOutline(g.points, g.pressures.map((p) => (p < 0 ? 0.5 : p)), st.width);
+          await this.create(g.page, { type: "Polygon", vertices: outline, color: st.color, interior: st.color, borderWidth: 0, opacity: st.opacity });
+        } else await this.create(g.page, { type: "Ink", ink: [simplify(g.points, 0.4)], color: st.color, borderWidth: st.width, opacity: st.opacity });
         break;
+      }
       case "line":
       case "arrow":
         if (moved)
@@ -571,7 +585,30 @@ export class Annotator {
       }
       case "stamp": {
         const r = moved && box.width > 20 ? box : { x: sx - 80, y: sy - 25, width: 160, height: 50 };
-        if (st.stamp === "image") {
+        if (st.stamp === "custom") {
+          const today = new Date().toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+          const who = this.host.author();
+          const v = await openForm({
+            title: "Custom stamp",
+            fields: [
+              { kind: "text", key: "title", label: "Stamp", value: "REVIEWED", required: true },
+              { kind: "text", key: "sub", label: "Second line", value: [who && `by ${who}`, today].filter(Boolean).join(" · ") },
+            ],
+            submitLabel: "Place stamp",
+          });
+          if (!v) return;
+          const lines = [String(v.title).toUpperCase(), String(v.sub)].filter((l) => l.trim());
+          const width = Math.max(120, ...lines.map((l, i) => l.length * (i ? 6 : 11) + 20));
+          await this.create(g.page, {
+            type: "FreeText",
+            rect: moved && box.width > 20 ? box : { x: sx - width / 2, y: sy - 22, width, height: lines.length > 1 ? 44 : 28 },
+            contents: lines.join("\n"),
+            fontSize: 14,
+            textColor: st.color,
+            borderWidth: 2,
+            opacity: st.opacity,
+          });
+        } else if (st.stamp === "image") {
           const image = await pickImage();
           if (!image) return;
           await this.create(g.page, { type: "Stamp", rect: r, image, opacity: st.opacity });
@@ -705,6 +742,8 @@ interface Gesture {
   mode: "draw" | "move" | "resize";
   start: Pt;
   points: Pt[];
+  /** Pen pressure per point (0–1), when a pen reports it. */
+  pressures: number[];
   svg: SVGSVGElement;
   box?: HTMLElement;
   corner?: string;
@@ -747,6 +786,34 @@ function arrowHead(sx: number, sy: number, ex: number, ey: number, color: string
   const p1 = [ex - len * Math.cos(a - 0.45), ey - len * Math.sin(a - 0.45)];
   const p2 = [ex - len * Math.cos(a + 0.45), ey - len * Math.sin(a + 0.45)];
   return `<polyline points="${p1.join(",")} ${ex},${ey} ${p2.join(",")}" fill="none" stroke="${color}" stroke-width="${w}"/>`;
+}
+
+/** Outline of a stroke whose width follows pen pressure (half width = base * (0.3 + pressure)). */
+function strokeOutline(points: Pt[], pressures: number[], base: number): Pt[] {
+  const pts: Pt[] = [];
+  const pr: number[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const last = pts[pts.length - 1];
+    if (last && Math.hypot(points[i][0] - last[0], points[i][1] - last[1]) < 0.8) continue;
+    pts.push(points[i]);
+    pr.push(pressures[i]);
+  }
+  if (pts.length < 2) return [];
+  const left: Pt[] = [];
+  const right: Pt[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[Math.max(0, i - 1)];
+    const b = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const half = Math.max(0.3, base * (0.3 + pr[i]));
+    const nx = (-dy / len) * half;
+    const ny = (dx / len) * half;
+    left.push([pts[i][0] + nx, pts[i][1] + ny]);
+    right.push([pts[i][0] - nx, pts[i][1] - ny]);
+  }
+  return [...left, ...right.reverse()];
 }
 
 /** Drop points closer than `tol` to the line through their neighbours (Ramer–Douglas–Peucker). */

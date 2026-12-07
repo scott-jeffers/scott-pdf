@@ -29,7 +29,7 @@ jobs:
       - run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
-      - name: End-to-end smoke test
+      - name: End-to-end smoke test (Chromium)
         run: |
           npm install --no-save playwright@1
           npx playwright install --with-deps chromium
@@ -42,6 +42,29 @@ jobs:
         if: github.ref == 'refs/heads/main'
         with:
           path: dist
+
+  # Firefox and WebKit (Safari's engine) are checked too, but don't block a deploy.
+  other-browsers:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps ${{ matrix.browser }}
+          npx vite preview --port 4173 --strictPort &
+          sleep 3
+          BROWSER=${{ matrix.browser }} npm run test:e2e
 
   deploy:
     if: github.ref == 'refs/heads/main'

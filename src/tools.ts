@@ -574,14 +574,33 @@ export const TOOLS: Tool[] = [
         description: "Pick the older (or other) version. Every changed area in this document is marked with a cloud listing the words added and removed. You can undo the marks in one step.",
         fields: [
           { kind: "file", key: "file", label: "Other version", accept: "application/pdf,.pdf" },
+          {
+            kind: "select",
+            key: "mode",
+            label: "Show differences as",
+            value: "marks",
+            options: [
+              ["marks", "Clouds on this document (with words added and removed)"],
+              ["overlay", "Overlay PDF: other version red, this version blue"],
+              ["side-by-side", "Side-by-side PDF: other version left, this one right"],
+            ],
+          },
           { kind: "color", key: "color", label: "Cloud color", value: "#dc2626" },
         ],
+        onChange: (v, form) => showField(form, "color", v.mode === "marks"),
         submitLabel: "Compare",
         validate: (v) => ((v.file as File[]).length ? null : "Choose the PDF to compare with."),
       });
       if (!v) return;
       const file = (v.file as File[])[0];
       const data = await file.arrayBuffer();
+      if (v.mode !== "marks") {
+        const mode = v.mode as "overlay" | "side-by-side";
+        const pdf = await ctx.busy("Comparing…", () => ctx.engine.call("compare-visual", { data, mode }));
+        downloadFiles([{ name: `${baseName(ctx.fileName())}-${mode}-compare.pdf`, data: new Uint8Array(pdf), type: "application/pdf" }], "");
+        if (mode === "overlay") ctx.toast("Overlay saved: red is only in the other version, blue only in this one, black is unchanged.");
+        return;
+      }
       const info = (await ctx.edit({ op: "compare", data, color: hexToRgb(String(v.color)) })) as { count?: number; report?: { pagesCompared: number; changedPages: number[]; pagesOnlyHere: number; pagesOnlyThere: number } } | null;
       const r = info?.report;
       if (!r) return;
@@ -638,6 +657,98 @@ export const TOOLS: Tool[] = [
       }
       await ctx.edit({ op: "ocr-text", pages: results });
       ctx.toast(`Recognized ${total.toLocaleString()} words on ${results.filter((r) => r.words.length).length} page${results.length === 1 ? "" : "s"}. They're now searchable.`);
+    },
+  },
+
+  {
+    id: "measure-summary",
+    label: "Measurement totals",
+    group: "Pages",
+    icon: '<path d="M3 17l14-14 4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2"/>',
+    hint: "Add up lengths, areas and counts",
+    async run(ctx) {
+      const items = await ctx.engine.call("measurements", {});
+      if (!items.length) {
+        ctx.toast("There are no measurements yet. Use the measuring tools in Markup.");
+        return;
+      }
+      const groups = new Map<string, { kind: string; unit: string; total: number; count: number }>();
+      for (const m of items) {
+        const key = `${m.kind}|${m.unit}`;
+        const g = groups.get(key) ?? { kind: m.kind, unit: m.unit, total: 0, count: 0 };
+        g.total += m.value;
+        g.count++;
+        groups.set(key, g);
+      }
+      const names: Record<string, string> = { distance: "Lengths", perimeter: "Perimeters", area: "Areas", count: "Counts" };
+      const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+      const lines = [...groups.values()].map((g) => `${names[g.kind] ?? g.kind}: ${g.count} measured, total ${fmt(g.total)} ${g.unit}`);
+      const v = await openForm({ title: "Measurement totals", description: lines.join("\n"), fields: [], submitLabel: "Download CSV" });
+      if (!v) return;
+      const rows = [["Page", "Type", "Value", "Unit", "Label"], ...items.map((m) => [String(m.page + 1), m.kind, String(Math.round(m.value * 1000) / 1000), m.unit, m.label]), [], ...[...groups.values()].map((g) => ["Total", g.kind, String(Math.round(g.total * 1000) / 1000), g.unit, `${g.count} items`])];
+      const csv = rows.map((r) => r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(",")).join("\r\n");
+      downloadFiles([{ name: `${baseName(ctx.fileName())}-takeoff.csv`, data: new TextEncoder().encode("\ufeff" + csv), type: "text/csv" }], "");
+    },
+  },
+  {
+    id: "comment-summary",
+    label: "Comment summary",
+    group: "Pages",
+    icon: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+    hint: "A PDF report of every comment",
+    async run(ctx) {
+      const all = await ctx.engine.call("all-annots", {});
+      const tops = all.filter((a) => a.replyTo === null && a.type !== "Popup" && a.type !== "Widget");
+      if (!tops.length) {
+        ctx.toast("There are no comments to summarize.");
+        return;
+      }
+      const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const names: Record<string, string> = { Text: "Note", FreeText: "Text", Square: "Rectangle", Circle: "Ellipse", StrikeOut: "Strikeout", Ink: "Drawing", PolyLine: "Polyline" };
+      let html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+        body{font-family:Helvetica,sans-serif;font-size:10pt;margin:48pt} h1{font-size:18pt;margin:0 0 4pt} .sub{color:#666;margin-bottom:16pt}
+        h2{font-size:12pt;border-bottom:1pt solid #ccc;padding-bottom:2pt;margin:14pt 0 6pt} .c{margin:0 0 8pt;padding-left:8pt;border-left:3pt solid #ddd}
+        .m{color:#666;font-size:8.5pt} .r{margin:2pt 0 0 10pt;color:#333}</style></head><body>
+        <h1>Comment summary</h1><div class="sub">${esc(ctx.fileName())} · ${tops.length} comments · ${new Date().toLocaleString()}</div>`;
+      let page = -1;
+      for (const a of tops) {
+        if (a.page !== page) {
+          page = a.page;
+          html += `<h2>Page ${page + 1}</h2>`;
+        }
+        const color = a.color ? `rgb(${a.color.map((c) => Math.round(c * 255)).join(",")})` : "#999";
+        html += `<div class="c" style="border-left-color:${color}"><div class="m"><b>${names[a.type] ?? a.type}</b>${a.author ? " · " + esc(a.author) : ""}${a.modified ? " · " + new Date(a.modified).toLocaleDateString() : ""}</div>${a.contents ? `<div>${esc(a.contents).replace(/\n/g, "<br>")}</div>` : ""}`;
+        for (const r of all.filter((x) => x.replyTo === a.id && x.type === "Text")) html += `<div class="r">↳ <b>${esc(r.author || "Reply")}:</b> ${esc(r.contents)}</div>`;
+        html += `</div>`;
+      }
+      html += `</body></html>`;
+      const pdf = await ctx.busy("Making the summary…", () => ctx.engine.call("html-to-pdf", { html }));
+      downloadFiles([{ name: `${baseName(ctx.fileName())}-comments.pdf`, data: new Uint8Array(pdf), type: "application/pdf" }], "");
+    },
+  },
+  {
+    id: "check",
+    label: "Check PDF/A & accessibility",
+    group: "Protect",
+    icon: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
+    hint: "See what's missing for archiving and screen readers",
+    async run(ctx) {
+      const r = await ctx.busy("Checking…", () => ctx.engine.call("check", {}));
+      const fmt = (list: { ok: boolean; text: string }[]) => list.map((i) => `${i.ok ? "✓" : "⚠"} ${i.text}`).join("\n");
+      const needsBasics = r.a11y.some((i) => !i.ok && /language|title|window bar/i.test(i.text));
+      const v = await openForm({
+        title: "Document check",
+        description: `PDF/A (archiving)\n${fmt(r.pdfa)}\n\nAccessibility\n${fmt(r.a11y)}\n\nTools → Save as PDF/A fixes most archiving issues. Tagging the reading order isn't automatic yet.`,
+        fields: needsBasics
+          ? [
+              { kind: "note", text: "Fix the basics now:" },
+              { kind: "text", key: "title", label: "Document title", value: ctx.info().metadata.title || baseName(ctx.fileName()) },
+              { kind: "select", key: "lang", label: "Language", value: navigator.language || "en-US", options: [[navigator.language || "en-US", navigator.language || "en-US"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["it", "Italian"], ["pt", "Portuguese"], ["nl", "Dutch"], ["ja", "Japanese"], ["zh", "Chinese"]] },
+            ]
+          : [],
+        submitLabel: needsBasics ? "Set title & language" : "OK",
+      });
+      if (v && needsBasics) await ctx.edit({ op: "a11y-basics", lang: String(v.lang), title: String(v.title) });
     },
   },
 

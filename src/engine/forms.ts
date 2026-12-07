@@ -47,10 +47,22 @@ export function readWidgets(doc: mupdf.PDFDocument, index: number): WidgetData[]
       maxLen: kind === "text" ? safe(() => w.getMaxLen(), 0) : 0,
       onState,
       fontSize: fontSizeOf(obj),
+      dateFormat: kind === "text" ? dateFormatOf(obj) : undefined,
     });
   }
   page.destroy();
   return out;
+}
+
+function dateFormatOf(obj: mupdf.PDFObject): string | undefined {
+  const aa = obj.get("AA");
+  if (!aa.isDictionary()) return undefined;
+  const fa = aa.get("F");
+  if (!fa.isDictionary()) return undefined;
+  const f = fa.get("JS");
+  const js = f.isString() ? f.asString() : f.isStream() ? f.readStream().asString() : "";
+  const m = /AFDate_Format(?:Ex)?\(\s*"([^"]+)"/.exec(js);
+  return m ? m[1] : undefined;
 }
 
 function fontSizeOf(obj: mupdf.PDFObject): number {
@@ -140,7 +152,7 @@ export function addField(doc: mupdf.PDFDocument, index: number, f: NewField): nu
   const placeholder = doc.newArray();
   for (const v of [0, 0, 10, 10]) placeholder.push(v);
   w.put("Rect", placeholder);
-  const base = { text: "Text", checkbox: "Check Box", radio: "Radio", combo: "Dropdown", list: "List", signature: "Signature", button: "Button" }[f.kind];
+  const base = { text: "Text", checkbox: "Check Box", radio: "Radio", combo: "Dropdown", list: "List", signature: "Signature", button: "Button", date: "Date" }[f.kind];
   w.put("T", doc.newString(f.name?.trim() || uniqueName(doc, base)));
   w.put("DA", doc.newString(`/Helv ${f.fontSize ?? 0} Tf 0 g`));
   const mk = doc.newDictionary();
@@ -153,6 +165,21 @@ export function addField(doc: mupdf.PDFDocument, index: number, f: NewField): nu
       w.put("FT", doc.newName("Tx"));
       if (f.multiline) flags |= 4096;
       break;
+    case "date": {
+      // A text field with the standard date format and check actions other PDF apps use.
+      w.put("FT", doc.newName("Tx"));
+      const aa = doc.newDictionary();
+      const js = (code: string) => {
+        const d = doc.newDictionary();
+        d.put("S", doc.newName("JavaScript"));
+        d.put("JS", doc.newString(code));
+        return d;
+      };
+      aa.put("F", js('AFDate_FormatEx("mm/dd/yyyy");'));
+      aa.put("K", js('AFDate_KeystrokeEx("mm/dd/yyyy");'));
+      w.put("AA", aa);
+      break;
+    }
     case "checkbox": {
       w.put("FT", doc.newName("Btn"));
       mk.put("CA", doc.newString("4")); // ZapfDingbats check mark

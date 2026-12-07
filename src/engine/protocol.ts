@@ -204,6 +204,7 @@ export type EditOp =
   | { op: "text-replace"; page: number; run: TextRun; text: string }
   | { op: "text-add"; page: number; x: number; baseline: number; text: string; font: string; size: number; color: RGB }
   | { op: "pdfa" }
+  | { op: "a11y-basics"; lang: string; title: string }
   | { op: "link-add"; page: number; rect: { x: number; y: number; width: number; height: number }; uri: string | null; target: number | null }
   | { op: "link-delete"; page: number; index: number }
   | { op: "attachment-add"; name: string; mime: string; data: ArrayBuffer }
@@ -218,7 +219,7 @@ export type EditOp =
   | { op: "ocr-text"; pages: { page: number; words: { text: string; x: number; y: number; width: number; height: number }[] }[] }
   | { op: "compare"; data: ArrayBuffer; password?: string; color: RGB }
   | { op: "set-scale"; pages: number[]; scale: PageScale | null }
-  | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "count"; points: Pt[]; label: string; color: RGB; width: number; author?: string };
+  | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "count"; points: Pt[]; label: string; color: RGB; width: number; author?: string; value?: number; unit?: string };
 
 /** A line of existing text, with the style needed to rewrite it. */
 export interface TextRun {
@@ -279,12 +280,25 @@ export interface ImageInfo {
   height: number;
 }
 
+export interface CheckReport {
+  pdfa: { ok: boolean; text: string }[];
+  a11y: { ok: boolean; text: string }[];
+}
+
+export interface MeasureItem {
+  page: number;
+  kind: string;
+  value: number;
+  unit: string;
+  label: string;
+}
+
 export interface PdfaReport {
   fixed: string[];
   problems: string[];
 }
 
-export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "signature" | "button";
+export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "signature" | "button" | "date";
 
 export interface WidgetData {
   id: number;
@@ -303,6 +317,8 @@ export interface WidgetData {
   onState: string;
   /** 0 = auto size. */
   fontSize: number;
+  /** Date format when the field is a date (e.g. "mm/dd/yyyy"). */
+  dateFormat?: string;
 }
 
 export interface FieldSpec {
@@ -383,6 +399,10 @@ export interface EngineCalls {
   text: { args: { page: number }; result: TextLine[] };
   search: { args: { page: number; query: string; matchCase?: boolean; wholeWord?: boolean }; result: SearchHit[] };
   links: { args: { page: number }; result: LinkData[] };
+  check: { args: Record<string, never>; result: CheckReport };
+  measurements: { args: Record<string, never>; result: MeasureItem[] };
+  "html-to-pdf": { args: { html: string }; result: ArrayBuffer };
+  "compare-visual": { args: { data: ArrayBuffer; mode: "overlay" | "side-by-side" }; result: ArrayBuffer };
   attachments: { args: Record<string, never>; result: { name: string; size: number; mime: string }[] };
   attachment: { args: { name: string }; result: ArrayBuffer };
   "layer-list": { args: Record<string, never>; result: LayerInfo[] };

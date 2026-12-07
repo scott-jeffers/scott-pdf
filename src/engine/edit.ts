@@ -5,6 +5,7 @@ import * as mupdf from "mupdf";
 import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
 import { addAnnot, deleteAnnots, importAnnot, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
+import { setAccessibilityBasics } from "./reports";
 import { findReplace, makePdfa, replaceText, searchRegex } from "./convert";
 import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers } from "./extras";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField } from "./forms";
@@ -145,6 +146,9 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       if (!n) throw new Error("No fill-in lines or boxes were found.");
       return "Detect form fields";
     }
+    case "a11y-basics":
+      setAccessibilityBasics(doc, op.lang, op.title);
+      return "Set language and title";
     case "pdfa": {
       lastReport = makePdfa(doc);
       return "Convert to PDF/A";
@@ -686,6 +690,14 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
   main.setColor(op.color);
   if (op.kind !== "count") main.setBorderWidth(op.width);
   main.setContents(op.label);
+  if (op.value !== undefined) {
+    // Keep the raw number so totals can be added up later.
+    const v = doc.newArray();
+    v.push(op.value);
+    v.push(doc.newString(op.unit ?? ""));
+    v.push(doc.newString(op.kind));
+    main.getObject().put("SPDFMeasure", v);
+  }
   stamp(main);
   main.update();
   const mainRef = main.getObject();

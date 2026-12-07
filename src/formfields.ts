@@ -81,6 +81,15 @@ export class FormLayer {
     };
     switch (f.kind) {
       case "text": {
+        if (f.dateFormat) {
+          const d = document.createElement("input");
+          d.type = "date";
+          d.value = toIsoDate(f.value);
+          d.addEventListener("change", () => commit(fromIsoDate(d.value, f.dateFormat!)));
+          d.style.fontSize = `${f.fontSize || Math.min(12, Math.max(6, f.rect.height * 0.62))}px`;
+          el = d;
+          break;
+        }
         const t = f.multiline ? document.createElement("textarea") : document.createElement("input");
         if (t instanceof HTMLInputElement) t.type = f.password ? "password" : "text";
         t.value = f.value;
@@ -207,4 +216,25 @@ export class FormLayer {
       },
     });
   }
+}
+
+/** "12/07/2026" (in the field's format) → "2026-12-07" for a date input. */
+function toIsoDate(v: string): string {
+  const m = /(\d{1,4})[/.-](\d{1,2})[/.-](\d{1,4})/.exec(v);
+  if (!m) return "";
+  const [a, b, c] = [m[1], m[2], m[3]];
+  const [y, mo, d] = a.length === 4 ? [a, b, c] : [c.length === 2 ? "20" + c : c, a, b];
+  return `${y.padStart(4, "0")}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`;
+}
+
+function fromIsoDate(iso: string, format: string): string {
+  if (!iso) return "";
+  const [y, m, d] = iso.split("-");
+  return format
+    .replace(/yyyy/i, y)
+    .replace(/yy/i, y.slice(2))
+    .replace(/mm/, m)
+    .replace(/m/, String(Number(m)))
+    .replace(/dd/i, d)
+    .replace(/d/i, String(Number(d)));
 }
