@@ -1,0 +1,111 @@
+# ScottPDF Roadmap
+
+The target is a full professional PDF editor: everything people pay Adobe Acrobat Pro or Bluebeam for, free, in the browser, with no uploads. Phases are ordered by what people need most and what later work depends on. Every feature runs locally on the user's device unless marked otherwise.
+
+## Phase 0 — Foundation *(in progress)*
+
+- [x] MuPDF engine running in a Web Worker
+- [x] Open PDFs by button, drag-and-drop, or as the system's PDF app (installed PWA)
+- [x] Continuous-scroll viewer with lazy page rendering
+- [x] Zoom (in, out, fit width, fit page), page navigation, keyboard shortcuts
+- [x] Thumbnail sidebar and document outline (bookmarks)
+- [x] Installable and works offline
+- [x] Password-protected PDFs (prompt and unlock)
+- [ ] Text selection and copy
+- [ ] Search within document, with highlighted results
+- [ ] Hi-DPI rendering tuned for large drawings; tiled rendering at high zoom
+- [ ] Automated tests and continuous integration
+
+## Phase 1 — Organize and everyday tools
+
+- [ ] Page organizer: reorder by drag, rotate, delete, duplicate, insert blank
+- [ ] Merge multiple PDFs; insert pages from another file
+- [ ] Split by range, by every N pages, by bookmarks, or by size
+- [ ] Extract pages
+- [ ] Compress (image downsampling, font subsetting, object cleanup), with size preview
+- [ ] Crop pages, resize pages to a paper size
+- [ ] Images to PDF; PDF to PNG/JPEG
+- [ ] Headers, footers, page numbers, Bates numbering
+- [ ] Watermarks (text and image)
+- [ ] Encrypt and decrypt; set permissions
+- [ ] Edit metadata (title, author, keywords)
+- [ ] Batch mode: apply any tool to many files at once, no limits
+
+## Phase 2 — Annotation and markup
+
+- [ ] Highlight, underline, strikeout, squiggly (text-aware)
+- [ ] Sticky notes and comment threads with replies and status
+- [ ] Text boxes and callouts
+- [ ] Shapes: line, arrow, rectangle, ellipse, polygon, polyline, cloud
+- [ ] Freehand ink with pressure support (stylus)
+- [ ] Stamps: standard (Approved, Draft…) and custom image stamps
+- [ ] Markup properties panel: color, opacity, line width, fonts
+- [ ] Markups list: filter, sort, jump to, export to CSV
+- [ ] All markups saved as standard PDF annotations (open correctly in Acrobat, Preview, etc.)
+- [ ] Flatten annotations
+- [ ] Import and export annotations (XFDF)
+- [ ] Undo and redo for everything
+
+## Phase 3 — Saving work and projects
+
+- [ ] Save directly back to the original file (File System Access API where the browser supports it)
+- [ ] Autosave working sessions in local browser storage; restore after closing the tab
+- [ ] Recent files list
+- [ ] Incremental saves that preserve digital signatures
+- [ ] Multiple documents open in tabs
+
+## Phase 4 — Forms and signatures
+
+- [ ] Fill any AcroForm; tab between fields
+- [ ] Create forms: text, checkbox, radio, dropdown, list, button, date, signature fields
+- [ ] Auto-detect fields on flat forms
+- [ ] Form calculations and validation
+- [ ] Export and import form data (FDF/XFDF/CSV)
+- [ ] Fill-and-sign: draw, type or upload a signature; saved signatures; initials; date
+- [ ] Certificate-based digital signatures (sign and verify) with timestamping
+
+## Phase 5 — Security and redaction
+
+- [ ] True redaction: search-and-redact, area redaction, pattern redaction (emails, phone numbers, SSNs)
+- [ ] Redaction review before applying; content is removed, not covered
+- [ ] Sanitize: remove metadata, hidden layers, embedded files, JavaScript
+
+## Phase 6 — OCR and text
+
+- [ ] OCR for scanned PDFs (local, via a WebAssembly OCR engine), many languages
+- [ ] Make scanned PDFs searchable and selectable
+- [ ] Edit existing text: change words, fonts, size and color in place
+- [ ] Edit, replace, move and resize images
+- [ ] Add and edit links
+
+## Phase 7 — Professional and technical
+
+- [ ] Measurement tools: calibrate scale, distance, perimeter, area, count
+- [ ] Compare two PDFs: text differences and visual overlay
+- [ ] Layers (optional content): show, hide, flatten
+- [ ] PDF/A conversion and validation (archiving)
+- [ ] Accessibility: tag checking, reading order, alt text
+- [ ] Print production: color separations preview, output intents, PDF/X
+
+## Phase 8 — Conversion
+
+- [ ] PDF to Word, Excel, PowerPoint, HTML, text, Markdown
+- [ ] Word, Excel, PowerPoint, HTML to PDF
+- [ ] EPUB and other formats MuPDF reads
+
+High-fidelity Office conversion is the hardest problem on this list. The goal is to do it locally. If that isn't good enough, any server-based option would be strictly opt-in, clearly labelled, and self-hostable.
+
+## Later
+
+- [ ] Desktop app (same code wrapped with Tauri) for deep OS integration
+- [ ] Mobile-first touch interface
+- [ ] Translations of the interface
+- [ ] Plugin system for community tools
+
+## Principles
+
+1. **Nothing leaves the device** unless the user explicitly chooses an online feature.
+2. **No limits, no accounts, no ads, no tracking.**
+3. **Standards first.** Everything ScottPDF writes must open correctly in other PDF apps.
+4. **Fast on big files.** Professionals open 500-page drawing sets; that has to feel smooth.
+5. **Keyboard-friendly and accessible.**

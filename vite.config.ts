@@ -1,0 +1,36 @@
+import { defineConfig } from "vite";
+import { VitePWA } from "vite-plugin-pwa";
+
+export default defineConfig({
+  // MuPDF loads its WebAssembly with top-level await.
+  build: { target: "esnext" },
+  worker: { format: "es" },
+  optimizeDeps: { exclude: ["mupdf"] },
+  plugins: [
+    VitePWA({
+      registerType: "autoUpdate",
+      includeAssets: ["favicon.svg", "apple-touch-icon.png"],
+      manifest: {
+        name: "ScottPDF",
+        short_name: "ScottPDF",
+        description: "A professional PDF editor that is completely free, runs in your browser, and never uploads your files.",
+        theme_color: "#1c1b1a",
+        background_color: "#e8e5e1",
+        display: "standalone",
+        start_url: "/",
+        icons: [
+          { src: "icon-192.png", sizes: "192x192", type: "image/png" },
+          { src: "icon-512.png", sizes: "512x512", type: "image/png" },
+          { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+        ],
+        // Lets the installed app open PDFs from the operating system.
+        file_handlers: [{ action: "/", accept: { "application/pdf": [".pdf"] } }],
+      } as Record<string, unknown>,
+      workbox: {
+        // The MuPDF engine is about 10 MB; cache it so the app works offline.
+        globPatterns: ["**/*.{js,css,html,svg,png,wasm}"],
+        maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
+      },
+    }),
+  ],
+});
