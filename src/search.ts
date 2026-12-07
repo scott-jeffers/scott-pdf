@@ -17,7 +17,15 @@ export interface SearchElements {
   next: HTMLButtonElement;
   close: HTMLButtonElement;
   toggle: HTMLElement;
+  matchCase: HTMLElement;
+  wholeWord: HTMLElement;
+  replaceToggle: HTMLElement;
+  replaceRow: HTMLElement;
+  replaceInput: HTMLInputElement;
+  replaceAll: HTMLElement;
 }
+
+export type ReplaceHandler = (find: string, replace: string, matchCase: boolean, wholeWord: boolean) => Promise<void>;
 
 export class Search {
   private matches: Match[] = [];
@@ -31,7 +39,29 @@ export class Search {
     private engine: Engine,
     private viewer: Viewer,
     private els: SearchElements,
+    private onReplace: ReplaceHandler,
   ) {
+    const toggle = (el: HTMLElement, after: () => void) =>
+      el.addEventListener("click", () => {
+        el.setAttribute("aria-pressed", String(el.getAttribute("aria-pressed") !== "true"));
+        after();
+      });
+    toggle(els.matchCase, () => void this.start(els.input.value));
+    toggle(els.wholeWord, () => void this.start(els.input.value));
+    toggle(els.replaceToggle, () => {
+      els.replaceRow.hidden = els.replaceToggle.getAttribute("aria-pressed") !== "true";
+      if (!els.replaceRow.hidden) els.replaceInput.focus();
+    });
+    els.replaceAll.addEventListener("click", async () => {
+      const find = els.input.value.trim();
+      if (!find) return;
+      await this.onReplace(find, els.replaceInput.value, this.matchCase, this.wholeWord);
+      void this.start(els.input.value);
+    });
+    els.replaceInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") els.replaceAll.click();
+      if (e.key === "Escape") this.close();
+    });
     els.input.addEventListener("input", () => {
       clearTimeout(this.debounce);
       this.debounce = window.setTimeout(() => void this.start(els.input.value), 200);
@@ -52,6 +82,14 @@ export class Search {
     els.prev.addEventListener("click", () => this.previous());
     els.close.addEventListener("click", () => this.close());
     els.toggle.addEventListener("click", () => (els.bar.hidden ? this.open() : this.close()));
+  }
+
+  private get matchCase(): boolean {
+    return this.els.matchCase.getAttribute("aria-pressed") === "true";
+  }
+
+  private get wholeWord(): boolean {
+    return this.els.wholeWord.getAttribute("aria-pressed") === "true";
   }
 
   get isOpen(): boolean {
@@ -118,7 +156,7 @@ export class Search {
     for (let page = 0; page < count; page++) {
       let hits;
       try {
-        hits = await this.engine.call("search", { page, query });
+        hits = await this.engine.call("search", { page, query, matchCase: this.matchCase, wholeWord: this.wholeWord });
       } catch (err) {
         console.error(err);
         continue;

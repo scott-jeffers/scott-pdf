@@ -1,13 +1,14 @@
 // Fillable form fields: live inputs placed over each field on the page.
 
 import type { Engine } from "./engine/client";
-import type { EditOp, WidgetData } from "./engine/protocol";
+import type { EditOp, LinkData, WidgetData } from "./engine/protocol";
 import { openForm } from "./dialog";
 import type { Viewer } from "./viewer";
 
 export interface FormHost {
   edit(op: EditOp): Promise<unknown>;
   sign(field: WidgetData): void;
+  goTo(page: number): void;
 }
 
 export class FormLayer {
@@ -57,8 +58,9 @@ export class FormLayer {
 
   private async load(page: number): Promise<void> {
     let list: WidgetData[];
+    let links: LinkData[] = [];
     try {
-      list = await this.engine.call("widgets", { page });
+      [list, links] = await Promise.all([this.engine.call("widgets", { page }), this.engine.call("links", { page }).catch(() => [])]);
     } catch {
       return;
     }
@@ -67,7 +69,7 @@ export class FormLayer {
     this.fields.set(page, list);
     // Keep the keyboard focus on the same field across a rebuild.
     const focused = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.id : undefined;
-    el.replaceChildren(...list.map((f) => this.input(f)));
+    el.replaceChildren(...links.map((l) => this.link(l)), ...list.map((f) => this.input(f)));
     if (focused) el.querySelector<HTMLElement>(`[data-id="${focused}"]`)?.focus();
   }
 
@@ -140,6 +142,30 @@ export class FormLayer {
       void this.properties(f);
     });
     return el;
+  }
+
+  private link(l: LinkData): HTMLElement {
+    const a = document.createElement("a");
+    a.className = "pdf-link";
+    Object.assign(a.style, { left: `${l.rect.x}px`, top: `${l.rect.y}px`, width: `${l.rect.width}px`, height: `${l.rect.height}px` });
+    if (l.page !== null) {
+      a.href = "#";
+      a.title = `Go to page ${l.page + 1}`;
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        this.host.goTo(l.page!);
+      });
+    } else if (/^(https?:|mailto:|tel:)/i.test(l.uri)) {
+      a.href = l.uri;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.title = l.uri;
+    } else {
+      // Other schemes (file:, javascript:, launch actions) are not followed.
+      a.title = `Link not opened for safety: ${l.uri}`;
+      a.addEventListener("click", (e) => e.preventDefault());
+    }
+    return a;
   }
 
   /** Field properties (right-click a field). */

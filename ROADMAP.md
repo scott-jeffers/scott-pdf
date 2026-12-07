@@ -52,10 +52,10 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 ## Phase 3 — Saving work and projects
 
 - [x] Save directly back to the original file (File System Access API where the browser supports it)
-- [ ] Autosave working sessions in local browser storage; restore after closing the tab
-- [ ] Recent files list
+- [x] Autosave working sessions in local browser storage; restore after closing the tab
+- [x] Recent files list
 - [ ] Incremental saves that preserve digital signatures
-- [ ] Multiple documents open in tabs
+- [x] Multiple documents open in tabs (undo history restarts when switching)
 
 ## Phase 4 — Forms and signatures
 
@@ -82,7 +82,8 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Edit existing text line by line (matched to a standard font of the same style, size and color)
 - [ ] Edit text keeping the original embedded font; reflow whole paragraphs
 - [ ] Edit, replace, move and resize images
-- [ ] Add and edit links
+- [x] Clickable links (web and in-document)
+- [ ] Create and edit links
 
 ## Phase 7 — Professional and technical
 
@@ -103,6 +104,14 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] EPUB and other formats MuPDF reads
 
 High-fidelity Office conversion is the hardest problem on this list. The goal is to do it locally. If that isn't good enough, any server-based option would be strictly opt-in, clearly labelled, and self-hostable.
+
+## Viewing
+
+- [x] Print
+- [x] Two-page view and full-screen presentation
+- [x] Edit bookmarks
+- [x] Search: match case, whole words, find & replace
+- [x] Keyboard shortcuts help
 
 ## Later
 

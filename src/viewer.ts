@@ -53,6 +53,8 @@ export interface ViewerEvents {
   onPageShown?(page: number, layer: HTMLElement): void;
   /** A page went far off screen; its annotation layer can be emptied. */
   onPageHidden?(page: number, layer: HTMLElement): void;
+  /** Draw the bookmarks panel yourself (e.g. to make it editable). */
+  renderOutline?(entries: OutlineEntry[], container: HTMLElement): void;
 }
 
 export class Viewer {
@@ -220,9 +222,19 @@ export class Viewer {
     return Math.max(100, this.els.scroller.clientWidth - PAGE_PADDING * 2);
   }
 
+  /** Two pages side by side. */
+  spread = false;
+
+  setSpread(on: boolean): void {
+    this.spread = on;
+    this.els.pages.classList.toggle("spread", on);
+    if (this.info) this.setMode(this.mode === "custom" ? "fit-width" : this.mode);
+  }
+
   private fitWidthZoom(): number {
     if (!this.info) return 1;
     const widest = Math.max(...this.info.pages.map((p) => p.width));
+    if (this.spread) return (this.availableWidth() - PAGE_GAP) / (2 * widest * PT_TO_PX);
     return this.availableWidth() / (widest * PT_TO_PX);
   }
 
@@ -540,6 +552,10 @@ export class Viewer {
   // ---- Outline ------------------------------------------------------------
 
   private buildOutline(entries: OutlineEntry[]): void {
+    if (this.events.renderOutline) {
+      this.events.renderOutline(entries, this.els.outline);
+      return;
+    }
     if (!entries.length) {
       const empty = document.createElement("p");
       empty.className = "sidebar-empty";

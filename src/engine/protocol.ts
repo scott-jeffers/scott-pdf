@@ -202,6 +202,8 @@ export type EditOp =
   | { op: "text-replace"; page: number; run: TextRun; text: string }
   | { op: "text-add"; page: number; x: number; baseline: number; text: string; font: string; size: number; color: RGB }
   | { op: "pdfa" }
+  | { op: "outline-set"; items: OutlineInput[] }
+  | { op: "find-replace"; find: string; replace: string; matchCase: boolean; wholeWord: boolean; pages?: number[] }
   | { op: "ocr-text"; pages: { page: number; words: { text: string; x: number; y: number; width: number; height: number }[] }[] }
   | { op: "compare"; data: ArrayBuffer; password?: string; color: RGB }
   | { op: "set-scale"; pages: number[]; scale: PageScale | null }
@@ -237,6 +239,19 @@ export interface PageStructure {
     | { kind: "text"; x: number; y: number; lines: StructLine[] }
     | { kind: "image"; x: number; y: number; width: number; height: number; png: ArrayBuffer }
   )[];
+}
+
+export interface OutlineInput {
+  title: string;
+  page: number;
+  children: OutlineInput[];
+}
+
+export interface LinkData {
+  rect: { x: number; y: number; width: number; height: number };
+  uri: string;
+  /** Target page for links inside the document. */
+  page: number | null;
 }
 
 export interface PdfaReport {
@@ -334,13 +349,14 @@ export interface SaveOptions {
 export type Permission = "print" | "print-hq" | "copy" | "edit" | "annotate" | "form" | "accessibility" | "assemble";
 
 export interface EngineCalls {
-  open: { args: { data: ArrayBuffer; kind: FileKind }; result: OpenResult };
+  open: { args: { data: ArrayBuffer; kind: FileKind; dirty?: boolean }; result: OpenResult };
   /** Build a new PDF from one or more images. */
   "open-images": { args: { images: ArrayBuffer[] }; result: OpenResult };
   unlock: { args: { password: string }; result: OpenResult };
   render: { args: { page: number; scale: number }; result: RenderResult };
   text: { args: { page: number }; result: TextLine[] };
-  search: { args: { page: number; query: string }; result: SearchHit[] };
+  search: { args: { page: number; query: string; matchCase?: boolean; wholeWord?: boolean }; result: SearchHit[] };
+  links: { args: { page: number }; result: LinkData[] };
   edit: { args: EditOp; result: DocumentInfo & { createdId?: number; count?: number; report?: unknown } };
   undo: { args: Record<string, never>; result: DocumentInfo };
   redo: { args: Record<string, never>; result: DocumentInfo };

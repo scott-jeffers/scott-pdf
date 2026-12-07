@@ -6,6 +6,11 @@ import { confirmDialog } from "./dialog";
 import { FormLayer } from "./formfields";
 import { getSignature, imageSize } from "./sign";
 import { prepareForPdf, sourceKind } from "./convert";
+import * as session from "./session";
+import { printPages } from "./print";
+import { openForm } from "./dialog";
+import type { OutlineEntry, OutlineInput } from "./engine/protocol";
+import { parseRanges } from "./util";
 import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength } from "./measure";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
@@ -32,6 +37,7 @@ const viewer = new Viewer(
       annotator.pageHidden(page, layer);
       formLayer.pageHidden(page);
     },
+    renderOutline: (entries, container) => renderOutlineEditor(entries, container),
   },
 );
 
@@ -43,6 +49,15 @@ const search = new Search(engine, viewer, {
   next: $<HTMLButtonElement>("search-next"),
   close: $<HTMLButtonElement>("search-close"),
   toggle: $("search-toggle"),
+  matchCase: $("search-case"),
+  wholeWord: $("search-word"),
+  replaceToggle: $("search-replace-toggle"),
+  replaceRow: $("replace-row"),
+  replaceInput: $<HTMLInputElement>("replace-input"),
+  replaceAll: $("replace-all"),
+}, async (find, replace, matchCase, wholeWord) => {
+  const info = await edit({ op: "find-replace", find, replace, matchCase, wholeWord });
+  if (info?.count) toast(`Replaced ${info.count} match${info.count === 1 ? "" : "es"}. Replacement text uses a standard font matched to the original's style.`);
 });
 
 const organizer = new Organizer(engine, $("organizer"), $("org-grid"), $("org-status"), {
@@ -102,6 +117,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
 
 const formLayer: FormLayer = new FormLayer(engine, viewer, {
   edit: (op) => edit(op),
+  goTo: (page) => viewer.goTo(page),
   async sign(field) {
     const png = await getSignature("signature");
     if (!png) return;
@@ -330,6 +346,8 @@ const state = {
   size: 0,
   /** Where Save writes, when the browser lets us write back to the file. */
   handle: null as FileSystemFileHandleLike | null,
+  /** Recent-files / tab id of this document. */
+  id: "",
 };
 
 interface FileSystemFileHandleLike {
@@ -414,8 +432,11 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
     state.name = allImages ? `${baseName(first.name)}.pdf` : merged ? `${baseName(first.name)}-merged.pdf` : first.name;
     state.size = merged || allImages ? 0 : first.size;
     state.handle = merged || allImages || kinds[0] !== "pdf" ? null : handle;
+    state.id = session.newId();
     showDocument(result.info);
+    addTab();
     if (!allImages && merged) await insertFiles(result.info.pageCount, files.slice(1));
+    scheduleAutosave(200);
   } catch (err) {
     console.error(err);
     toast(`Couldn't open “${first.name}”. ${errorText(err)}`);
@@ -441,7 +462,10 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
     state.name = `${baseName(file.name)}.pdf`;
     state.size = 0;
     state.handle = null;
+    state.id = session.newId();
     showDocument(result.info);
+    addTab();
+    scheduleAutosave(200);
     if (kind === "pptx" || kind === "other-office") toast("Converted. Presentations and this format keep their text but not their layout or pictures.");
   } catch (err) {
     console.error(err);
@@ -479,6 +503,8 @@ function showDocument(info: DocumentInfo): void {
 }
 
 function showWelcome(): void {
+  void renderRecent();
+  state.id = "";
   state.info = null;
   state.name = "";
   state.size = 0;
@@ -526,11 +552,14 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): 
   redo.disabled = !h.canRedo;
   undo.title = h.undoLabel ? `Undo ${h.undoLabel.toLowerCase()} (Ctrl+Z)` : "Undo (Ctrl+Z)";
   redo.title = h.redoLabel ? `Redo ${h.redoLabel.toLowerCase()} (Ctrl+Shift+Z)` : "Redo (Ctrl+Shift+Z)";
-  const title = info.title && info.title.length < 120 ? info.title : state.name;
+  const meaningful = info.title && info.title.length < 120 && !/^(untitled|document\d*|microsoft word - .*|\s*)$/i.test(info.title);
+  const title = meaningful ? info.title! : state.name;
   $("doc-title").textContent = (h.dirty ? "• " : "") + title;
   $("doc-title").title = state.name + (h.dirty ? " — unsaved changes" : "");
   document.title = `${h.dirty ? "• " : ""}${title} — ScottPDF`;
   $("save-btn").classList.toggle("attention", h.dirty);
+  renderTabs();
+  scheduleAutosave();
 }
 
 function askPassword(result: Exclude<OpenResult, { status: "ok" }>): Promise<string | null> {
@@ -565,6 +594,11 @@ function askPassword(result: Exclude<OpenResult, { status: "ok" }>): Promise<str
 
 async function confirmDiscard(): Promise<boolean> {
   if (!state.info?.history.dirty) return true;
+  // With autosave on, the work is safe in recent files; switching is fine.
+  if (session.enabled() && state.id) {
+    await autosaveNow();
+    return true;
+  }
   return confirmDialog("Discard unsaved changes?", `“${state.name}” has changes that haven't been saved.`, "Discard changes");
 }
 
@@ -590,7 +624,7 @@ async function busy<T>(label: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function edit(op: EditOp): Promise<(DocumentInfo & { createdId?: number }) | null> {
+async function edit(op: EditOp): Promise<(DocumentInfo & { createdId?: number; count?: number; report?: unknown }) | null> {
   if (!state.info) return null;
   try {
     const transfer = op.op === "insert-file" ? [op.data] : [];
@@ -1030,3 +1064,408 @@ $("scale-btn").addEventListener("click", async () => {
   const res = await chooseScale(state.info.scales[page], null);
   if (res) await setScale(page, res);
 });
+
+
+// ---- Recent files, autosave and tabs ---------------------------------------------
+
+let autosaveTimer = 0;
+function scheduleAutosave(delay = 1500): void {
+  if (!session.enabled() || !state.info || !state.id) return;
+  clearTimeout(autosaveTimer);
+  autosaveTimer = window.setTimeout(() => void autosaveNow(), delay);
+}
+
+async function autosaveNow(): Promise<void> {
+  clearTimeout(autosaveTimer);
+  if (!session.enabled() || !state.info || !state.id) return;
+  const id = state.id;
+  const name = state.name;
+  const handle = state.handle;
+  try {
+    const { data, info } = await engine.call("save", { markSaved: false, garbage: false, objectStreams: false });
+    const first = info.pages[0];
+    const scale = 160 / Math.max(first.width, first.height);
+    const r = await engine.call("render", { page: 0, scale });
+    const c = document.createElement("canvas");
+    c.width = r.width;
+    c.height = r.height;
+    c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(r.pixels), r.width, r.height), 0, 0);
+    await session.put({ id, name, updated: Date.now(), pages: info.pageCount, size: data.byteLength, thumb: c.toDataURL("image/jpeg", 0.7), data, dirty: info.history.dirty, handle: handle ?? undefined });
+  } catch (err) {
+    console.warn("Autosave failed", err);
+  }
+}
+
+async function openStored(id: string): Promise<void> {
+  const doc = await session.get(id);
+  if (!doc) {
+    toast("That file is no longer in recent files.");
+    void renderRecent();
+    return;
+  }
+  setLoading(`Opening ${doc.name}…`);
+  try {
+    search.reset();
+    annotator.reset();
+    formLayer.reset();
+    comments.clear();
+    viewer.clear();
+    if (organizer.isOpen) setOrganize(false);
+    const data = doc.data.slice(0);
+    let result = await engine.call("open", { data, kind: "pdf", dirty: doc.dirty }, [data]);
+    while (result.status !== "ok") {
+      setLoading(null);
+      const password = await askPassword(result);
+      if (password === null) {
+        await engine.call("close", {});
+        showWelcome();
+        return;
+      }
+      result = await engine.call("unlock", { password });
+    }
+    state.id = doc.id;
+    state.name = doc.name;
+    state.size = doc.dirty ? 0 : doc.size;
+    state.handle = (doc.handle as FileSystemFileHandleLike) ?? null;
+    showDocument(result.info);
+    addTab();
+    if (doc.dirty) toast("Restored with your unsaved changes.");
+  } catch (err) {
+    console.error(err);
+    toast(`Couldn't reopen “${doc.name}”.`);
+    showWelcome();
+  } finally {
+    setLoading(null);
+  }
+}
+
+async function renderRecent(): Promise<void> {
+  $<HTMLInputElement>("remember").checked = session.enabled();
+  const items = await session.list();
+  $("recent").hidden = !items.length;
+  $("recent-list").replaceChildren(
+    ...items.map((d) => {
+      const b = document.createElement("div");
+      b.className = "recent-item";
+      b.tabIndex = 0;
+      b.setAttribute("role", "button");
+      b.innerHTML = `<img alt=""><strong></strong><small></small><button class="recent-x" title="Remove from recent files" aria-label="Remove">×</button>`;
+      b.querySelector("img")!.src = d.thumb;
+      b.querySelector("strong")!.textContent = d.name;
+      b.querySelector("strong")!.title = d.name;
+      const small = b.querySelector("small")!;
+      small.textContent = `${d.pages} page${d.pages === 1 ? "" : "s"} · ${session.ago(d.updated)}`;
+      if (d.dirty) {
+        const span = document.createElement("span");
+        span.className = "recent-dirty";
+        span.textContent = " · unsaved";
+        small.append(span);
+      }
+      b.querySelector(".recent-x")!.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        await session.remove(d.id);
+        openTabs = openTabs.filter((t) => t.id !== d.id);
+        renderTabs();
+        void renderRecent();
+      });
+      const go = () => void openStored(d.id);
+      b.addEventListener("click", go);
+      b.addEventListener("keydown", (e) => e.key === "Enter" && go());
+      return b;
+    }),
+  );
+}
+
+$("recent-clear").addEventListener("click", async () => {
+  await session.clearAll();
+  openTabs = openTabs.filter((t) => t.id === state.id);
+  renderTabs();
+  void renderRecent();
+});
+$("remember").addEventListener("change", (e) => {
+  const on = (e.target as HTMLInputElement).checked;
+  session.setEnabled(on);
+  if (!on) {
+    openTabs = openTabs.filter((t) => t.id === state.id);
+    renderTabs();
+  }
+  void renderRecent();
+});
+void renderRecent();
+
+/** Tabs: documents opened in this window. Switching keeps each one's work via autosave. */
+let openTabs: { id: string; name: string }[] = [];
+
+function addTab(): void {
+  if (!state.id) return;
+  const existing = openTabs.find((t) => t.id === state.id);
+  if (existing) existing.name = state.name;
+  else openTabs.push({ id: state.id, name: state.name });
+  renderTabs();
+}
+
+function renderTabs(): void {
+  const bar = $("tabbar");
+  const show = session.enabled() && openTabs.length > 1;
+  bar.hidden = !show;
+  if (!show) return;
+  const cur = openTabs.find((t) => t.id === state.id);
+  if (cur) cur.name = state.name;
+  bar.replaceChildren(
+    ...openTabs.map((t) => {
+      const el = document.createElement("div");
+      el.className = "doc-tab" + (t.id === state.id ? " active" : "");
+      el.title = t.id === state.id ? t.name : `${t.name} — switching keeps your work, but undo history starts fresh`;
+      el.innerHTML = `<span></span><button aria-label="Close tab" title="Close">×</button>`;
+      el.querySelector("span")!.textContent = (t.id === state.id && state.info?.history.dirty ? "• " : "") + t.name;
+      el.addEventListener("click", async () => {
+        if (t.id === state.id) return;
+        await autosaveNow();
+        await openStored(t.id);
+      });
+      el.querySelector("button")!.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const i = openTabs.indexOf(t);
+        if (t.id === state.id) {
+          await autosaveNow();
+          openTabs.splice(i, 1);
+          const next = openTabs[Math.min(i, openTabs.length - 1)];
+          if (next) await openStored(next.id);
+          else {
+            await engine.call("close", {});
+            viewer.clear();
+            showWelcome();
+          }
+        } else openTabs.splice(i, 1);
+        renderTabs();
+      });
+      return el;
+    }),
+  );
+}
+
+window.addEventListener("pagehide", () => void autosaveNow());
+document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && void autosaveNow());
+
+// ---- Print ----------------------------------------------------------------------------
+
+async function printDoc(): Promise<void> {
+  if (!state.info) return;
+  const info = state.info;
+  const v = await openForm({
+    title: "Print",
+    fields: [
+      { kind: "text", key: "pages", label: "Pages", placeholder: "All pages (or e.g. 1-3, 5)" },
+      { kind: "select", key: "dpi", label: "Quality", value: "200", options: [["150", "Standard (150 dpi)"], ["200", "High (200 dpi)"], ["300", "Best (300 dpi, slower)"]] },
+      { kind: "note", text: "Comments, markup and form entries print as they appear on screen. Use Tools → Flatten first if you want them baked in for other apps." },
+    ],
+    submitLabel: "Print…",
+    validate: (v) => {
+      try {
+        parseRanges(String(v.pages), info.pageCount);
+        return null;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    },
+  });
+  if (!v) return;
+  const pages = parseRanges(String(v.pages), info.pageCount);
+  await busy("Preparing pages to print…", () => printPages(engine, pages, info.pages, Number(v.dpi), () => {})).catch((err) => {
+    console.error(err);
+    toast("Printing failed.");
+  });
+}
+$("print-btn").addEventListener("click", () => void printDoc());
+
+// ---- View modes ------------------------------------------------------------------------
+
+$("spread-btn").addEventListener("click", () => {
+  const on = !viewer.spread;
+  viewer.setSpread(on);
+  $("spread-btn").setAttribute("aria-pressed", String(on));
+});
+
+async function present(): Promise<void> {
+  if (!state.info) return;
+  const page = viewer.currentPage;
+  const prevMode = viewer.mode;
+  const prevZoom = viewer.zoom;
+  document.body.classList.add("presenting", "sidebar-collapsed");
+  try {
+    await document.documentElement.requestFullscreen?.();
+  } catch {
+    /* fullscreen not allowed; still present in the window */
+  }
+  setTimeout(() => {
+    viewer.setMode("fit-page");
+    viewer.goTo(page);
+  }, 150);
+  const exit = () => {
+    if (document.fullscreenElement) return;
+    document.body.classList.remove("presenting", "sidebar-collapsed");
+    document.removeEventListener("fullscreenchange", exit);
+    if (prevMode === "custom") viewer.setZoom(prevZoom);
+    else viewer.setMode(prevMode);
+  };
+  document.addEventListener("fullscreenchange", exit);
+}
+$("present-btn").addEventListener("click", () => void present());
+
+// ---- Bookmarks editor ------------------------------------------------------------------
+
+function toInput(entries: OutlineEntry[]): OutlineInput[] {
+  return entries.filter((e) => e.page !== null).map((e) => ({ title: e.title, page: e.page!, children: toInput(e.children) }));
+}
+
+function renderOutlineEditor(entries: OutlineEntry[], container: HTMLElement): void {
+  const tree = toInput(entries);
+  const commit = () => void edit({ op: "outline-set", items: tree });
+  const tools = document.createElement("div");
+  tools.className = "outline-tools";
+  const add = document.createElement("button");
+  add.className = "btn small";
+  add.textContent = "+ Bookmark this page";
+  add.addEventListener("click", async () => {
+    const v = await openForm({ title: "Add bookmark", fields: [{ kind: "text", key: "t", label: "Name", value: `Page ${viewer.currentPage + 1}`, required: true }], submitLabel: "Add" });
+    if (!v) return;
+    tree.push({ title: String(v.t), page: viewer.currentPage, children: [] });
+    tree.sort((a, b) => a.page - b.page);
+    commit();
+  });
+  tools.append(add);
+  const list = (items: OutlineInput[], parent: OutlineInput[] | null): HTMLUListElement => {
+    const ul = document.createElement("ul");
+    items.forEach((item, i) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "outline-item";
+      btn.innerHTML = `<span></span><span class="outline-page">${item.page + 1}</span>`;
+      btn.querySelector("span")!.textContent = item.title;
+      btn.addEventListener("click", () => viewer.goTo(item.page));
+      const acts = document.createElement("div");
+      acts.className = "outline-actions";
+      const act = (label: string, title: string, fn: () => void | Promise<void>) => {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.title = title;
+        b.setAttribute("aria-label", title);
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          void fn();
+        });
+        acts.append(b);
+      };
+      act("✎", "Rename", async () => {
+        const v = await openForm({ title: "Rename bookmark", fields: [{ kind: "text", key: "t", label: "Name", value: item.title, required: true }], submitLabel: "Rename" });
+        if (v) {
+          item.title = String(v.t);
+          commit();
+        }
+      });
+      if (i > 0) act("↑", "Move up", () => {
+        [items[i - 1], items[i]] = [items[i], items[i - 1]];
+        commit();
+      });
+      if (i > 0) act("→", "Make it a sub-bookmark of the one above", () => {
+        items.splice(i, 1);
+        items[i - 1].children.push(item);
+        commit();
+      });
+      if (parent) act("←", "Move out one level", () => {
+        items.splice(i, 1);
+        const pi = parent.findIndex((p) => p.children === items);
+        parent.splice(pi + 1, 0, item);
+        commit();
+      });
+      act("✕", "Delete", () => {
+        items.splice(i, 1, ...item.children);
+        commit();
+      });
+      li.append(btn, acts);
+      if (item.children.length) li.append(list(item.children, items));
+      ul.append(li);
+    });
+    return ul;
+  };
+  container.replaceChildren(tools);
+  if (!tree.length) {
+    const p = document.createElement("p");
+    p.className = "sidebar-empty";
+    p.textContent = "No bookmarks yet. Add one for the page you're on.";
+    container.append(p);
+  } else container.append(list(tree, null));
+}
+
+// ---- Help --------------------------------------------------------------------------------
+
+const SHORTCUTS: [string, string][] = [
+  ["Ctrl+O", "Open"],
+  ["Ctrl+S / Ctrl+Shift+S", "Save / Save a copy"],
+  ["Ctrl+P", "Print"],
+  ["Ctrl+Z / Ctrl+Shift+Z", "Undo / Redo"],
+  ["Ctrl+F, F3", "Find, next match"],
+  ["Ctrl+= / Ctrl+- / Ctrl+0", "Zoom in / out / fit width"],
+  ["←/→, J/K, Home/End", "Previous / next page, first / last"],
+  ["Ctrl+Shift+M", "Markup tools"],
+  ["Ctrl+Shift+O", "Organize pages"],
+  ["Del", "Delete selected markup or pages"],
+  ["Esc", "Back to Select, close panels"],
+  ["F5", "Present full screen"],
+  ["?", "This help"],
+];
+
+async function showHelp(): Promise<void> {
+  const dialog = document.createElement("dialog");
+  dialog.className = "tool-dialog";
+  dialog.innerHTML = `<h2>Keyboard shortcuts</h2><dl class="shortcuts"></dl>
+    <p class="dialog-desc" style="margin-top:16px">On a Mac, use ⌘ instead of Ctrl. Everything runs on your device; files are never uploaded. Tips: drop files on the window to open them, right-click a form field for its properties, and use Tools for page numbers, compression, redaction, OCR and more.</p>
+    <div class="dialog-actions"><button class="btn primary">Close</button></div>`;
+  const dl = dialog.querySelector("dl")!;
+  for (const [k, d] of SHORTCUTS) {
+    const dt = document.createElement("dt");
+    dt.textContent = k;
+    const dd = document.createElement("dd");
+    dd.textContent = d;
+    dl.append(dt, dd);
+  }
+  document.body.append(dialog);
+  dialog.querySelector("button")!.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => dialog.remove());
+  dialog.showModal();
+}
+$("help-btn").addEventListener("click", () => void showHelp());
+
+window.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;
+  const t = e.target as HTMLElement;
+  const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "p" && state.info) {
+    e.preventDefault();
+    void printDoc();
+  } else if (e.key === "F5" && state.info) {
+    e.preventDefault();
+    void present();
+  } else if (e.key === "?" && !typing) {
+    e.preventDefault();
+    void showHelp();
+  } else if (document.body.classList.contains("presenting") && !typing && (e.key === " " || e.key === "PageDown")) {
+    e.preventDefault();
+    viewer.next();
+  } else if (document.body.classList.contains("presenting") && !typing && e.key === "PageUp") {
+    e.preventDefault();
+    viewer.previous();
+  }
+});
+
+// First-run tip, once per device.
+try {
+  if (!localStorage.getItem("scottpdf.welcomed")) {
+    localStorage.setItem("scottpdf.welcomed", "1");
+    setTimeout(() => toast("Welcome! Press ? any time for shortcuts and tips."), 1500);
+  }
+} catch {
+  /* storage unavailable */
+}

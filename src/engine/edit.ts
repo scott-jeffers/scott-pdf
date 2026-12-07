@@ -5,7 +5,7 @@ import * as mupdf from "mupdf";
 import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
 import { addAnnot, deleteAnnots, importAnnot, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
-import { makePdfa, replaceText } from "./convert";
+import { findReplace, makePdfa, replaceText, searchRegex } from "./convert";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField } from "./forms";
 
 type Rect = [number, number, number, number];
@@ -73,6 +73,33 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
     case "text-add": {
       addPageText(doc, op.page, op.x, op.baseline, op.text, op.font, op.size, op.color);
       return "Add text";
+    }
+    case "outline-set": {
+      const it = doc.outlineIterator();
+      let guard = 0;
+      while (it.item() && guard++ < 100000) it.delete();
+      const insertAll = (items: typeof op.items) => {
+        for (const item of items) {
+          it.insert({ title: item.title, uri: `#page=${item.page + 1}`, open: true });
+          if (item.children.length) {
+            it.prev();
+            it.down();
+            insertAll(item.children);
+            it.up();
+            it.next();
+          }
+        }
+      };
+      insertAll(op.items);
+      return "Edit bookmarks";
+    }
+    case "find-replace": {
+      const pages = op.pages ?? [...Array(doc.countPages()).keys()];
+      lastCount = findReplace(doc, pages, searchRegex(op.find, op.matchCase, op.wholeWord), op.replace, {
+        addText: (p, x, b, t, f, sz, c) => addPageText(doc, p, x, b, t, f, sz, c),
+      });
+      if (!lastCount) throw new Error(`“${op.find}” wasn't found.`);
+      return "Replace text";
     }
     case "pdfa": {
       lastReport = makePdfa(doc);

@@ -87,10 +87,14 @@ export function textAt(doc: mupdf.PDFDocument, index: number, x: number, y: numb
       }
     }
   if (!best || bestDist > 4) return null;
-  const first = best.chars.find((c) => c.c.trim()) ?? best.chars[0];
-  const [x0, y0, x1, y1] = best.bbox;
+  return runFromLine(best, ox, oy);
+}
+
+function runFromLine(line: LineInfo, ox: number, oy: number): TextRun {
+  const first = line.chars.find((c) => c.c.trim()) ?? line.chars[0];
+  const [x0, y0, x1, y1] = line.bbox;
   return {
-    text: best.chars.map((c) => c.c).join("").replace(/\s+$/, ""),
+    text: line.chars.map((c) => c.c).join("").replace(/\s+$/, ""),
     rect: { x: x0 - ox, y: y0 - oy, width: x1 - x0, height: y1 - y0 },
     x: first.origin[0] - ox,
     baseline: first.origin[1] - oy,
@@ -99,8 +103,76 @@ export function textAt(doc: mupdf.PDFDocument, index: number, x: number, y: numb
     bold: first.font.isBold() || /bold|black|heavy|semibold/i.test(first.font.getName()),
     italic: first.font.isItalic() || /italic|oblique/i.test(first.font.getName()),
     color: rgbOf(first.color),
-    horizontal: Math.abs(best.dir[1]) < 0.01 && best.dir[0] > 0,
+    horizontal: Math.abs(line.dir[1]) < 0.01 && line.dir[0] > 0,
   };
+}
+
+export function searchRegex(find: string, matchCase: boolean, wholeWord: boolean): RegExp {
+  const esc = find.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(wholeWord ? `(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])` : esc, matchCase ? "gu" : "giu");
+}
+
+/** Search with options; returns rectangles per match, page-relative. */
+export function searchPage(doc: mupdf.Document, index: number, re: RegExp): { x: number; y: number; width: number; height: number }[][] {
+  const page = doc.loadPage(index);
+  const [ox, oy] = page.getBounds();
+  const { blocks } = readLines(page);
+  page.destroy();
+  const hits: { x: number; y: number; width: number; height: number }[][] = [];
+  for (const b of blocks)
+    for (const l of b) {
+      const text = l.chars.map((c) => c.c).join("");
+      const offsets: number[] = [];
+      let o = 0;
+      for (const c of l.chars) {
+        offsets.push(o);
+        o += c.c.length;
+      }
+      re.lastIndex = 0;
+      for (const m of text.matchAll(re)) {
+        const start = m.index!;
+        const end = start + m[0].length;
+        const chars = l.chars.filter((_, k) => offsets[k] >= start && offsets[k] < end);
+        if (!chars.length) continue;
+        const xs = chars.flatMap((c) => [c.quad[0], c.quad[2], c.quad[4], c.quad[6]]);
+        const ys = chars.flatMap((c) => [c.quad[1], c.quad[3], c.quad[5], c.quad[7]]);
+        const x0 = Math.min(...xs);
+        const y0 = Math.min(...ys);
+        hits.push([{ x: x0 - ox, y: y0 - oy, width: Math.max(...xs) - x0, height: Math.max(...ys) - y0 }]);
+      }
+    }
+  return hits;
+}
+
+/** Replace every match line by line. Returns the number of replacements. */
+export function findReplace(
+  doc: mupdf.PDFDocument,
+  pages: number[],
+  re: RegExp,
+  replacement: string,
+  helpers: Parameters<typeof replaceText>[4],
+): number {
+  let count = 0;
+  for (const i of pages) {
+    const page = doc.loadPage(i);
+    const [ox, oy] = page.getBounds();
+    const { blocks } = readLines(page);
+    page.destroy();
+    const runs: { run: TextRun; text: string }[] = [];
+    for (const b of blocks)
+      for (const l of b) {
+        const run = runFromLine(l, ox, oy);
+        if (!run.horizontal) continue;
+        re.lastIndex = 0;
+        const matches = run.text.match(re);
+        if (!matches) continue;
+        count += matches.length;
+        re.lastIndex = 0;
+        runs.push({ run, text: run.text.replace(re, replacement) });
+      }
+    for (const r of runs) replaceText(doc, i, r.run, r.text, helpers);
+  }
+  return count;
 }
 
 // ---- Replacing text -----------------------------------------------------------

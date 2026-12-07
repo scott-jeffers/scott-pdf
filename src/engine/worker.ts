@@ -17,7 +17,7 @@ import type {
   TextLine,
 } from "./protocol";
 import { readWidgets, formData } from "./forms";
-import { pageStructure, reflowToPdf, textAt } from "./convert";
+import { pageStructure, reflowToPdf, searchPage, searchRegex, textAt } from "./convert";
 import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, saveOptionString, type EncryptionState } from "./edit";
 import { exportAnnots, readAnnots, textQuads } from "./annots";
 
@@ -112,15 +112,21 @@ function describe(d: mupdf.PDFDocument): DocumentInfo {
   };
 }
 
+/** Restored autosaves open with their unsaved-changes flag. */
+let pendingDirty = false;
+
 function adopt(d: mupdf.PDFDocument): OpenResult {
   doc = d;
+  if (pendingDirty) forceDirty = true;
+  pendingDirty = false;
   doc.enableJournal();
   savedPosition = doc.getJournal().position;
   return { status: "ok", info: describe(doc) };
 }
 
-function open({ data, kind }: EngineCalls["open"]["args"]): OpenResult {
+function open({ data, kind, dirty }: EngineCalls["open"]["args"]): OpenResult {
   closeDocument();
+  if (dirty) pendingDirty = true;
   if (kind === "image") {
     forceDirty = true;
     return adopt(imagesToPdf([data]));
@@ -312,24 +318,9 @@ function text({ page: index }: EngineCalls["text"]["args"]): TextLine[] {
   return lines;
 }
 
-function search({ page: index, query }: EngineCalls["search"]["args"]): SearchHit[] {
+function search({ page: index, query, matchCase, wholeWord }: EngineCalls["search"]["args"]): SearchHit[] {
   if (!doc) throw new Error("No document is open.");
-  const page = doc.loadPage(index);
-  const [px, py] = page.getBounds();
-  const hits = page.search(query, {});
-  page.destroy();
-  return hits.map((quads) =>
-    quads.map(([ulx, uly, urx, ury, llx, lly, lrx, lry]) => {
-      const x = Math.min(ulx, llx, urx, lrx);
-      const y = Math.min(uly, ury, lly, lry);
-      return {
-        x: x - px,
-        y: y - py,
-        width: Math.max(ulx, llx, urx, lrx) - x,
-        height: Math.max(uly, ury, lly, lry) - y,
-      };
-    }),
-  );
+  return searchPage(doc, index, searchRegex(query, !!matchCase, !!wholeWord));
 }
 
 const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls[K]["result"] } = {
@@ -357,6 +348,26 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   "export-annots": () => exportAnnots(requireDoc()),
   widgets: ({ page }) => readWidgets(requireDoc(), page),
   "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),
+  links: ({ page: index }) => {
+    const d = requireDoc();
+    const page = d.loadPage(index);
+    const [ox, oy] = page.getBounds();
+    const out = page.getLinks().map((l) => {
+      const [x0, y0, x1, y1] = l.getBounds();
+      const uri = l.getURI();
+      let target: number | null = null;
+      if (!l.isExternal()) {
+        try {
+          target = d.resolveLink(l);
+        } catch {
+          target = null;
+        }
+      }
+      return { rect: { x: x0 - ox, y: y0 - oy, width: x1 - x0, height: y1 - y0 }, uri, page: target !== null && target >= 0 ? target : null };
+    });
+    page.destroy();
+    return out;
+  },
   structure: ({ pages, images }) => pages.map((p) => pageStructure(requireDoc(), p, images)),
   "plain-text": ({ pages, format }) =>
     pages.map((i) => {
