@@ -932,6 +932,102 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    id: "convert",
+    label: "Convert to Word, Excel…",
+    group: "File",
+    icon: '<path d="M4 4h10l4 4v12H4z"/><path d="M8 13l2 3 2-3M14 4v4h4"/>',
+    hint: "Word, Excel, PowerPoint, HTML, Markdown, text",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Convert PDF",
+        fields: [
+          {
+            kind: "select",
+            key: "format",
+            label: "Convert to",
+            value: "docx",
+            options: [
+              ["docx", "Word document (.docx)"],
+              ["xlsx", "Excel workbook (.xlsx)"],
+              ["pptx", "PowerPoint (.pptx)"],
+              ["html", "Web page (.html)"],
+              ["md", "Markdown (.md)"],
+              ["txt", "Plain text (.txt)"],
+            ],
+          },
+          pagesField(ctx),
+          { kind: "note", text: "" },
+        ],
+        submitLabel: "Convert",
+        onChange: (v, form) => {
+          const notes: Record<string, string> = {
+            docx: "Keeps paragraphs, headings, bold and italic, colors, simple tables and pictures. Complex layouts (columns, text wrapped around pictures) are simplified.",
+            xlsx: "Each page becomes a sheet. Text is placed in rows and columns by position, and numbers become real numbers. Works best on tables.",
+            pptx: "Each page becomes a slide showing a picture of the page. It looks exactly like the PDF, but the text isn't editable.",
+            html: "One web page with the text of every page.",
+            md: "Headings, paragraphs, bold, italic and simple tables.",
+            txt: "Just the text.",
+          };
+          const note = form.querySelector(".form-note");
+          if (note) note.textContent = notes[String(v.format)] ?? "";
+        },
+        validate: validatePages(ctx),
+      });
+      if (!v) return;
+      const pages = pagesFrom(v, ctx);
+      const base = baseName(ctx.fileName());
+      const fmt = String(v.format);
+      const { toDocx, toMarkdown, toPptx, toXlsx } = await import("./convert");
+      let blob: Blob;
+      if (fmt === "pptx") {
+        const sizes = pages.map((p) => ctx.info().pages[p]);
+        // Render only the chosen pages, in order.
+        const engine = ctx.engine;
+        const proxy = { call: (c: "export-images", a: { pages: number[]; dpi: number; format: "png"; quality: number }) => engine.call(c, { ...a, pages: [pages[a.pages[0]]] }) } as unknown as typeof engine;
+        blob = await ctx.busy("Making slides…", () => toPptx(proxy, pages.length, sizes, () => {}));
+      } else if (fmt === "html" || fmt === "txt") {
+        const parts = await ctx.busy("Converting…", () => ctx.engine.call("plain-text", { pages, format: fmt === "html" ? "html" : "text" }));
+        blob =
+          fmt === "html"
+            ? new Blob([`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${base}</title></head><body>${parts.join("\n<hr>\n")}</body></html>`], { type: "text/html" })
+            : new Blob([parts.join("\n\f\n")], { type: "text/plain" });
+      } else {
+        const structure = await ctx.busy("Reading the document…", () => ctx.engine.call("structure", { pages, images: fmt === "docx" }));
+        blob = await ctx.busy("Converting…", async () => (fmt === "docx" ? toDocx(structure) : fmt === "xlsx" ? toXlsx(structure) : new Blob([toMarkdown(structure)], { type: "text/markdown" })));
+      }
+      downloadFiles([{ name: `${base}.${fmt}`, data: new Uint8Array(await blob.arrayBuffer()), type: blob.type }], "");
+    },
+  },
+  {
+    id: "pdfa",
+    label: "Save as PDF/A",
+    group: "File",
+    icon: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 14l2 2 4-4"/>',
+    hint: "Archival PDF for long-term storage",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Save as PDF/A-2b",
+        description: "PDF/A is the archiving standard many courts, governments and records offices require. ScottPDF embeds standard fonts, adds a color profile and PDF/A metadata, makes markup printable, and removes scripts, attachments and encryption.",
+        fields: [
+          { kind: "note", tone: "warn", text: "This is a best-effort conversion. Fonts that aren't embedded and can't be replaced are listed afterwards. If you must prove compliance, check the file with a validator such as veraPDF (free)." },
+        ],
+        submitLabel: "Convert & save",
+      });
+      if (!v) return;
+      const info = (await ctx.edit({ op: "pdfa" })) as { report?: { fixed: string[]; problems: string[] } } | null;
+      if (!info?.report) return;
+      const size = await ctx.saveCopy({ encryption: { mode: "remove" } }, `${baseName(ctx.fileName())}-PDFA.pdf`, false);
+      if (size === null) return;
+      const r = info.report;
+      await openForm({
+        title: r.problems.length ? "Saved, with issues to check" : "Saved as PDF/A-2b",
+        description: [...r.fixed.map((f) => `✓ ${f}`), ...r.problems.map((p) => `⚠ ${p}`)].join("\n"),
+        fields: [],
+        submitLabel: "OK",
+      });
+    },
+  },
+  {
     id: "export-images",
     label: "Export as images",
     group: "File",

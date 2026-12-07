@@ -5,6 +5,7 @@ import { CommentsPanel } from "./comments";
 import { confirmDialog } from "./dialog";
 import { FormLayer } from "./formfields";
 import { getSignature, imageSize } from "./sign";
+import { prepareForPdf, sourceKind } from "./convert";
 import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength } from "./measure";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
@@ -64,6 +65,7 @@ function authorName(): string {
 const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   edit: (op) => edit(op),
   signature: (kind) => getSignature(kind),
+  editText: (page, x, y, mode, style) => void openTextEditor(page, x, y, mode, style),
   measureLabel(page, kind, pts) {
     const scale = state.info?.scales[page] ?? DEFAULT_SCALE;
     if (kind === "area") return `${formatArea(polyArea(pts), scale)}`;
@@ -115,6 +117,83 @@ const formLayer: FormLayer = new FormLayer(engine, viewer, {
   },
 });
 
+// ---- Editing page text ------------------------------------------------------------
+
+const FONT_CSS: Record<string, string> = { sans: "Helvetica, Arial, sans-serif", serif: '"Times New Roman", Times, serif', mono: '"Courier New", Courier, monospace' };
+
+async function openTextEditor(page: number, x: number, y: number, mode: "edit" | "add", style: Style): Promise<void> {
+  if (!state.info) return;
+  document.querySelector(".text-editor")?.remove();
+  const run =
+    mode === "edit"
+      ? await engine.call("text-at", { page, x, y })
+      : {
+          text: "",
+          rect: { x, y, width: 220, height: style.fontSize * 1.3 },
+          x,
+          baseline: y + style.fontSize * 0.85,
+          size: style.fontSize,
+          family: "sans" as const,
+          bold: false,
+          italic: false,
+          color: style.color,
+          horizontal: true,
+        };
+  if (!run) {
+    toast("There's no text there to edit. Click on a line of text, or use Add text.");
+    return;
+  }
+  if (!run.horizontal) {
+    toast("Editing rotated or vertical text isn't supported yet.");
+    return;
+  }
+  const layer = viewer.pageLayer(page);
+  if (!layer) return;
+  const ed = document.createElement("div");
+  ed.className = "text-editor";
+  ed.contentEditable = "plaintext-only";
+  ed.spellcheck = true;
+  ed.textContent = run.text;
+  Object.assign(ed.style, {
+    left: `${run.rect.x - 1}px`,
+    top: `${run.rect.y - 1}px`,
+    minWidth: `${Math.max(run.rect.width + 2, 60)}px`,
+    minHeight: `${run.rect.height + 2}px`,
+    fontSize: `${run.size}px`,
+    lineHeight: `${run.rect.height}px`,
+    fontFamily: FONT_CSS[run.family],
+    fontWeight: run.bold ? "bold" : "normal",
+    fontStyle: run.italic ? "italic" : "normal",
+    color: css(run.color),
+  });
+  layer.append(ed);
+  ed.focus();
+  const sel = window.getSelection();
+  sel?.selectAllChildren(ed);
+  let done = false;
+  const finish = async (commit: boolean) => {
+    if (done) return;
+    done = true;
+    const text = (ed.innerText ?? "").replace(/\n$/, "");
+    ed.remove();
+    if (!commit) return;
+    if (mode === "edit" && text !== run.text) await edit({ op: "text-replace", page, run, text });
+    if (mode === "add" && text.trim()) {
+      await edit({ op: "text-add", page, x: run.x, baseline: run.baseline, text, font: "Helvetica", size: run.size, color: run.color });
+    }
+  };
+  ed.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") void finish(false);
+    else if (e.key === "Enter" && !e.shiftKey && mode === "edit") {
+      e.preventDefault();
+      void finish(true);
+    }
+  });
+  ed.addEventListener("pointerdown", (e) => e.stopPropagation());
+  ed.addEventListener("blur", () => void finish(true));
+}
+
 let scaleHintShown = false;
 let countIndex = 0;
 
@@ -158,6 +237,8 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "m-perimeter": "Click each point · double-click or Enter to finish",
   "m-area": "Click around the area · double-click or Enter to finish",
   "m-count": "Click each item to count it",
+  "edit-text": "Click a line of text to change it · Enter to save · Esc to cancel",
+  "add-text": "Click where the new text goes · it becomes part of the page, not a comment",
   highlight: "Drag across text · drag a box on scans",
   underline: "Drag across text",
   strikeout: "Drag across text",
@@ -269,7 +350,16 @@ const PDF_TYPES = [{ description: "PDF documents", accept: { "application/pdf": 
 const OPEN_TYPES = [
   {
     description: "PDFs and images",
-    accept: { "application/pdf": [".pdf"], "image/*": [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"] },
+    accept: {
+      "application/pdf": [".pdf"],
+      "image/*": [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"],
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
+      "text/html": [".html", ".htm"],
+      "text/plain": [".txt", ".md", ".csv"],
+      "application/epub+zip": [".epub"],
+    },
   },
 ];
 
@@ -283,6 +373,8 @@ async function kindOf(file: File): Promise<FileKind | null> {
 async function openFiles(files: File[], handle: FileSystemFileHandleLike | null = null): Promise<void> {
   if (!files.length) return;
   if (!(await confirmDiscard())) return;
+  const convertKind = files.length === 1 && !fileKind(files[0]) ? sourceKind(files[0].name, files[0].type) : null;
+  if (convertKind) return openConverted(files[0], convertKind);
   const kinds = await Promise.all(files.map(kindOf));
   const bad = files.find((_, i) => !kinds[i]);
   if (bad) {
@@ -327,6 +419,33 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
   } catch (err) {
     console.error(err);
     toast(`Couldn't open “${first.name}”. ${errorText(err)}`);
+    showWelcome();
+  } finally {
+    setLoading(null);
+  }
+}
+
+/** Open a Word, Excel, PowerPoint, HTML, Markdown, text or e-book file as a new PDF. */
+async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sourceKind>>): Promise<void> {
+  setLoading(`Converting ${file.name} to PDF…`);
+  try {
+    search.reset();
+    annotator.reset();
+    formLayer.reset();
+    comments.clear();
+    viewer.clear();
+    if (organizer.isOpen) setOrganize(false);
+    const prepared = await prepareForPdf(file, kind);
+    const result = await engine.call("open-reflow", prepared, [prepared.data]);
+    if (result.status !== "ok") throw new Error("conversion failed");
+    state.name = `${baseName(file.name)}.pdf`;
+    state.size = 0;
+    state.handle = null;
+    showDocument(result.info);
+    if (kind === "pptx" || kind === "other-office") toast("Converted. Presentations and this format keep their text but not their layout or pictures.");
+  } catch (err) {
+    console.error(err);
+    toast(`Couldn't convert “${file.name}”. ${err instanceof Error && err.message !== "conversion failed" ? err.message : "The file may be damaged or unsupported."}`);
     showWelcome();
   } finally {
     setLoading(null);

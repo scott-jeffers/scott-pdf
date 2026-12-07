@@ -11,7 +11,7 @@ export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig"
-  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count";
+  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "edit-text" | "add-text";
 
 export interface Style {
   color: RGB;
@@ -28,6 +28,8 @@ export interface AnnotatorHost {
   signature(kind: "signature" | "initials"): Promise<ArrayBuffer | null>;
   /** Finish a measurement drawn on a page. */
   measure(page: number, kind: "distance" | "perimeter" | "area" | "count" | "calibrate", points: Pt[], style: Style): Promise<void>;
+  /** Edit the existing line of text at a point, or add new page text there. */
+  editText(page: number, x: number, y: number, mode: "edit" | "add", style: Style): void;
   /** Live reading while drawing a measurement. */
   measureLabel(page: number, kind: "distance" | "perimeter" | "area", points: Pt[]): string;
   author(): string;
@@ -81,6 +83,8 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "m-perimeter": s({ color: [0.1, 0.45, 0.9], width: 1.5 }),
     "m-area": s({ color: [0.1, 0.55, 0.3], width: 1.5 }),
     "m-count": s({ color: [0.9, 0.3, 0.1] }),
+    "edit-text": s({}),
+    "add-text": s({ color: [0, 0, 0], fontSize: 11 }),
   };
 })();
 
@@ -289,6 +293,10 @@ export class Annotator {
     const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
     if (!hit) return;
     e.preventDefault();
+    if (this.tool === "edit-text" || this.tool === "add-text") {
+      this.host.editText(hit.page, hit.x, hit.y, this.tool === "edit-text" ? "edit" : "add", this.style);
+      return;
+    }
     if (this.tool === "m-count") {
       void this.host.measure(hit.page, "count", [[hit.x, hit.y]], this.style);
       return;

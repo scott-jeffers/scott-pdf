@@ -1049,6 +1049,7 @@ body.organizing .view-only {
 }
 
 .dialog-desc {
+  white-space: pre-line;
   margin: 0 0 16px;
   color: var(--ink-2);
   line-height: 1.45;
@@ -1699,4 +1700,16 @@ textarea.ff {
   paint-order: stroke;
   stroke: #fff;
   stroke-width: 3px;
+}
+
+.text-editor {
+  position: absolute;
+  z-index: 5;
+  padding: 0 1px;
+  white-space: pre;
+  background: #fff;
+  outline: 1px solid var(--focus);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  pointer-events: auto;
+  cursor: text;
 }

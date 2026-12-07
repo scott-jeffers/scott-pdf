@@ -5,6 +5,7 @@ import * as mupdf from "mupdf";
 import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
 import { addAnnot, deleteAnnots, importAnnot, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
+import { makePdfa, replaceText } from "./convert";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField } from "./forms";
 
 type Rect = [number, number, number, number];
@@ -65,6 +66,18 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
   lastCount = undefined;
   lastReport = undefined;
   switch (op.op) {
+    case "text-replace": {
+      replaceText(doc, op.page, op.run, op.text, { addText: (p, x, b, t, f, sz, c) => addPageText(doc, p, x, b, t, f, sz, c) });
+      return "Edit text";
+    }
+    case "text-add": {
+      addPageText(doc, op.page, op.x, op.baseline, op.text, op.font, op.size, op.color);
+      return "Add text";
+    }
+    case "pdfa": {
+      lastReport = makePdfa(doc);
+      return "Convert to PDF/A";
+    }
     case "ocr-text": {
       for (const p of op.pages) addInvisibleText(doc, p.page, p.words);
       lastCount = op.pages.reduce((n, p) => n + p.words.length, 0);
@@ -668,5 +681,46 @@ function addInvisibleText(doc: mupdf.PDFDocument, index: number, words: { text: 
     fonts = res.get("Font");
   }
   fonts.put(key, fontRef);
+  wrapContents(doc, page, "", content);
+}
+
+// ---- Writing real page text -----------------------------------------------------
+
+/** Put `font` in the page's resources and return its resource name. */
+function pageFont(doc: mupdf.PDFDocument, page: mupdf.PDFObject, fontName: string): { key: string; font: mupdf.Font } {
+  const font = loadFont(fontName);
+  const ref = doc.addSimpleFont(font, "Latin");
+  const key = `SPDFT${ref.isIndirect() ? ref.asIndirect() : 0}`;
+  let res = page.get("Resources");
+  if (res.isNull()) {
+    const inherited = page.getInheritable("Resources");
+    const own = doc.newDictionary();
+    if (!inherited.isNull()) inherited.forEach((val, k) => own.put(k as string, val));
+    page.put("Resources", own);
+    res = page.get("Resources");
+  }
+  let fonts = res.get("Font");
+  if (fonts.isNull()) {
+    res.put("Font", doc.newDictionary());
+    fonts = res.get("Font");
+  }
+  fonts.put(key, ref);
+  return { key, font };
+}
+
+/** Write text into the page content (not an annotation). Multiple lines allowed. */
+function addPageText(doc: mupdf.PDFDocument, index: number, x: number, baseline: number, text: string, fontName: string, size: number, color: [number, number, number]): void {
+  const page = pageObject(doc, index);
+  const { key } = pageFont(doc, page, fontName);
+  const [x0, y0, x1, y1] = visibleBox(page);
+  const rot = rotation(page);
+  const H = rot % 180 === 0 ? y1 - y0 : x1 - x0;
+  const base = rot === 90 ? [0, 1, -1, 0, x1, y0] : rot === 180 ? [-1, 0, 0, -1, x1, y1] : rot === 270 ? [0, -1, 1, 0, x0, y1] : [1, 0, 0, 1, x0, y0];
+  const leading = size * 1.2;
+  let content = `q ${base.map(fmt).join(" ")} cm BT /${key} ${fmt(size)} Tf ${color.map(fmt).join(" ")} rg ${fmt(leading)} TL ${fmt(x)} ${fmt(H - baseline)} Td\n`;
+  text.split("\n").forEach((line, i) => {
+    content += `${i ? "T* " : ""}(${pdfString(line)}) Tj\n`;
+  });
+  content += "ET Q\n";
   wrapContents(doc, page, "", content);
 }

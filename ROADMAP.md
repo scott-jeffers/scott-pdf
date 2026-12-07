@@ -79,7 +79,8 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] OCR for scanned PDFs (local, Tesseract WebAssembly), English
 - [ ] OCR in more languages
 - [x] Make scanned PDFs searchable and selectable
-- [ ] Edit existing text: change words, fonts, size and color in place
+- [x] Edit existing text line by line (matched to a standard font of the same style, size and color)
+- [ ] Edit text keeping the original embedded font; reflow whole paragraphs
 - [ ] Edit, replace, move and resize images
 - [ ] Add and edit links
 
@@ -89,15 +90,17 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Compare two PDFs: changed areas clouded, with words added and removed
 - [ ] Compare: side-by-side and overlay views
 - [ ] Layers (optional content): show, hide, flatten
-- [ ] PDF/A conversion and validation (archiving)
+- [x] PDF/A-2b conversion (best effort: embeds standard fonts, sRGB output intent, XMP, removes forbidden content)
+- [ ] Full PDF/A validation built in
 - [ ] Accessibility: tag checking, reading order, alt text
 - [ ] Print production: color separations preview, output intents, PDF/X
 
 ## Phase 8 — Conversion
 
-- [ ] PDF to Word, Excel, PowerPoint, HTML, text, Markdown
-- [ ] Word, Excel, PowerPoint, HTML to PDF
-- [ ] EPUB and other formats MuPDF reads
+- [x] PDF to Word (paragraphs, styles, simple tables, pictures), Excel (positional rows/columns), PowerPoint (page pictures), HTML, text, Markdown
+- [x] Word, Excel, HTML, Markdown, text and EPUB to PDF
+- [ ] PowerPoint to PDF with full layout (currently text only)
+- [x] EPUB and other formats MuPDF reads
 
 High-fidelity Office conversion is the hardest problem on this list. The goal is to do it locally. If that isn't good enough, any server-based option would be strictly opt-in, clearly labelled, and self-hostable.
 

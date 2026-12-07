@@ -17,6 +17,7 @@ import type {
   TextLine,
 } from "./protocol";
 import { readWidgets, formData } from "./forms";
+import { pageStructure, reflowToPdf, textAt } from "./convert";
 import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, saveOptionString, type EncryptionState } from "./edit";
 import { exportAnnots, readAnnots, textQuads } from "./annots";
 
@@ -355,6 +356,22 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   "text-quads": ({ page, from, to }) => textQuads(requireDoc(), page, from, to),
   "export-annots": () => exportAnnots(requireDoc()),
   widgets: ({ page }) => readWidgets(requireDoc(), page),
+  "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),
+  structure: ({ pages, images }) => pages.map((p) => pageStructure(requireDoc(), p, images)),
+  "plain-text": ({ pages, format }) =>
+    pages.map((i) => {
+      const page = requireDoc().loadPage(i);
+      const st = page.toStructuredText("preserve-whitespace");
+      const out = format === "html" ? st.asHTML(i) : st.asText();
+      st.destroy();
+      page.destroy();
+      return out;
+    }),
+  "open-reflow": ({ data, mime, width, height }) => {
+    closeDocument();
+    forceDirty = true;
+    return adopt(reflowToPdf(data, mime, width, height));
+  },
   "page-has-text": ({ pages }) =>
     pages.map((i) => {
       const page = requireDoc().loadPage(i);

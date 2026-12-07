@@ -199,10 +199,50 @@ export type EditOp =
   | { op: "redact-mark"; search: RedactSearch }
   | { op: "redact-apply"; blackBoxes: boolean }
   | { op: "sanitize"; options: SanitizeOptions }
+  | { op: "text-replace"; page: number; run: TextRun; text: string }
+  | { op: "text-add"; page: number; x: number; baseline: number; text: string; font: string; size: number; color: RGB }
+  | { op: "pdfa" }
   | { op: "ocr-text"; pages: { page: number; words: { text: string; x: number; y: number; width: number; height: number }[] }[] }
   | { op: "compare"; data: ArrayBuffer; password?: string; color: RGB }
   | { op: "set-scale"; pages: number[]; scale: PageScale | null }
   | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "count"; points: Pt[]; label: string; color: RGB; width: number; author?: string };
+
+/** A line of existing text, with the style needed to rewrite it. */
+export interface TextRun {
+  text: string;
+  rect: { x: number; y: number; width: number; height: number };
+  x: number;
+  baseline: number;
+  size: number;
+  family: "serif" | "sans" | "mono";
+  bold: boolean;
+  italic: boolean;
+  color: [number, number, number];
+  horizontal: boolean;
+}
+
+export interface StructLine {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  runs: { text: string; size: number; bold: boolean; italic: boolean; color: [number, number, number]; family: string }[];
+  cells: { x: number; text: string }[];
+}
+
+export interface PageStructure {
+  width: number;
+  height: number;
+  blocks: (
+    | { kind: "text"; x: number; y: number; lines: StructLine[] }
+    | { kind: "image"; x: number; y: number; width: number; height: number; png: ArrayBuffer }
+  )[];
+}
+
+export interface PdfaReport {
+  fixed: string[];
+  problems: string[];
+}
 
 export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "signature" | "button";
 
@@ -313,6 +353,11 @@ export interface EngineCalls {
   "text-quads": { args: { page: number; from: Pt; to: Pt }; result: number[][] };
   "export-annots": { args: Record<string, never>; result: XfdfAnnot[] };
   widgets: { args: { page: number }; result: WidgetData[] };
+  "text-at": { args: { page: number; x: number; y: number }; result: TextRun | null };
+  structure: { args: { pages: number[]; images: boolean }; result: PageStructure[] };
+  "plain-text": { args: { pages: number[]; format: "text" | "html" }; result: string[] };
+  /** Lay out HTML, text, Office or e-book data into a new PDF and open it. */
+  "open-reflow": { args: { data: ArrayBuffer; mime: string; width?: number; height?: number }; result: OpenResult };
   "page-has-text": { args: { pages: number[] }; result: boolean[] };
   "form-data": { args: Record<string, never>; result: { name: string; kind: FieldKind; value: string; page: number }[] };
   close: { args: Record<string, never>; result: null };
