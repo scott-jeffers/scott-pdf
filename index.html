@@ -15,13 +15,29 @@
         <button class="icon-btn" id="toggle-sidebar" title="Toggle sidebar" aria-label="Toggle sidebar" aria-pressed="true" disabled>
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
         </button>
-        <button class="btn" id="open-btn" title="Open a PDF (Ctrl+O)">
+        <button class="btn" id="open-btn" title="Open a PDF or images (Ctrl+O)">
           <svg viewBox="0 0 24 24"><path d="M4 19V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2"/><path d="M4 19l2.5-7h15L19 19z"/></svg>
           Open
+        </button>
+        <button class="btn doc-only" id="save-btn" title="Save (Ctrl+S)">
+          <svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></svg>
+          Save
+        </button>
+        <button class="icon-btn doc-only" id="save-as-btn" title="Save a copy (Ctrl+Shift+S)" aria-label="Save a copy">
+          <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 19h14"/></svg>
         </button>
       </div>
 
       <div class="group doc-only">
+        <button class="icon-btn" id="undo-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+          <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        </button>
+        <button class="icon-btn" id="redo-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>
+          <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+        </button>
+      </div>
+
+      <div class="group doc-only view-only">
         <button class="icon-btn" id="prev-page" title="Previous page" aria-label="Previous page">
           <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>
         </button>
@@ -35,7 +51,7 @@
         </button>
       </div>
 
-      <div class="group doc-only">
+      <div class="group doc-only view-only">
         <button class="icon-btn" id="zoom-out" title="Zoom out (Ctrl+−)" aria-label="Zoom out">
           <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
         </button>
@@ -59,7 +75,18 @@
       </div>
 
       <div class="group doc-only">
-        <button class="icon-btn" id="search-toggle" title="Find in document (Ctrl+F)" aria-label="Find in document" aria-pressed="false">
+        <button class="btn" id="organize-btn" title="Organize pages (Ctrl+Shift+O)" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>
+          <span class="btn-label">Organize</span>
+        </button>
+        <div class="menu-wrap">
+          <button class="btn" id="tools-btn" aria-haspopup="menu" aria-expanded="false" title="Tools">
+            <svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg>
+            <span class="btn-label">Tools</span>
+          </button>
+          <div class="menu" id="tools-menu" role="menu" hidden></div>
+        </div>
+        <button class="icon-btn view-only" id="search-toggle" title="Find in document (Ctrl+F)" aria-label="Find in document" aria-pressed="false">
           <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
         </button>
       </div>
@@ -101,13 +128,33 @@
         </button>
       </div>
 
+      <section class="organizer" id="organizer" hidden aria-label="Organize pages">
+        <div class="org-bar">
+          <button class="btn" data-org="select-all" title="Select all (Ctrl+A)">Select all</button>
+          <span class="org-sep"></span>
+          <button class="icon-btn" data-org="rotate-left" title="Rotate left" aria-label="Rotate left"><svg viewBox="0 0 24 24"><path d="M4 4v5h5"/><path d="M5 13a7 7 0 1 0 2-5.5L4 9"/></svg></button>
+          <button class="icon-btn" data-org="rotate-right" title="Rotate right" aria-label="Rotate right"><svg viewBox="0 0 24 24"><path d="M20 4v5h-5"/><path d="M19 13a7 7 0 1 1-2-5.5L20 9"/></svg></button>
+          <button class="icon-btn" data-org="duplicate" title="Duplicate" aria-label="Duplicate"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
+          <button class="icon-btn" data-org="delete" title="Delete (Del)" aria-label="Delete"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+          <button class="icon-btn" data-org="reverse" title="Reverse order" aria-label="Reverse order"><svg viewBox="0 0 24 24"><path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/></svg></button>
+          <button class="btn" data-org="extract" title="Save selected pages as a new PDF">Extract</button>
+          <span class="org-sep"></span>
+          <button class="btn" data-org="insert-blank">Blank page</button>
+          <button class="btn" data-org="insert-file">Insert file…</button>
+          <span class="org-status" id="org-status"></span>
+          <button class="btn primary" data-org="done">Done</button>
+        </div>
+        <div class="org-grid" id="org-grid" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Pages"></div>
+        <p class="org-tip">Drag to reorder · Shift-click to select a range · Ctrl/⌘-click to pick pages · Drop files here to insert them</p>
+      </section>
+
       <section class="welcome" id="welcome">
         <div class="welcome-card">
           <div class="welcome-mark" aria-hidden="true">S</div>
           <h1>Open a PDF to get started</h1>
           <p class="lede">Free, unlimited, and private. Your files never leave this device.</p>
           <button class="btn primary" id="welcome-open">Choose a PDF</button>
-          <p class="hint">or drop a file anywhere in this window</p>
+          <p class="hint">or drop a file anywhere in this window · images become a PDF</p>
           <ul class="promises">
             <li><strong>No uploads.</strong> Everything runs in your browser.</li>
             <li><strong>No limits.</strong> No account, no watermark, no paywall.</li>
@@ -124,7 +171,7 @@
     </main>
 
     <div class="drop-overlay" id="drop-overlay" hidden>
-      <div class="drop-target">Drop to open</div>
+      <div class="drop-target" id="drop-target">Drop to open</div>
     </div>
 
     <dialog id="password-dialog">
@@ -141,7 +188,8 @@
 
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-    <input type="file" id="file-input" accept="application/pdf,.pdf" hidden />
+    <input type="file" id="file-input" accept="application/pdf,.pdf,image/*" multiple hidden />
+    <input type="file" id="insert-input" accept="application/pdf,.pdf,image/*" multiple hidden />
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

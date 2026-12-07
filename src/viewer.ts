@@ -91,16 +91,31 @@ export class Viewer {
     return this.current;
   }
 
-  load(info: DocumentInfo): void {
+  /**
+   * Show a document. With `keepView`, stay on the same page at the same zoom
+   * (used after an edit changes the document).
+   */
+  load(info: DocumentInfo, keepView?: { page: number }): void {
+    const { zoom, mode } = this;
+    const scrollLeft = this.els.scroller.scrollLeft;
     this.clear();
     this.info = info;
     this.buildPages();
     this.buildThumbs();
     this.buildOutline(info.outline);
-    this.applyZoom(this.fitWidthZoom(), "fit-width");
-    this.els.scroller.scrollTop = 0;
-    this.current = 0;
-    this.events.onPageChange(0, info.pageCount);
+    if (keepView) {
+      if (mode === "custom") this.applyZoom(zoom, "custom");
+      else this.setMode(mode);
+      const page = Math.min(keepView.page, info.pageCount - 1);
+      this.current = -1;
+      this.goTo(page);
+      this.els.scroller.scrollLeft = scrollLeft;
+    } else {
+      this.applyZoom(this.fitWidthZoom(), "fit-width");
+      this.els.scroller.scrollTop = 0;
+      this.current = -1;
+      this.setCurrent(0);
+    }
   }
 
   clear(): void {

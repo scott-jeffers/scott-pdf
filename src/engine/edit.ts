@@ -1,0 +1,466 @@
+// Document-changing operations. Each function changes a PDFDocument in place;
+// the worker wraps every call in a journal operation so it can be undone.
+
+import * as mupdf from "mupdf";
+import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
+
+type Rect = [number, number, number, number];
+
+// ---- Page boxes -------------------------------------------------------------
+
+function pageObject(doc: mupdf.PDFDocument, index: number): mupdf.PDFObject {
+  return doc.findPage(index);
+}
+
+function readRect(obj: mupdf.PDFObject): Rect | null {
+  if (!obj || obj.isNull() || !obj.isArray() || obj.length < 4) return null;
+  const r = [0, 1, 2, 3].map((i) => obj.get(i).asNumber());
+  return [Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])];
+}
+
+function mediaBox(page: mupdf.PDFObject): Rect {
+  return readRect(page.getInheritable("MediaBox")) ?? [0, 0, 612, 792];
+}
+
+/** The visible area of the page in PDF user space (CropBox clipped to MediaBox). */
+function visibleBox(page: mupdf.PDFObject): Rect {
+  const media = mediaBox(page);
+  const crop = readRect(page.getInheritable("CropBox"));
+  if (!crop) return media;
+  return [Math.max(media[0], crop[0]), Math.max(media[1], crop[1]), Math.min(media[2], crop[2]), Math.min(media[3], crop[3])];
+}
+
+function rotation(page: mupdf.PDFObject): number {
+  const r = page.getInheritable("Rotate");
+  const deg = r && r.isNumber() ? r.asNumber() : 0;
+  return (((Math.round(deg / 90) * 90) % 360) + 360) % 360;
+}
+
+function rectArray(doc: mupdf.PDFDocument, r: Rect): mupdf.PDFObject {
+  const arr = doc.newArray();
+  for (const v of r) arr.push(Math.round(v * 1000) / 1000);
+  return arr;
+}
+
+// ---- Operations -------------------------------------------------------------
+
+export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
+  switch (op.op) {
+    case "rotate": {
+      for (const i of op.pages) {
+        const page = pageObject(doc, i);
+        page.put("Rotate", (((rotation(page) + op.degrees) % 360) + 360) % 360);
+      }
+      return op.degrees === 90 ? "Rotate right" : op.degrees === -90 ? "Rotate left" : "Rotate";
+    }
+    case "rearrange": {
+      if (!op.order.length) throw new Error("A document needs at least one page.");
+      rearrange(doc, op.order);
+      return op.label;
+    }
+    case "insert-blank": {
+      for (let k = 0; k < op.count; k++) {
+        const obj = doc.addPage([0, 0, op.width, op.height], 0, {}, "");
+        doc.insertPage(op.at + k, obj);
+      }
+      return op.count > 1 ? "Insert blank pages" : "Insert blank page";
+    }
+    case "insert-file": {
+      const src = op.kind === "image" ? imagesToPdf([op.data]) : openPdf(op.data, op.password);
+      const map = doc.newGraftMap();
+      const n = src.countPages();
+      for (let i = 0; i < n; i++) map.graftPage(op.at + i, src, i);
+      src.destroy();
+      return "Insert pages";
+    }
+    case "crop": {
+      for (const i of op.pages) {
+        const page = pageObject(doc, i);
+        const [x0, y0, x1, y1] = visibleBox(page);
+        // Margins are given as the reader sees the page; map them through the rotation.
+        const m = op.margins;
+        const [l, b, r, t] = unrotateMargins(rotation(page), m.left, m.bottom, m.right, m.top);
+        const box: Rect = [x0 + l, y0 + b, x1 - r, y1 - t];
+        if (box[2] - box[0] < 1 || box[3] - box[1] < 1) throw new Error("Those margins would leave nothing of the page.");
+        page.put("CropBox", rectArray(doc, box));
+      }
+      return "Crop pages";
+    }
+    case "resize": {
+      for (const i of op.pages) resizePage(doc, i, op.width, op.height);
+      return "Resize pages";
+    }
+    case "metadata": {
+      setMetadata(doc, op.metadata);
+      return "Edit properties";
+    }
+    case "stamp": {
+      for (const stamp of op.stamps) stampPages(doc, op.pages, stamp);
+      return op.label;
+    }
+    case "compress-images": {
+      compressImages(doc, op.maxDpi, op.quality);
+      return "Compress images";
+    }
+  }
+}
+
+/** Margins in reading orientation → margins in unrotated user space [left, bottom, right, top]. */
+function unrotateMargins(rot: number, left: number, bottom: number, right: number, top: number): [number, number, number, number] {
+  switch (rot) {
+    case 90:
+      return [top, left, bottom, right];
+    case 180:
+      return [right, top, left, bottom];
+    case 270:
+      return [bottom, right, top, left];
+    default:
+      return [left, bottom, right, top];
+  }
+}
+
+function rearrange(doc: mupdf.PDFDocument, order: number[]): void {
+  const unique = new Set(order).size === order.length;
+  if (unique) {
+    doc.rearrangePages(order);
+    return;
+  }
+  // Duplicates: graft copies of the repeated pages, then rearrange.
+  const count = doc.countPages();
+  const seen = new Set<number>();
+  const finalOrder: number[] = [];
+  let next = count;
+  const map = doc.newGraftMap();
+  for (const p of order) {
+    if (!seen.has(p)) {
+      seen.add(p);
+      finalOrder.push(p);
+    } else {
+      map.graftPage(-1, doc, p);
+      finalOrder.push(next++);
+    }
+  }
+  doc.rearrangePages(finalOrder);
+}
+
+function resizePage(doc: mupdf.PDFDocument, index: number, width: number, height: number): void {
+  const page = pageObject(doc, index);
+  const rot = rotation(page);
+  const [x0, y0, x1, y1] = visibleBox(page);
+  let w = x1 - x0;
+  let h = y1 - y0;
+  // Target size is in reading orientation.
+  let tw = width;
+  let th = height;
+  if (rot === 90 || rot === 270) [tw, th] = [th, tw];
+  const k = Math.min(tw / w, th / h);
+  w *= k;
+  h *= k;
+  const dx = (tw - w) / 2;
+  const dy = (th - h) / 2;
+  wrapContents(doc, page, `${fmt(k)} 0 0 ${fmt(k)} ${fmt(dx - x0 * k)} ${fmt(dy - y0 * k)} cm\n`, "");
+  const box = rectArray(doc, [0, 0, tw, th]);
+  page.put("MediaBox", box);
+  page.delete("CropBox");
+  page.delete("TrimBox");
+  page.delete("BleedBox");
+  page.delete("ArtBox");
+  // Move annotations along with the content.
+  const annots = page.get("Annots");
+  if (annots && annots.isArray()) {
+    annots.forEach((a) => {
+      const r = readRect(a.get("Rect"));
+      if (r) a.put("Rect", rectArray(doc, [r[0] * k + dx - x0 * k, r[1] * k + dy - y0 * k, r[2] * k + dx - x0 * k, r[3] * k + dy - y0 * k]));
+    });
+  }
+}
+
+/**
+ * Put `before` in front of the page's existing content and `after` behind it,
+ * keeping the existing content in its own graphics state.
+ */
+function wrapContents(doc: mupdf.PDFDocument, page: mupdf.PDFObject, before: string, after: string): void {
+  const contents = page.get("Contents");
+  const arr = doc.newArray();
+  arr.push(doc.addStream("q\n" + before, {}));
+  if (contents.isArray()) contents.forEach((c) => arr.push(c));
+  else if (!contents.isNull()) arr.push(contents);
+  arr.push(doc.addStream("\nQ\n" + after, {}));
+  page.put("Contents", arr);
+}
+
+function fmt(n: number): string {
+  return (Math.round(n * 10000) / 10000).toString();
+}
+
+// ---- Metadata ---------------------------------------------------------------
+
+const META_KEYS: Record<keyof Metadata, string> = {
+  title: "Title",
+  author: "Author",
+  subject: "Subject",
+  keywords: "Keywords",
+  creator: "Creator",
+  producer: "Producer",
+};
+
+export function readMetadata(doc: mupdf.Document): Metadata {
+  const get = (k: string) => doc.getMetaData("info:" + k)?.trim() ?? "";
+  return {
+    title: get("Title"),
+    author: get("Author"),
+    subject: get("Subject"),
+    keywords: get("Keywords"),
+    creator: get("Creator"),
+    producer: get("Producer"),
+  };
+}
+
+function setMetadata(doc: mupdf.PDFDocument, meta: Partial<Metadata>): void {
+  for (const [key, value] of Object.entries(meta) as [keyof Metadata, string][]) {
+    doc.setMetaData("info:" + META_KEYS[key], value ?? "");
+  }
+}
+
+// ---- Stamps: page numbers, headers, footers, Bates, watermarks -------------
+
+const fontCache = new Map<string, mupdf.Font>();
+
+function loadFont(name: string): mupdf.Font {
+  let font = fontCache.get(name);
+  if (!font) {
+    font = new mupdf.Font(name);
+    fontCache.set(name, font);
+  }
+  return font;
+}
+
+/** Encode text for a simple Latin font, escaping PDF string syntax. */
+function pdfString(text: string): string {
+  let out = "";
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    const byte = WIN_ANSI[code] ?? (code < 256 && (code < 0x80 || code >= 0xa0) ? code : 0x3f);
+    if (byte === 0x28 || byte === 0x29 || byte === 0x5c) out += "\\" + String.fromCharCode(byte);
+    else if (byte < 0x20 || byte > 0x7e) out += "\\" + byte.toString(8).padStart(3, "0");
+    else out += String.fromCharCode(byte);
+  }
+  return out;
+}
+
+// Unicode → WinAnsi for the characters that differ from Latin-1.
+const WIN_ANSI: Record<number, number> = {
+  0x20ac: 0x80, 0x201a: 0x82, 0x0192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87,
+  0x02c6: 0x88, 0x2030: 0x89, 0x0160: 0x8a, 0x2039: 0x8b, 0x0152: 0x8c, 0x017d: 0x8e, 0x2018: 0x91,
+  0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x02dc: 0x98,
+  0x2122: 0x99, 0x0161: 0x9a, 0x203a: 0x9b, 0x0153: 0x9c, 0x017e: 0x9e, 0x0178: 0x9f,
+};
+
+function textWidth(font: mupdf.Font, text: string, size: number): number {
+  let w = 0;
+  for (const ch of text) w += font.advanceGlyph(font.encodeCharacter(ch.codePointAt(0)!));
+  return w * size;
+}
+
+export function expandStampText(spec: StampSpec, pageIndexInRun: number, total: number): string {
+  const n = spec.startNumber + pageIndexInRun;
+  const date = new Date().toLocaleDateString();
+  return spec.text
+    .replaceAll("{n}", String(n))
+    .replaceAll("{total}", String(total + spec.startNumber - 1))
+    .replaceAll("{bates}", spec.batesPrefix + String(n).padStart(spec.batesDigits, "0"))
+    .replaceAll("{date}", date);
+}
+
+function stampPages(doc: mupdf.PDFDocument, pages: number[], spec: StampSpec): void {
+  const font = loadFont(spec.font);
+  const fontRef = doc.addSimpleFont(font, "Latin");
+  const gs = doc.addObject(doc.newDictionary());
+  gs.put("Type", doc.newName("ExtGState"));
+  gs.put("ca", spec.opacity);
+  gs.put("CA", spec.opacity);
+  // Unique names, so a second stamp never overrides the first one's settings.
+  const fontKey = `SPDFF${fontRef.isIndirect() ? fontRef.asIndirect() : 0}`;
+  const gsKey = `SPDFG${gs.asIndirect()}`;
+
+  pages.forEach((index, i) => {
+    const page = pageObject(doc, index);
+    const text = expandStampText(spec, i, pages.length);
+    if (!text) return;
+    const [x0, y0, x1, y1] = visibleBox(page);
+    const rot = rotation(page);
+    // Reading-orientation size of the page.
+    const W = rot % 180 === 0 ? x1 - x0 : y1 - y0;
+    const H = rot % 180 === 0 ? y1 - y0 : x1 - x0;
+    const tw = textWidth(font, text, spec.size);
+    const m = spec.margin;
+    const [v, h] = spec.position === "center" ? ["middle", "center"] : spec.position.split("-");
+    const anchorX = h === "left" ? m : h === "right" ? W - m : W / 2;
+    const anchorY = v === "top" ? H - m - spec.size * 0.75 : v === "bottom" ? m : H / 2;
+    const alignX = h === "left" ? 0 : h === "right" ? -tw : -tw / 2;
+    const alignY = v === "middle" ? -spec.size * 0.35 : 0;
+
+    // Matrix from reading space (origin bottom-left as the reader sees it) to user space.
+    const base =
+      rot === 90 ? [0, 1, -1, 0, x1, y0] : rot === 180 ? [-1, 0, 0, -1, x1, y1] : rot === 270 ? [0, -1, 1, 0, x0, y1] : [1, 0, 0, 1, x0, y0];
+    const a = (spec.rotation * Math.PI) / 180;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+
+    const [r, g, b] = spec.color;
+    const content =
+      `q /${gsKey} gs ${base.map(fmt).join(" ")} cm ` +
+      `${fmt(cos)} ${fmt(sin)} ${fmt(-sin)} ${fmt(cos)} ${fmt(anchorX)} ${fmt(anchorY)} cm ` +
+      `BT /${fontKey} ${fmt(spec.size)} Tf ${fmt(r)} ${fmt(g)} ${fmt(b)} rg ${fmt(alignX)} ${fmt(alignY)} Td (${pdfString(text)}) Tj ET Q\n`;
+
+    // Make sure the page has its own Resources with our font and graphics state.
+    let res = page.get("Resources");
+    if (res.isNull()) {
+      // Copy inherited resources onto the page so we can add to them.
+      const inherited = page.getInheritable("Resources");
+      const own = doc.newDictionary();
+      if (!inherited.isNull()) inherited.forEach((val, key) => own.put(key as string, val));
+      page.put("Resources", own);
+      res = page.get("Resources");
+    }
+    let fonts = res.get("Font");
+    if (fonts.isNull()) {
+      res.put("Font", doc.newDictionary());
+      fonts = res.get("Font");
+    }
+    fonts.put(fontKey, fontRef);
+    let states = res.get("ExtGState");
+    if (states.isNull()) {
+      res.put("ExtGState", doc.newDictionary());
+      states = res.get("ExtGState");
+    }
+    states.put(gsKey, gs);
+    wrapContents(doc, page, "", content);
+  });
+}
+
+// ---- Image compression -----------------------------------------------------
+
+function compressImages(doc: mupdf.PDFDocument, maxDpi: number, quality: number): void {
+  const done = new Map<number, mupdf.PDFObject | null>();
+  const count = doc.countPages();
+  for (let p = 0; p < count; p++) {
+    const page = pageObject(doc, p);
+    const [x0, y0, x1, y1] = visibleBox(page);
+    const pageInches = Math.max(x1 - x0, y1 - y0) / 72;
+    const xobjects = page.getInheritable("Resources").get("XObject");
+    if (xobjects.isNull()) continue;
+    xobjects.forEach((ref, key) => {
+      if (!ref.isIndirect()) return;
+      const num = ref.asIndirect();
+      if (!done.has(num)) done.set(num, recompress(doc, ref, pageInches, maxDpi, quality));
+      const replacement = done.get(num);
+      if (replacement) xobjects.put(key as string, replacement);
+    });
+  }
+}
+
+function recompress(doc: mupdf.PDFDocument, ref: mupdf.PDFObject, pageInches: number, maxDpi: number, quality: number): mupdf.PDFObject | null {
+  const obj = ref.resolve();
+  if (obj.get("Subtype").isNull() || obj.get("Subtype").asName() !== "Image") return null;
+  if (obj.get("ImageMask").isBoolean() && obj.get("ImageMask").asBoolean()) return null;
+  if (!obj.get("SMask").isNull() || !obj.get("Mask").isNull()) return null;
+  let image: mupdf.Image;
+  try {
+    image = doc.loadImage(ref);
+  } catch {
+    return null;
+  }
+  const cs = image.getColorSpace();
+  const n = cs?.getNumberOfComponents() ?? 0;
+  if (!cs || (n !== 1 && n !== 3) || image.getBitsPerComponent() < 8) return null;
+  const w = image.getWidth();
+  const h = image.getHeight();
+  // Assume the image could fill the page; never go below the target resolution for that.
+  const maxPixels = Math.max(16, Math.round(pageInches * maxDpi));
+  const k = Math.min(1, maxPixels / Math.max(w, h));
+  const oldSize = obj.isStream() ? ref.readRawStream().getLength() : Infinity;
+  let pix = image.toPixmap();
+  if (pix.getColorSpace()?.getNumberOfComponents() !== n || pix.getAlpha()) {
+    pix = pix.convertToColorSpace(n === 1 ? mupdf.ColorSpace.DeviceGray : mupdf.ColorSpace.DeviceRGB, false);
+  }
+  if (k < 0.98) {
+    const nw = Math.max(1, Math.round(w * k));
+    const nh = Math.max(1, Math.round(h * k));
+    pix = pix.warp([[0, 0], [w, 0], [w, h], [0, h]], nw, nh);
+  }
+  const jpeg = pix.asJPEG(quality);
+  if (jpeg.length >= oldSize * 0.95) return null; // not worth it
+  return doc.addImage(new mupdf.Image(jpeg));
+}
+
+// ---- New documents ----------------------------------------------------------
+
+export function openPdf(data: ArrayBuffer, password?: string): mupdf.PDFDocument {
+  const d = mupdf.Document.openDocument(new Uint8Array(data), "application/pdf");
+  if (d.needsPassword() && !(password && d.authenticatePassword(password))) {
+    d.destroy();
+    throw new Error("That PDF is password-protected.");
+  }
+  const pdf = d.asPDF();
+  if (!pdf) throw new Error("Not a PDF file.");
+  return pdf;
+}
+
+export function imagesToPdf(images: ArrayBuffer[]): mupdf.PDFDocument {
+  const doc = new mupdf.PDFDocument();
+  for (const data of images) {
+    const image = new mupdf.Image(new Uint8Array(data));
+    const xres = image.getXResolution() || 96;
+    const yres = image.getYResolution() || 96;
+    const w = (image.getWidth() * 72) / xres;
+    const h = (image.getHeight() * 72) / yres;
+    const ref = doc.addImage(image);
+    const page = doc.addPage([0, 0, w, h], 0, { XObject: { Im0: ref } }, `q ${fmt(w)} 0 0 ${fmt(h)} 0 0 cm /Im0 Do Q`);
+    doc.insertPage(-1, page);
+  }
+  return doc;
+}
+
+// ---- Saving -----------------------------------------------------------------
+
+const PERMISSION_BITS: Record<Permission, number> = {
+  print: 4,
+  edit: 8,
+  copy: 16,
+  annotate: 32,
+  form: 256,
+  accessibility: 512,
+  assemble: 1024,
+  "print-hq": 2048,
+};
+
+/** How the next save should encrypt the file. */
+export type EncryptionState =
+  | { mode: "original" } // opened encrypted, untouched: keep exactly as it was
+  | { mode: "none" }
+  | { mode: "set"; userPassword: string; ownerPassword: string; permissions: Permission[] };
+
+export function saveOptionString(opts: SaveOptions, enc: EncryptionState): string {
+  const parts = [`garbage=${opts.garbage === false ? 0 : 3}`, "compress=yes"];
+  if (opts.objectStreams !== false) parts.push("objstms=yes");
+  if (enc.mode === "original") parts.push("encrypt=keep");
+  else if (enc.mode === "none") parts.push("encrypt=none");
+  else {
+    const bits = enc.permissions.reduce((acc, p) => acc | PERMISSION_BITS[p], 0);
+    const p = -3904 | bits; // reserved bits set, as the PDF spec requires
+    parts.push("encrypt=aes-256", `permissions=${p}`);
+    parts.push(`user-password=${escapeOpt(enc.userPassword)}`, `owner-password=${escapeOpt(enc.ownerPassword || enc.userPassword || randomPassword())}`);
+  }
+  return parts.join(",");
+}
+
+function randomPassword(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function escapeOpt(s: string): string {
+  if (/[,=]/.test(s)) throw new Error("Passwords can't contain commas or equals signs yet.");
+  return s;
+}

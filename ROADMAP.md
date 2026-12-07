@@ -18,17 +18,18 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 
 ## Phase 1 — Organize and everyday tools
 
-- [ ] Page organizer: reorder by drag, rotate, delete, duplicate, insert blank
-- [ ] Merge multiple PDFs; insert pages from another file
-- [ ] Split by range, by every N pages, by bookmarks, or by size
-- [ ] Extract pages
-- [ ] Compress (image downsampling, font subsetting, object cleanup), with size preview
-- [ ] Crop pages, resize pages to a paper size
-- [ ] Images to PDF; PDF to PNG/JPEG
-- [ ] Headers, footers, page numbers, Bates numbering
-- [ ] Watermarks (text and image)
-- [ ] Encrypt and decrypt; set permissions
-- [ ] Edit metadata (title, author, keywords)
+- [x] Page organizer: reorder by drag, rotate, delete, duplicate, insert blank
+- [x] Merge multiple PDFs; insert pages from another file
+- [x] Split by range, by every N pages, by bookmarks, or by size
+- [x] Extract pages
+- [x] Compress (image downsampling, font subsetting, object cleanup), with before/after size
+- [x] Crop pages, resize pages to a paper size
+- [x] Images to PDF; PDF to PNG/JPEG
+- [x] Headers, footers, page numbers, Bates numbering
+- [x] Text watermarks
+- [ ] Image watermarks
+- [x] Encrypt and decrypt; set permissions
+- [x] Edit metadata (title, author, keywords)
 - [ ] Batch mode: apply any tool to many files at once, no limits
 
 ## Phase 2 — Annotation and markup
@@ -44,11 +45,11 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [ ] All markups saved as standard PDF annotations (open correctly in Acrobat, Preview, etc.)
 - [ ] Flatten annotations
 - [ ] Import and export annotations (XFDF)
-- [ ] Undo and redo for everything
+- [x] Undo and redo for everything
 
 ## Phase 3 — Saving work and projects
 
-- [ ] Save directly back to the original file (File System Access API where the browser supports it)
+- [x] Save directly back to the original file (File System Access API where the browser supports it)
 - [ ] Autosave working sessions in local browser storage; restore after closing the tab
 - [ ] Recent files list
 - [ ] Incremental saves that preserve digital signatures

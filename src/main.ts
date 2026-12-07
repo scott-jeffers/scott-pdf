@@ -1,8 +1,12 @@
 import "./styles.css";
 import { registerSW } from "virtual:pwa-register";
+import { confirmDialog } from "./dialog";
 import { Engine } from "./engine/client";
-import type { DocumentInfo, OpenResult } from "./engine/protocol";
+import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
+import { Organizer } from "./organizer";
 import { Search } from "./search";
+import { buildToolsMenu, extractPages, type ToolContext } from "./tools";
+import { baseName, download, fileKind, sniffKind } from "./util";
 import { Viewer, type ZoomMode } from "./viewer";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -24,28 +28,83 @@ const search = new Search(engine, viewer, {
   toggle: $("search-toggle"),
 });
 
+const organizer = new Organizer(engine, $("organizer"), $("org-grid"), $("org-status"), {
+  edit: (op) => edit(op),
+  extract: (pages) => void extractPages(toolContext, pages),
+  insertFiles: (at) => pickInsertFiles(at),
+  close: () => setOrganize(false),
+});
+
 const fileInput = $<HTMLInputElement>("file-input");
+const insertInput = $<HTMLInputElement>("insert-input");
 const pageInput = $<HTMLInputElement>("page-input");
 const zoomSelect = $<HTMLSelectElement>("zoom-select");
 const zoomCustom = $<HTMLOptionElement>("zoom-custom");
 const passwordDialog = $<HTMLDialogElement>("password-dialog");
 const passwordInput = $<HTMLInputElement>("password-input");
 
-let currentName = "";
+/** The open document, as far as the interface is concerned. */
+const state = {
+  info: null as DocumentInfo | null,
+  name: "",
+  size: 0,
+  /** Where Save writes, when the browser lets us write back to the file. */
+  handle: null as FileSystemFileHandleLike | null,
+};
+
+interface FileSystemFileHandleLike {
+  name: string;
+  getFile(): Promise<File>;
+  createWritable(): Promise<{ write(data: BlobPart): Promise<void>; close(): Promise<void> }>;
+  queryPermission?(o: { mode: string }): Promise<string>;
+  requestPermission?(o: { mode: string }): Promise<string>;
+}
+
+type PickerWindow = Window & {
+  showOpenFilePicker?(o: unknown): Promise<FileSystemFileHandleLike[]>;
+  showSaveFilePicker?(o: unknown): Promise<FileSystemFileHandleLike>;
+};
+const pickerWindow = window as PickerWindow;
+
+const PDF_TYPES = [{ description: "PDF documents", accept: { "application/pdf": [".pdf"] } }];
+const OPEN_TYPES = [
+  {
+    description: "PDFs and images",
+    accept: { "application/pdf": [".pdf"], "image/*": [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"] },
+  },
+];
 
 // ---- Opening files ----------------------------------------------------------
 
-async function openFile(file: File): Promise<void> {
-  if (!looksLikePdf(file)) {
-    toast(`“${file.name}” doesn't look like a PDF.`);
+async function kindOf(file: File): Promise<FileKind | null> {
+  return fileKind(file) ?? sniffKind(new Uint8Array(await file.slice(0, 1024).arrayBuffer()));
+}
+
+/** Open one PDF, or several files (merged in order), or images (made into a PDF). */
+async function openFiles(files: File[], handle: FileSystemFileHandleLike | null = null): Promise<void> {
+  if (!files.length) return;
+  if (!(await confirmDiscard())) return;
+  const kinds = await Promise.all(files.map(kindOf));
+  const bad = files.find((_, i) => !kinds[i]);
+  if (bad) {
+    toast(`“${bad.name}” isn't a PDF or an image ScottPDF can open.`);
     return;
   }
-  setLoading(`Opening ${file.name}…`);
+  const first = files[0];
+  setLoading(files.length > 1 ? `Opening ${files.length} files…` : `Opening ${first.name}…`);
   try {
-    const data = await file.arrayBuffer();
     search.reset();
     viewer.clear();
-    let result = await engine.call("open", { data }, [data]);
+    if (organizer.isOpen) setOrganize(false);
+    let result: OpenResult;
+    const allImages = kinds.every((k) => k === "image");
+    if (allImages) {
+      const images = await Promise.all(files.map((f) => f.arrayBuffer()));
+      result = await engine.call("open-images", { images }, images);
+    } else {
+      const data = await first.arrayBuffer();
+      result = await engine.call("open", { data, kind: kinds[0]! }, [data]);
+    }
     while (result.status !== "ok") {
       setLoading(null);
       const password = await askPassword(result);
@@ -57,41 +116,81 @@ async function openFile(file: File): Promise<void> {
       setLoading("Unlocking…");
       result = await engine.call("unlock", { password });
     }
-    currentName = file.name;
+    const merged = files.length > 1;
+    state.name = allImages ? `${baseName(first.name)}.pdf` : merged ? `${baseName(first.name)}-merged.pdf` : first.name;
+    state.size = merged || allImages ? 0 : first.size;
+    state.handle = merged || allImages || kinds[0] !== "pdf" ? null : handle;
     showDocument(result.info);
+    if (!allImages && merged) await insertFiles(result.info.pageCount, files.slice(1));
   } catch (err) {
     console.error(err);
-    toast(`Couldn't open “${file.name}”. The file may be damaged.`);
+    toast(`Couldn't open “${first.name}”. ${errorText(err)}`);
     showWelcome();
   } finally {
     setLoading(null);
   }
 }
 
-function looksLikePdf(file: File): boolean {
-  return file.type === "application/pdf" || /\.pdf$/i.test(file.name) || file.type === "";
+function errorText(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /password/i.test(msg) ? msg : "The file may be damaged or in an unsupported format.";
+}
+
+async function chooseFiles(): Promise<void> {
+  if (pickerWindow.showOpenFilePicker) {
+    try {
+      const handles = await pickerWindow.showOpenFilePicker({ multiple: true, types: OPEN_TYPES, id: "scottpdf-open" });
+      const files = await Promise.all(handles.map((h) => h.getFile()));
+      await openFiles(files, handles.length === 1 ? handles[0] : null);
+    } catch (err) {
+      if ((err as DOMException).name !== "AbortError") fileInput.click();
+    }
+  } else fileInput.click();
 }
 
 function showDocument(info: DocumentInfo): void {
   document.body.classList.add("has-doc");
   $("welcome").hidden = true;
   $<HTMLButtonElement>("toggle-sidebar").disabled = false;
-  const title = info.title && info.title.length < 120 ? info.title : currentName;
-  $("doc-title").textContent = title;
-  $("doc-title").title = currentName;
-  document.title = `${title} — ScottPDF`;
   viewer.load(info);
+  applyInfo(info, false);
   $("scroller").focus({ preventScroll: true });
 }
 
 function showWelcome(): void {
-  currentName = "";
+  state.info = null;
+  state.name = "";
+  state.size = 0;
+  state.handle = null;
   search.close();
+  if (organizer.isOpen) setOrganize(false);
   $<HTMLButtonElement>("toggle-sidebar").disabled = true;
   document.body.classList.remove("has-doc");
   $("welcome").hidden = false;
   $("doc-title").textContent = "";
   document.title = "ScottPDF — free PDF editor, nothing uploaded";
+}
+
+/** Bring the interface up to date with the document. */
+function applyInfo(info: DocumentInfo, reloadViews = true): void {
+  state.info = info;
+  if (reloadViews) {
+    search.reset();
+    viewer.load(info, { page: viewer.currentPage });
+    if (organizer.isOpen) organizer.load(info, organizer.selection);
+  }
+  const h = info.history;
+  const undo = $<HTMLButtonElement>("undo-btn");
+  const redo = $<HTMLButtonElement>("redo-btn");
+  undo.disabled = !h.canUndo;
+  redo.disabled = !h.canRedo;
+  undo.title = h.undoLabel ? `Undo ${h.undoLabel.toLowerCase()} (Ctrl+Z)` : "Undo (Ctrl+Z)";
+  redo.title = h.redoLabel ? `Redo ${h.redoLabel.toLowerCase()} (Ctrl+Shift+Z)` : "Redo (Ctrl+Shift+Z)";
+  const title = info.title && info.title.length < 120 ? info.title : state.name;
+  $("doc-title").textContent = (h.dirty ? "• " : "") + title;
+  $("doc-title").title = state.name + (h.dirty ? " — unsaved changes" : "");
+  document.title = `${h.dirty ? "• " : ""}${title} — ScottPDF`;
+  $("save-btn").classList.toggle("attention", h.dirty);
 }
 
 function askPassword(result: Exclude<OpenResult, { status: "ok" }>): Promise<string | null> {
@@ -124,16 +223,257 @@ function askPassword(result: Exclude<OpenResult, { status: "ok" }>): Promise<str
   });
 }
 
-const chooseFile = () => fileInput.click();
-$("open-btn").addEventListener("click", chooseFile);
-$("welcome-open").addEventListener("click", chooseFile);
+async function confirmDiscard(): Promise<boolean> {
+  if (!state.info?.history.dirty) return true;
+  return confirmDialog("Discard unsaved changes?", `“${state.name}” has changes that haven't been saved.`, "Discard changes");
+}
+
+$("open-btn").addEventListener("click", () => void chooseFiles());
+$("welcome-open").addEventListener("click", () => void chooseFiles());
 fileInput.addEventListener("change", () => {
-  const file = fileInput.files?.[0];
+  const files = Array.from(fileInput.files ?? []);
   fileInput.value = "";
-  if (file) void openFile(file);
+  void openFiles(files);
 });
 
-// Drag and drop anywhere in the window.
+// ---- Editing ------------------------------------------------------------------
+
+let busyDepth = 0;
+async function busy<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  busyDepth++;
+  const timer = setTimeout(() => setLoading(label), 150);
+  try {
+    return await fn();
+  } finally {
+    clearTimeout(timer);
+    if (--busyDepth === 0) setLoading(null);
+  }
+}
+
+async function edit(op: EditOp): Promise<void> {
+  if (!state.info) return;
+  try {
+    const transfer = op.op === "insert-file" ? [op.data] : [];
+    const info = await busy("Working…", () => engine.call("edit", op, transfer));
+    applyInfo(info);
+  } catch (err) {
+    console.error(err);
+    toast(err instanceof Error ? err.message : "That didn't work.");
+  }
+}
+
+async function undo(): Promise<void> {
+  if (!state.info?.history.canUndo) return;
+  const label = state.info.history.undoLabel;
+  applyInfo(await busy("Undoing…", () => engine.call("undo", {})));
+  if (label) toast(`Undid ${label.toLowerCase()}.`);
+}
+
+async function redo(): Promise<void> {
+  if (!state.info?.history.canRedo) return;
+  const label = state.info.history.redoLabel;
+  applyInfo(await busy("Redoing…", () => engine.call("redo", {})));
+  if (label) toast(`Redid ${label.toLowerCase()}.`);
+}
+
+async function insertFiles(at: number, files: File[]): Promise<void> {
+  let pos = at;
+  for (const file of files) {
+    const kind = await kindOf(file);
+    if (!kind) {
+      toast(`Skipped “${file.name}”: not a PDF or image.`);
+      continue;
+    }
+    const before = state.info?.pageCount ?? 0;
+    const data = await file.arrayBuffer();
+    try {
+      const info = await busy(`Adding ${file.name}…`, () => engine.call("edit", { op: "insert-file", at: pos, data, kind }, [data]));
+      applyInfo(info);
+      pos += info.pageCount - before;
+    } catch (err) {
+      if (/password/i.test(String(err))) {
+        const password = await askPassword({ status: "needs-password" });
+        if (password !== null) {
+          const again = await file.arrayBuffer();
+          try {
+            const info = await busy(`Adding ${file.name}…`, () => engine.call("edit", { op: "insert-file", at: pos, data: again, kind, password }, [again]));
+            applyInfo(info);
+            pos += info.pageCount - before;
+            continue;
+          } catch {
+            /* fall through */
+          }
+        }
+      }
+      toast(`Couldn't add “${file.name}”. ${errorText(err)}`);
+    }
+  }
+  if (pos > at) toast(`Added ${pos - at} page${pos - at === 1 ? "" : "s"}.`);
+}
+
+let insertAt = 0;
+function pickInsertFiles(at: number): void {
+  insertAt = at;
+  insertInput.click();
+}
+insertInput.addEventListener("change", () => {
+  const files = Array.from(insertInput.files ?? []);
+  insertInput.value = "";
+  void insertFiles(insertAt, files);
+});
+
+// ---- Saving -------------------------------------------------------------------
+
+async function writeHandle(handle: FileSystemFileHandleLike, data: ArrayBuffer): Promise<boolean> {
+  try {
+    if (handle.queryPermission && (await handle.queryPermission({ mode: "readwrite" })) !== "granted") {
+      if (!handle.requestPermission || (await handle.requestPermission({ mode: "readwrite" })) !== "granted") return false;
+    }
+    const w = await handle.createWritable();
+    await w.write(data);
+    await w.close();
+    return true;
+  } catch (err) {
+    console.error(err);
+    return false;
+  }
+}
+
+/** Ask where to save. Returns a handle, "download" when the browser can't ask, or null if cancelled. */
+async function pickSaveTarget(name: string): Promise<FileSystemFileHandleLike | "download" | null> {
+  if (!pickerWindow.showSaveFilePicker) return "download";
+  try {
+    return await pickerWindow.showSaveFilePicker({ suggestedName: name, types: PDF_TYPES, id: "scottpdf-save" });
+  } catch (err) {
+    return (err as DOMException).name === "AbortError" ? null : "download";
+  }
+}
+
+async function save(): Promise<void> {
+  if (!state.info) return;
+  if (!state.handle) return saveAs();
+  const { data, info } = await busy("Saving…", () => engine.call("save", {}));
+  if (await writeHandle(state.handle, data)) {
+    state.size = data.byteLength;
+    applyInfo(info, false);
+    toast(`Saved “${state.handle.name}”.`);
+  } else {
+    toast("Couldn't write to the original file. Choose where to save it.");
+    state.handle = null;
+    await saveAs();
+  }
+}
+
+async function saveAs(): Promise<void> {
+  if (!state.info) return;
+  const target = await pickSaveTarget(state.name);
+  if (!target) return;
+  const { data, info } = await busy("Saving…", () => engine.call("save", {}));
+  if (target === "download") download(data, state.name);
+  else if (!(await writeHandle(target, data))) {
+    toast("Couldn't save there. Downloading instead.");
+    download(data, state.name);
+  } else {
+    state.handle = target;
+    state.name = target.name;
+  }
+  state.size = data.byteLength;
+  applyInfo(info, false);
+}
+
+/** Save a copy (compressed, protected…) without changing where Save writes. Returns its size. */
+async function saveCopy(opts: SaveOptions, name: string, markSaved: boolean): Promise<number | null> {
+  const target = await pickSaveTarget(name);
+  if (!target) return null;
+  const { data, info } = await busy("Saving…", () => engine.call("save", { ...opts, markSaved }));
+  const size = data.byteLength;
+  if (target === "download") download(data, name);
+  else if (!(await writeHandle(target, data))) download(data, name);
+  applyInfo(info, false);
+  return size;
+}
+
+$("save-btn").addEventListener("click", () => void save());
+$("save-as-btn").addEventListener("click", () => void saveAs());
+$("undo-btn").addEventListener("click", () => void undo());
+$("redo-btn").addEventListener("click", () => void redo());
+
+window.addEventListener("beforeunload", (e) => {
+  if (state.info?.history.dirty) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
+
+// ---- Organize and tools -------------------------------------------------------
+
+function setOrganize(on: boolean): void {
+  if (on && !state.info) return;
+  document.body.classList.toggle("organizing", on);
+  $("organize-btn").setAttribute("aria-pressed", String(on));
+  if (on) {
+    search.close();
+    organizer.open(state.info!, viewer.currentPage);
+  } else if (organizer.isOpen) {
+    const sel = organizer.selection;
+    organizer.close();
+    if (sel.length) viewer.goTo(sel[0]);
+    $("scroller").focus({ preventScroll: true });
+  }
+}
+$("organize-btn").addEventListener("click", () => setOrganize(!organizer.isOpen));
+
+const toolContext: ToolContext = {
+  engine,
+  info: () => state.info!,
+  fileName: () => state.name,
+  fileSize: () => state.size,
+  currentPage: () => viewer.currentPage,
+  selection: () => (organizer.isOpen ? organizer.selection : []),
+  edit,
+  saveCopy,
+  insertFiles,
+  busy,
+  toast,
+};
+
+const toolsBtn = $("tools-btn");
+const toolsMenu = $("tools-menu");
+function setMenu(open: boolean): void {
+  if (open) {
+    buildToolsMenu(toolsMenu, toolContext, (tool) => {
+      setMenu(false);
+      void tool.run(toolContext).catch((err) => {
+        console.error(err);
+        toast(err instanceof Error ? err.message : "That didn't work.");
+      });
+    });
+  }
+  toolsMenu.hidden = !open;
+  toolsBtn.setAttribute("aria-expanded", String(open));
+  if (open) toolsMenu.querySelector<HTMLElement>(".menu-item")?.focus();
+}
+toolsBtn.addEventListener("click", () => setMenu(toolsMenu.hidden));
+document.addEventListener("pointerdown", (e) => {
+  if (!toolsMenu.hidden && !(e.target as HTMLElement).closest(".menu-wrap")) setMenu(false);
+});
+toolsMenu.addEventListener("keydown", (e) => {
+  const items = Array.from(toolsMenu.querySelectorAll<HTMLElement>(".menu-item"));
+  const i = items.indexOf(document.activeElement as HTMLElement);
+  if (e.key === "Escape") {
+    setMenu(false);
+    toolsBtn.focus();
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    items[(i + 1) % items.length]?.focus();
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    items[(i - 1 + items.length) % items.length]?.focus();
+  }
+});
+
+// ---- Drag and drop ------------------------------------------------------------
+
 let dragDepth = 0;
 const dropOverlay = $("drop-overlay");
 const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
@@ -141,6 +481,7 @@ window.addEventListener("dragenter", (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
   dragDepth++;
+  $("drop-target").textContent = organizer.isOpen ? "Drop to add these pages" : "Drop to open";
   dropOverlay.hidden = false;
 });
 window.addEventListener("dragover", (e) => {
@@ -155,18 +496,22 @@ window.addEventListener("drop", (e) => {
   e.preventDefault();
   dragDepth = 0;
   dropOverlay.hidden = true;
-  const file = e.dataTransfer!.files[0];
-  if (file) void openFile(file);
+  const files = Array.from(e.dataTransfer!.files);
+  if (organizer.isOpen && state.info) {
+    const sel = organizer.selection;
+    void insertFiles(sel.length ? sel[sel.length - 1] + 1 : state.info.pageCount, files);
+  } else void openFiles(files);
 });
 
 // Opened as the system's PDF app (installed PWA with file handling).
 interface LaunchParams {
-  files: FileSystemFileHandle[];
+  files: FileSystemFileHandleLike[];
 }
 const launchQueue = (window as unknown as { launchQueue?: { setConsumer(cb: (p: LaunchParams) => void): void } }).launchQueue;
 launchQueue?.setConsumer(async (params) => {
-  const handle = params.files[0];
-  if (handle) void openFile(await handle.getFile());
+  if (!params.files.length) return;
+  const files = await Promise.all(params.files.map((h) => h.getFile()));
+  void openFiles(files, params.files.length === 1 ? params.files[0] : null);
 });
 
 // ---- Toolbar ------------------------------------------------------------------
@@ -237,14 +582,30 @@ for (const { tab, panel } of tabs) {
 
 window.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
-  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
-  if (mod && e.key.toLowerCase() === "o") {
+  const key = e.key.toLowerCase();
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+  if (document.querySelector("dialog[open]")) return;
+  if (mod && key === "o" && !e.shiftKey) {
     e.preventDefault();
-    chooseFile();
+    void chooseFiles();
     return;
   }
-  if (!viewer.pageCount) return;
-  if (mod && e.key.toLowerCase() === "f") {
+  if (!state.info) return;
+  if (mod && key === "s") {
+    e.preventDefault();
+    void (e.shiftKey ? saveAs() : save());
+  } else if (mod && key === "z" && !typing) {
+    e.preventDefault();
+    void (e.shiftKey ? redo() : undo());
+  } else if (mod && key === "y" && !typing) {
+    e.preventDefault();
+    void redo();
+  } else if (mod && e.shiftKey && key === "o") {
+    e.preventDefault();
+    setOrganize(!organizer.isOpen);
+  } else if (organizer.isOpen) {
+    return; // the organizer handles its own keys
+  } else if (mod && key === "f") {
     e.preventDefault();
     search.open();
   } else if (e.key === "F3") {

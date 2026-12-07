@@ -1,0 +1,737 @@
+// The Tools menu: every everyday PDF tool as a dialog.
+
+import type { Engine } from "./engine/client";
+import type { DocumentInfo, EditOp, Permission, SaveOptions, StampPosition, StampSpec } from "./engine/protocol";
+import { openForm, showField, type Field, type FormValues } from "./dialog";
+import { baseName, downloadFiles, formatBytes, formatRanges, parseRanges } from "./util";
+
+export interface ToolContext {
+  engine: Engine;
+  info(): DocumentInfo;
+  fileName(): string;
+  fileSize(): number;
+  currentPage(): number;
+  selection(): number[];
+  edit(op: EditOp): Promise<void>;
+  /** Save the document to a new file the person picks or downloads. */
+  saveCopy(opts: SaveOptions, name: string, markSaved: boolean): Promise<number | null>;
+  insertFiles(at: number, files?: File[]): Promise<void>;
+  busy<T>(label: string, fn: () => Promise<T>): Promise<T>;
+  toast(message: string): void;
+}
+
+export interface Tool {
+  id: string;
+  label: string;
+  group: string;
+  icon: string;
+  hint: string;
+  available?(ctx: ToolContext): boolean;
+  run(ctx: ToolContext): Promise<void>;
+}
+
+const UNIT: Record<string, number> = { pt: 1, mm: 72 / 25.4, in: 72 };
+
+const PAGE_SIZES: Record<string, [number, number, string]> = {
+  letter: [612, 792, "Letter (8.5 × 11 in)"],
+  legal: [612, 1008, "Legal (8.5 × 14 in)"],
+  tabloid: [792, 1224, "Tabloid (11 × 17 in)"],
+  a5: [419.53, 595.28, "A5"],
+  a4: [595.28, 841.89, "A4"],
+  a3: [841.89, 1190.55, "A3"],
+  a2: [1190.55, 1683.78, "A2"],
+  arch_d: [1728, 2592, "ARCH D (24 × 36 in)"],
+};
+
+const POSITIONS: [StampPosition, string][] = [
+  ["bottom-center", "Bottom center"],
+  ["bottom-right", "Bottom right"],
+  ["bottom-left", "Bottom left"],
+  ["top-center", "Top center"],
+  ["top-right", "Top right"],
+  ["top-left", "Top left"],
+  ["center", "Center"],
+];
+
+const FONTS: [StampSpec["font"], string][] = [
+  ["Helvetica", "Helvetica"],
+  ["Helvetica-Bold", "Helvetica Bold"],
+  ["Times-Roman", "Times"],
+  ["Courier", "Courier"],
+];
+
+function pagesField(ctx: ToolContext, label = "Pages"): Field {
+  const sel = ctx.selection();
+  return {
+    kind: "text",
+    key: "pages",
+    label,
+    value: sel.length > 1 ? formatRanges(sel) : "",
+    placeholder: "All pages (or e.g. 1-3, 5, 8-)",
+  };
+}
+
+function pagesFrom(v: FormValues, ctx: ToolContext): number[] {
+  return parseRanges(String(v.pages ?? ""), ctx.info().pageCount);
+}
+
+function validatePages(ctx: ToolContext) {
+  return (v: FormValues) => {
+    try {
+      pagesFrom(v, ctx);
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function stamp(partial: Partial<StampSpec> & { text: string }): StampSpec {
+  return {
+    position: "bottom-center",
+    size: 10,
+    font: "Helvetica",
+    color: [0, 0, 0],
+    opacity: 1,
+    rotation: 0,
+    margin: 28,
+    startNumber: 1,
+    batesPrefix: "",
+    batesDigits: 6,
+    ...partial,
+  };
+}
+
+const ICON = {
+  merge: '<path d="M8 4v6a4 4 0 0 0 4 4h0a4 4 0 0 1 4 4v2M16 4v6a4 4 0 0 1-4 4"/><path d="M5 7l3-3 3 3M13 7l3-3 3 3"/>',
+  split: '<path d="M6 3v18M18 3v18"/><path d="M10 12h4M12 9l3 3-3 3"/>',
+  extract: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 8v8M9 13l3 3 3-3"/>',
+  compress: '<path d="M4 9h16M4 15h16M12 3v4l-2-2M12 3l2 2M12 21v-4l-2 2M12 21l2-2"/>',
+  numbers: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M10 17h1.5M12.5 17h1.5"/>',
+  header: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 17h8"/>',
+  bates: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 17h6M9 14h3"/>',
+  watermark: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 16l8-8"/>',
+  crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/>',
+  size: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 15l6-6M11 9h4v4"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/>',
+};
+
+export const TOOLS: Tool[] = [
+  // ---- Pages ----------------------------------------------------------------
+  {
+    id: "insert",
+    label: "Merge & insert files",
+    group: "Pages",
+    icon: ICON.merge,
+    hint: "Add PDFs or images to this document",
+    async run(ctx) {
+      const info = ctx.info();
+      const v = await openForm({
+        title: "Merge & insert files",
+        description: "Add pages from other PDFs or images. Files are combined on this device and never uploaded.",
+        fields: [
+          { kind: "file", key: "files", label: "Files", accept: "application/pdf,.pdf,image/*", multiple: true, hint: "Pick several to add them in order." },
+          {
+            kind: "select",
+            key: "where",
+            label: "Insert",
+            value: "end",
+            options: [
+              ["end", "At the end"],
+              ["start", "At the beginning"],
+              ["after", `After the current page (${ctx.currentPage() + 1})`],
+            ],
+          },
+        ],
+        submitLabel: "Insert",
+        validate: (v) => ((v.files as File[]).length ? null : "Choose at least one file."),
+      });
+      if (!v) return;
+      const at = v.where === "start" ? 0 : v.where === "after" ? ctx.currentPage() + 1 : info.pageCount;
+      await ctx.insertFiles(at, v.files as File[]);
+    },
+  },
+  {
+    id: "split",
+    label: "Split",
+    group: "Pages",
+    icon: ICON.split,
+    hint: "Break this PDF into several files",
+    async run(ctx) {
+      const info = ctx.info();
+      const hasOutline = info.outline.some((o) => o.page !== null);
+      const v = await openForm({
+        title: "Split PDF",
+        description: "Each part is saved as its own PDF. Several parts download together as a zip.",
+        fields: [
+          {
+            kind: "select",
+            key: "mode",
+            label: "Split",
+            value: "every",
+            options: [
+              ["every", "Every N pages"],
+              ["ranges", "Into custom ranges"],
+              ...(hasOutline ? ([["bookmarks", "At each top-level bookmark"]] as [string, string][]) : []),
+              ["size", "Into files under a size"],
+            ],
+          },
+          { kind: "number", key: "n", label: "Pages per file", value: 1, min: 1, max: info.pageCount },
+          { kind: "text", key: "ranges", label: "Ranges", placeholder: "e.g. 1-3, 4-10, 11-", hint: "Each range becomes one file." },
+          { kind: "number", key: "mb", label: "Largest file size", value: 10, min: 0.1, step: 0.1, unit: "MB" },
+        ],
+        submitLabel: "Split",
+        onChange: (v, form) => {
+          showField(form, "n", v.mode === "every");
+          showField(form, "ranges", v.mode === "ranges");
+          showField(form, "mb", v.mode === "size");
+        },
+        validate: (v) => {
+          if (v.mode !== "ranges") return null;
+          try {
+            String(v.ranges)
+              .split(",")
+              .forEach((r) => parseRanges(r, info.pageCount));
+            return String(v.ranges).trim() ? null : "Enter at least one range.";
+          } catch (e) {
+            return (e as Error).message;
+          }
+        },
+      });
+      if (!v) return;
+      const all = [...Array(info.pageCount).keys()];
+      let groups: number[][] = [];
+      if (v.mode === "every") {
+        const n = Math.max(1, Number(v.n));
+        for (let i = 0; i < all.length; i += n) groups.push(all.slice(i, i + n));
+      } else if (v.mode === "ranges") {
+        groups = String(v.ranges)
+          .split(",")
+          .filter((r) => r.trim())
+          .map((r) => parseRanges(r, info.pageCount));
+      } else if (v.mode === "bookmarks") {
+        const starts = [...new Set(info.outline.map((o) => o.page).filter((p): p is number => p !== null))].sort((a, b) => a - b);
+        if (starts[0] !== 0) starts.unshift(0);
+        groups = starts.map((s, i) => all.slice(s, starts[i + 1] ?? all.length));
+      } else {
+        const limit = Number(v.mb) * 1024 * 1024;
+        const sizes = await ctx.busy("Measuring pages…", () => ctx.engine.call("extract", { groups: all.map((p) => [p]) }));
+        let cur: number[] = [];
+        let total = 0;
+        sizes.forEach((buf, p) => {
+          if (cur.length && total + buf.byteLength > limit) {
+            groups.push(cur);
+            cur = [];
+            total = 0;
+          }
+          cur.push(p);
+          total += buf.byteLength;
+        });
+        if (cur.length) groups.push(cur);
+      }
+      const base = baseName(ctx.fileName());
+      const parts = await ctx.busy(`Splitting into ${groups.length} files…`, () => ctx.engine.call("extract", { groups }));
+      const width = String(parts.length).length;
+      downloadFiles(
+        parts.map((data, i) => ({
+          name: `${base}-${String(i + 1).padStart(width, "0")} (p${formatRanges(groups[i]).replace(/, /g, "_")}).pdf`,
+          data: new Uint8Array(data),
+          type: "application/pdf",
+        })),
+        `${base}-split.zip`,
+      );
+      ctx.toast(`Split into ${parts.length} file${parts.length === 1 ? "" : "s"}.`);
+    },
+  },
+  {
+    id: "extract",
+    label: "Extract pages",
+    group: "Pages",
+    icon: ICON.extract,
+    hint: "Save chosen pages as a new PDF",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Extract pages",
+        description: "Copy pages into a new PDF. This document stays as it is.",
+        fields: [{ ...pagesField(ctx), placeholder: "e.g. 1-3, 5, 8-" } as Field],
+        submitLabel: "Extract",
+        validate: (v) => (String(v.pages).trim() ? validatePages(ctx)(v) : "Choose the pages to extract."),
+      });
+      if (!v) return;
+      await extractPages(ctx, pagesFrom(v, ctx));
+    },
+  },
+  {
+    id: "crop",
+    label: "Crop pages",
+    group: "Pages",
+    icon: ICON.crop,
+    hint: "Trim the margins of pages",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Crop pages",
+        description: "Trim each edge by the amounts below, as you see the page. Cropping hides content outside the new edges; it doesn't delete it.",
+        fields: [
+          pagesField(ctx),
+          { kind: "select", key: "unit", label: "Units", value: "mm", options: [["mm", "Millimetres"], ["in", "Inches"], ["pt", "Points"]] },
+          {
+            kind: "row",
+            fields: [
+              { kind: "number", key: "top", label: "Top", value: 10, min: 0, step: 0.5 },
+              { kind: "number", key: "bottom", label: "Bottom", value: 10, min: 0, step: 0.5 },
+              { kind: "number", key: "left", label: "Left", value: 10, min: 0, step: 0.5 },
+              { kind: "number", key: "right", label: "Right", value: 10, min: 0, step: 0.5 },
+            ],
+          },
+        ],
+        submitLabel: "Crop",
+        validate: validatePages(ctx),
+      });
+      if (!v) return;
+      const k = UNIT[String(v.unit)];
+      await ctx.edit({
+        op: "crop",
+        pages: pagesFrom(v, ctx),
+        margins: { top: Number(v.top) * k, bottom: Number(v.bottom) * k, left: Number(v.left) * k, right: Number(v.right) * k },
+      });
+    },
+  },
+  {
+    id: "page-size",
+    label: "Change page size",
+    group: "Pages",
+    icon: ICON.size,
+    hint: "Fit pages onto Letter, A4 or any size",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Change page size",
+        description: "Each page's content is scaled to fit the new size and centered.",
+        fields: [
+          pagesField(ctx),
+          {
+            kind: "select",
+            key: "size",
+            label: "Size",
+            value: "letter",
+            options: [...Object.entries(PAGE_SIZES).map(([k, [, , name]]) => [k, name] as [string, string]), ["custom", "Custom…"]],
+          },
+          { kind: "select", key: "orientation", label: "Orientation", value: "auto", options: [["auto", "Match each page"], ["portrait", "Portrait"], ["landscape", "Landscape"]] },
+          {
+            kind: "row",
+            fields: [
+              { kind: "number", key: "w", label: "Width", value: 8.5, min: 0.1, step: 0.1 },
+              { kind: "number", key: "h", label: "Height", value: 11, min: 0.1, step: 0.1 },
+              { kind: "select", key: "unit", label: "Units", value: "in", options: [["in", "in"], ["mm", "mm"], ["pt", "pt"]] },
+            ],
+          },
+        ],
+        submitLabel: "Resize",
+        onChange: (v, form) => {
+          for (const k of ["w", "h", "unit"]) showField(form, k, v.size === "custom");
+        },
+        validate: validatePages(ctx),
+      });
+      if (!v) return;
+      let [w, h] = v.size === "custom" ? [Number(v.w) * UNIT[String(v.unit)], Number(v.h) * UNIT[String(v.unit)]] : PAGE_SIZES[String(v.size)];
+      const pages = pagesFrom(v, ctx);
+      const info = ctx.info();
+      // Resize page by page so "match each page" keeps each page's orientation.
+      const groups = new Map<string, number[]>();
+      for (const p of pages) {
+        const landscape = v.orientation === "landscape" || (v.orientation === "auto" && info.pages[p].width > info.pages[p].height);
+        const [a, b] = landscape ? [Math.max(w, h), Math.min(w, h)] : [Math.min(w, h), Math.max(w, h)];
+        const key = `${a}x${b}`;
+        groups.set(key, [...(groups.get(key) ?? []), p]);
+      }
+      for (const [key, ps] of groups) {
+        [w, h] = key.split("x").map(Number);
+        await ctx.edit({ op: "resize", pages: ps, width: w, height: h });
+      }
+    },
+  },
+
+  // ---- Stamps -----------------------------------------------------------------
+  {
+    id: "page-numbers",
+    label: "Page numbers",
+    group: "Add to pages",
+    icon: ICON.numbers,
+    hint: "Number the pages",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Add page numbers",
+        fields: [
+          {
+            kind: "select",
+            key: "format",
+            label: "Format",
+            value: "{n}",
+            options: [
+              ["{n}", "1"],
+              ["Page {n}", "Page 1"],
+              ["Page {n} of {total}", "Page 1 of 12"],
+              ["{n} / {total}", "1 / 12"],
+              ["- {n} -", "- 1 -"],
+              ["custom", "Custom…"],
+            ],
+          },
+          { kind: "text", key: "custom", label: "Custom text", value: "Page {n} of {total}", hint: "Use {n} for the number, {total} for the count, {date} for today." },
+          { kind: "select", key: "position", label: "Position", value: "bottom-center", options: POSITIONS.filter(([p]) => p !== "center") },
+          { kind: "row", fields: [
+            { kind: "number", key: "start", label: "First number", value: 1, min: 0 },
+            { kind: "number", key: "size", label: "Font size", value: 10, min: 4, max: 72 },
+          ] },
+          pagesField(ctx, "Number these pages"),
+          { kind: "row", fields: [
+            { kind: "select", key: "font", label: "Font", value: "Helvetica", options: FONTS },
+            { kind: "color", key: "color", label: "Color", value: "#000000" },
+          ] },
+        ],
+        submitLabel: "Add numbers",
+        onChange: (v, form) => showField(form, "custom", v.format === "custom"),
+        validate: validatePages(ctx),
+      });
+      if (!v) return;
+      const text = v.format === "custom" ? String(v.custom) : String(v.format);
+      await ctx.edit({
+        op: "stamp",
+        pages: pagesFrom(v, ctx),
+        label: "Add page numbers",
+        stamps: [stamp({ text, position: v.position as StampPosition, size: Number(v.size), startNumber: Number(v.start), font: v.font as StampSpec["font"], color: hexToRgb(String(v.color)) })],
+      });
+    },
+  },
+  {
+    id: "header-footer",
+    label: "Header & footer",
+    group: "Add to pages",
+    icon: ICON.header,
+    hint: "Text at the top and bottom of pages",
+    async run(ctx) {
+      const hint = "Tokens: {n} page, {total} pages, {date} today, {bates} Bates number";
+      const v = await openForm({
+        title: "Add header & footer",
+        description: hint,
+        fields: [
+          { kind: "row", fields: [
+            { kind: "text", key: "tl", label: "Header left" },
+            { kind: "text", key: "tc", label: "Header center" },
+            { kind: "text", key: "tr", label: "Header right" },
+          ] },
+          { kind: "row", fields: [
+            { kind: "text", key: "bl", label: "Footer left" },
+            { kind: "text", key: "bc", label: "Footer center" },
+            { kind: "text", key: "br", label: "Footer right", value: "Page {n} of {total}" },
+          ] },
+          { kind: "row", fields: [
+            { kind: "number", key: "size", label: "Font size", value: 9, min: 4, max: 72 },
+            { kind: "number", key: "margin", label: "Margin", value: 0.4, min: 0, step: 0.05, unit: "in" },
+            { kind: "number", key: "start", label: "First number", value: 1, min: 0 },
+          ] },
+          { kind: "row", fields: [
+            { kind: "select", key: "font", label: "Font", value: "Helvetica", options: FONTS },
+            { kind: "color", key: "color", label: "Color", value: "#333333" },
+          ] },
+          pagesField(ctx, "Apply to pages"),
+        ],
+        submitLabel: "Add",
+        validate: (v) => (["tl", "tc", "tr", "bl", "bc", "br"].some((k) => String(v[k]).trim()) ? validatePages(ctx)(v) : "Enter some text."),
+      });
+      if (!v) return;
+      const base = { size: Number(v.size), margin: Number(v.margin) * 72, startNumber: Number(v.start), font: v.font as StampSpec["font"], color: hexToRgb(String(v.color)) };
+      const map: [string, StampPosition][] = [
+        ["tl", "top-left"],
+        ["tc", "top-center"],
+        ["tr", "top-right"],
+        ["bl", "bottom-left"],
+        ["bc", "bottom-center"],
+        ["br", "bottom-right"],
+      ];
+      const stamps = map.filter(([k]) => String(v[k]).trim()).map(([k, position]) => stamp({ ...base, text: String(v[k]), position }));
+      await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps, label: "Add header & footer" });
+    },
+  },
+  {
+    id: "bates",
+    label: "Bates numbering",
+    group: "Add to pages",
+    icon: ICON.bates,
+    hint: "Legal page identifiers like ABC000001",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Bates numbering",
+        fields: [
+          { kind: "row", fields: [
+            { kind: "text", key: "prefix", label: "Prefix", value: "", placeholder: "e.g. SMITH-" },
+            { kind: "number", key: "start", label: "Start at", value: 1, min: 0 },
+            { kind: "number", key: "digits", label: "Digits", value: 6, min: 1, max: 12 },
+          ] },
+          { kind: "text", key: "suffix", label: "Suffix", value: "" },
+          { kind: "select", key: "position", label: "Position", value: "bottom-right", options: POSITIONS.filter(([p]) => p !== "center") },
+          { kind: "row", fields: [
+            { kind: "number", key: "size", label: "Font size", value: 10, min: 4, max: 48 },
+            { kind: "select", key: "font", label: "Font", value: "Helvetica-Bold", options: FONTS },
+          ] },
+          pagesField(ctx, "Apply to pages"),
+        ],
+        submitLabel: "Add Bates numbers",
+        validate: validatePages(ctx),
+      });
+      if (!v) return;
+      const s = stamp({
+        text: "{bates}" + String(v.suffix),
+        batesPrefix: String(v.prefix),
+        batesDigits: Number(v.digits),
+        startNumber: Number(v.start),
+        position: v.position as StampPosition,
+        size: Number(v.size),
+        font: v.font as StampSpec["font"],
+      });
+      await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps: [s], label: "Add Bates numbers" });
+    },
+  },
+  {
+    id: "watermark",
+    label: "Watermark",
+    group: "Add to pages",
+    icon: ICON.watermark,
+    hint: "Stamp text like DRAFT or CONFIDENTIAL",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Add watermark",
+        fields: [
+          { kind: "text", key: "text", label: "Text", value: "CONFIDENTIAL", required: true },
+          { kind: "row", fields: [
+            { kind: "number", key: "size", label: "Font size", value: 60, min: 6, max: 300 },
+            { kind: "number", key: "rotation", label: "Angle", value: 45, min: -180, max: 180, unit: "°" },
+          ] },
+          { kind: "row", fields: [
+            { kind: "color", key: "color", label: "Color", value: "#c8402b" },
+            { kind: "select", key: "font", label: "Font", value: "Helvetica-Bold", options: FONTS },
+          ] },
+          { kind: "range", key: "opacity", label: "Opacity", value: 0.25, min: 0.05, max: 1, step: 0.05, format: (n) => `${Math.round(n * 100)}%` },
+          { kind: "select", key: "position", label: "Position", value: "center", options: POSITIONS },
+          pagesField(ctx, "Apply to pages"),
+        ],
+        submitLabel: "Add watermark",
+        validate: validatePages(ctx),
+      });
+      if (!v) return;
+      const s = stamp({
+        text: String(v.text),
+        size: Number(v.size),
+        rotation: Number(v.rotation),
+        color: hexToRgb(String(v.color)),
+        opacity: Number(v.opacity),
+        position: v.position as StampPosition,
+        font: v.font as StampSpec["font"],
+        margin: 36,
+      });
+      await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps: [s], label: "Add watermark" });
+    },
+  },
+
+  // ---- File ---------------------------------------------------------------
+  {
+    id: "compress",
+    label: "Compress",
+    group: "File",
+    icon: ICON.compress,
+    hint: "Make the file smaller",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Compress PDF",
+        description: "Save a smaller copy. Text and vector drawings stay sharp at every level; only photos and scans are reduced.",
+        fields: [
+          {
+            kind: "select",
+            key: "level",
+            label: "Level",
+            value: "balanced",
+            options: [
+              ["lossless", "Lossless — clean up the file, images untouched"],
+              ["high", "High quality — images at 200 dpi"],
+              ["balanced", "Balanced — images at 150 dpi (recommended)"],
+              ["small", "Smallest — images at 96 dpi"],
+            ],
+          },
+          { kind: "checkbox", key: "subset", label: "Remove unused font characters", value: true },
+        ],
+        submitLabel: "Compress",
+      });
+      if (!v) return;
+      const levels: Record<string, [number, number] | null> = { lossless: null, high: [200, 85], balanced: [150, 75], small: [96, 60] };
+      const lvl = levels[String(v.level)];
+      if (lvl) await ctx.edit({ op: "compress-images", maxDpi: lvl[0], quality: lvl[1] });
+      const before = ctx.fileSize();
+      const size = await ctx.saveCopy({ subsetFonts: !!v.subset }, `${baseName(ctx.fileName())}-compressed.pdf`, false);
+      if (size === null) return;
+      if (before > 0) {
+        const pct = Math.round((1 - size / before) * 100);
+        ctx.toast(pct > 0 ? `Saved a copy ${pct}% smaller: ${formatBytes(before)} → ${formatBytes(size)}.` : `This PDF is already compact (${formatBytes(size)}).`);
+      } else ctx.toast(`Saved a compressed copy (${formatBytes(size)}).`);
+    },
+  },
+  {
+    id: "protect",
+    label: "Password protect",
+    group: "File",
+    icon: ICON.lock,
+    hint: "Encrypt with a password",
+    async run(ctx) {
+      const perms: [Permission, string][] = [
+        ["print", "Printing"],
+        ["copy", "Copying text and images"],
+        ["annotate", "Comments and form filling"],
+        ["edit", "Editing"],
+        ["assemble", "Inserting, deleting and rotating pages"],
+      ];
+      const v = await openForm({
+        title: "Password protect",
+        description: "Encrypts the PDF with AES-256. Without the password, the file can't be opened.",
+        fields: [
+          { kind: "password", key: "user", label: "Password to open", required: true },
+          { kind: "password", key: "confirm", label: "Confirm password", required: true },
+          { kind: "checkbox", key: "restrict", label: "Also restrict what people can do once it's open", value: false },
+          { kind: "password", key: "owner", label: "Permissions password", hint: "Needed to change the restrictions. Must differ from the open password." },
+          ...perms.map(([p, label]) => ({ kind: "checkbox", key: `p_${p}`, label: `Allow ${label.toLowerCase()}`, value: p === "print" || p === "accessibility" }) as Field),
+          { kind: "note", text: "Write the password down. If it's lost, the file can't be recovered by anyone, including ScottPDF.", tone: "warn" },
+        ],
+        submitLabel: "Protect & save",
+        onChange: (v, form) => {
+          showField(form, "owner", !!v.restrict);
+          for (const [p] of perms) showField(form, `p_${p}`, !!v.restrict);
+        },
+        validate: (v) => {
+          if (v.user !== v.confirm) return "The passwords don't match.";
+          if (v.restrict && !String(v.owner)) return "Enter a permissions password.";
+          if (v.restrict && v.owner === v.user) return "Use a different permissions password.";
+          return null;
+        },
+      });
+      if (!v) return;
+      const all: Permission[] = ["print", "print-hq", "copy", "annotate", "form", "edit", "assemble", "accessibility"];
+      const permissions: Permission[] = v.restrict
+        ? (["accessibility", ...perms.filter(([p]) => v[`p_${p}`]).map(([p]) => p), ...(v.p_print ? ["print-hq"] : []), ...(v.p_annotate ? ["form"] : [])] as Permission[])
+        : all;
+      const size = await ctx.saveCopy(
+        { encryption: { mode: "set", userPassword: String(v.user), ownerPassword: v.restrict ? String(v.owner) : "", permissions } },
+        `${baseName(ctx.fileName())}-protected.pdf`,
+        true,
+      );
+      if (size !== null) ctx.toast("Saved a password-protected copy.");
+    },
+  },
+  {
+    id: "unprotect",
+    label: "Remove password",
+    group: "File",
+    icon: ICON.unlock,
+    hint: "Save an unencrypted copy",
+    available: (ctx) => ctx.info().encrypted,
+    async run(ctx) {
+      const size = await ctx.saveCopy({ encryption: { mode: "remove" } }, `${baseName(ctx.fileName())}-unlocked.pdf`, true);
+      if (size !== null) ctx.toast("Saved a copy without a password.");
+    },
+  },
+  {
+    id: "properties",
+    label: "Document properties",
+    group: "File",
+    icon: ICON.info,
+    hint: "Title, author, subject, keywords",
+    async run(ctx) {
+      const m = ctx.info().metadata;
+      const v = await openForm({
+        title: "Document properties",
+        description: "These appear in other PDF apps and in search engines.",
+        fields: [
+          { kind: "text", key: "title", label: "Title", value: m.title },
+          { kind: "text", key: "author", label: "Author", value: m.author },
+          { kind: "text", key: "subject", label: "Subject", value: m.subject },
+          { kind: "text", key: "keywords", label: "Keywords", value: m.keywords, hint: "Separate with commas." },
+          { kind: "note", text: `Created with: ${m.creator || "unknown"} · Producer: ${m.producer || "unknown"} · ${ctx.info().pageCount} pages${ctx.fileSize() ? " · " + formatBytes(ctx.fileSize()) : ""}` },
+        ],
+        submitLabel: "Save properties",
+      });
+      if (!v) return;
+      await ctx.edit({ op: "metadata", metadata: { title: String(v.title), author: String(v.author), subject: String(v.subject), keywords: String(v.keywords) } });
+    },
+  },
+  {
+    id: "export-images",
+    label: "Export as images",
+    group: "File",
+    icon: ICON.image,
+    hint: "Save pages as PNG or JPEG",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Export pages as images",
+        fields: [
+          { kind: "row", fields: [
+            { kind: "select", key: "format", label: "Format", value: "png", options: [["png", "PNG (sharp, larger)"], ["jpeg", "JPEG (smaller)"]] },
+            { kind: "select", key: "dpi", label: "Resolution", value: "150", options: [["72", "72 dpi (screen)"], ["150", "150 dpi"], ["300", "300 dpi (print)"], ["600", "600 dpi"]] },
+          ] },
+          { kind: "range", key: "quality", label: "JPEG quality", value: 85, min: 30, max: 100, step: 5, format: (n) => `${n}` },
+          pagesField(ctx),
+        ],
+        submitLabel: "Export",
+        onChange: (v, form) => showField(form, "quality", v.format === "jpeg"),
+        validate: validatePages(ctx),
+      });
+      if (!v) return;
+      const pages = pagesFrom(v, ctx);
+      const format = v.format as "png" | "jpeg";
+      const base = baseName(ctx.fileName());
+      const ext = format === "png" ? "png" : "jpg";
+      const files: { name: string; data: Uint8Array; type: string }[] = [];
+      await ctx.busy(`Exporting ${pages.length} page${pages.length === 1 ? "" : "s"}…`, async () => {
+        // A few pages at a time keeps memory in check on big documents.
+        for (let i = 0; i < pages.length; i += 8) {
+          const chunk = pages.slice(i, i + 8);
+          const out = await ctx.engine.call("export-images", { pages: chunk, dpi: Number(v.dpi), format, quality: Number(v.quality) });
+          out.forEach((buf, k) => files.push({ name: `${base}-page-${String(chunk[k] + 1).padStart(String(ctx.info().pageCount).length, "0")}.${ext}`, data: new Uint8Array(buf), type: `image/${format}` }));
+        }
+      });
+      downloadFiles(files, `${base}-images.zip`);
+    },
+  },
+];
+
+export async function extractPages(ctx: ToolContext, pages: number[]): Promise<void> {
+  const [data] = await ctx.busy("Extracting pages…", () => ctx.engine.call("extract", { groups: [pages] }));
+  downloadFiles([{ name: `${baseName(ctx.fileName())} (pages ${formatRanges(pages)}).pdf`, data: new Uint8Array(data), type: "application/pdf" }], "pages.zip");
+}
+
+/** Fill the Tools menu. */
+export function buildToolsMenu(menu: HTMLElement, ctx: ToolContext, onPick: (tool: Tool) => void): void {
+  menu.replaceChildren();
+  let group = "";
+  for (const tool of TOOLS) {
+    if (tool.available && !tool.available(ctx)) continue;
+    if (tool.group !== group) {
+      group = tool.group;
+      const h = document.createElement("div");
+      h.className = "menu-heading";
+      h.textContent = group;
+      menu.append(h);
+    }
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "menu-item";
+    item.setAttribute("role", "menuitem");
+    item.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${tool.icon}</svg><span><strong></strong><small></small></span>`;
+    item.querySelector("strong")!.textContent = tool.label;
+    item.querySelector("small")!.textContent = tool.hint;
+    item.addEventListener("click", () => onPick(tool));
+    menu.append(item);
+  }
+}

@@ -7,6 +7,7 @@ import type {
   CallName,
   DocumentInfo,
   EngineCalls,
+  History,
   OpenResult,
   OutlineEntry,
   RenderResult,
@@ -15,14 +16,33 @@ import type {
   SearchHit,
   TextLine,
 } from "./protocol";
+import { applyEdit, imagesToPdf, readMetadata, saveOptionString, type EncryptionState } from "./edit";
 
 declare const self: DedicatedWorkerGlobalScope;
 
-let doc: mupdf.Document | null = null;
+let doc: mupdf.PDFDocument | null = null;
+let encrypted = false;
+let encryption: EncryptionState = { mode: "none" };
+/** Journal position at the last save (or open); anything else means unsaved changes. */
+let savedPosition = 0;
+/** Changes that the journal can't see (e.g. building a PDF from images). */
+let forceDirty = false;
+/** Friendly names for journal steps, keyed by journal position after the step. */
+const stepLabels = new Map<number, string>();
 
 function closeDocument(): void {
   doc?.destroy();
   doc = null;
+  encrypted = false;
+  encryption = { mode: "none" };
+  savedPosition = 0;
+  forceDirty = false;
+  stepLabels.clear();
+}
+
+function requireDoc(): mupdf.PDFDocument {
+  if (!doc) throw new Error("No document is open.");
+  return doc;
 }
 
 function convertOutline(items: ReturnType<mupdf.Document["loadOutline"]>): OutlineEntry[] {
@@ -35,7 +55,25 @@ function convertOutline(items: ReturnType<mupdf.Document["loadOutline"]>): Outli
   }));
 }
 
-function describe(d: mupdf.Document): DocumentInfo {
+/** Saving with garbage collection leaves a journal step; it isn't something to undo on its own. */
+function isSaveStep(journal: { steps: string[] }, pos: number): boolean {
+  return /save/i.test(journal.steps[pos - 1] ?? "") && !stepLabels.has(pos);
+}
+
+function history(d: mupdf.PDFDocument): History {
+  const journal = d.getJournal();
+  let pos = journal.position;
+  while (pos > 0 && isSaveStep(journal, pos)) pos--;
+  return {
+    canUndo: pos > 0,
+    canRedo: d.canRedo(),
+    undoLabel: pos > 0 ? stepLabels.get(pos) ?? journal.steps[pos - 1] ?? null : null,
+    redoLabel: d.canRedo() ? stepLabels.get(journal.position + 1) ?? journal.steps[journal.position] ?? null : null,
+    dirty: forceDirty || journal.position !== savedPosition,
+  };
+}
+
+function describe(d: mupdf.PDFDocument): DocumentInfo {
   const pageCount = d.countPages();
   const pages = [];
   for (let i = 0; i < pageCount; i++) {
@@ -50,32 +88,152 @@ function describe(d: mupdf.Document): DocumentInfo {
   } catch {
     // A broken outline should never stop a document from opening.
   }
-  const meta = (key: string) => d.getMetaData(key)?.trim() || null;
+  const metadata = readMetadata(d);
   return {
     pageCount,
     pages,
-    title: meta(mupdf.Document.META_INFO_TITLE),
-    author: meta(mupdf.Document.META_INFO_AUTHOR),
+    title: metadata.title || null,
+    author: metadata.author || null,
+    metadata,
     outline,
+    encrypted,
+    history: history(d),
   };
 }
 
-function open({ data }: EngineCalls["open"]["args"]): OpenResult {
-  closeDocument();
-  doc = mupdf.Document.openDocument(new Uint8Array(data), "application/pdf");
-  if (doc.needsPassword()) return { status: "needs-password" };
+function adopt(d: mupdf.PDFDocument): OpenResult {
+  doc = d;
+  doc.enableJournal();
+  savedPosition = doc.getJournal().position;
   return { status: "ok", info: describe(doc) };
+}
+
+function open({ data, kind }: EngineCalls["open"]["args"]): OpenResult {
+  closeDocument();
+  if (kind === "image") {
+    forceDirty = true;
+    return adopt(imagesToPdf([data]));
+  }
+  const d = mupdf.Document.openDocument(new Uint8Array(data), "application/pdf");
+  const pdf = d.asPDF();
+  if (!pdf) {
+    d.destroy();
+    throw new Error("Not a PDF file.");
+  }
+  doc = pdf;
+  if (pdf.needsPassword()) {
+    encrypted = true;
+    return { status: "needs-password" };
+  }
+  const method = pdf.getMetaData("encryption") ?? "";
+  encrypted = !!method && !/^none/i.test(method);
+  encryption = encrypted ? { mode: "original" } : { mode: "none" };
+  return adopt(pdf);
+}
+
+function openImages({ images }: EngineCalls["open-images"]["args"]): OpenResult {
+  closeDocument();
+  forceDirty = true;
+  return adopt(imagesToPdf(images));
 }
 
 function unlock({ password }: EngineCalls["unlock"]["args"]): OpenResult {
-  if (!doc) throw new Error("No document is open.");
-  if (!doc.authenticatePassword(password)) return { status: "wrong-password" };
-  return { status: "ok", info: describe(doc) };
+  const d = requireDoc();
+  if (!d.authenticatePassword(password)) return { status: "wrong-password" };
+  encryption = { mode: "original" };
+  return adopt(d);
+}
+
+function edit(op: EngineCalls["edit"]["args"]): DocumentInfo {
+  const d = requireDoc();
+  d.beginOperation(op.op);
+  try {
+    const label = applyEdit(d, op);
+    d.endOperation();
+    // Rename the journal step to something a person understands.
+    renameLastStep(label);
+  } catch (err) {
+    d.abandonOperation();
+    throw err;
+  }
+  return describe(d);
+}
+
+function renameLastStep(label: string): void {
+  stepLabels.set(requireDoc().getJournal().position, label);
+}
+
+function undo(): DocumentInfo {
+  const d = requireDoc();
+  // Step back over any save steps, then undo one real change.
+  while (d.canUndo() && isSaveStep(d.getJournal(), d.getJournal().position)) d.undo();
+  if (d.canUndo()) d.undo();
+  return describe(d);
+}
+
+function redo(): DocumentInfo {
+  const d = requireDoc();
+  if (d.canRedo()) d.redo();
+  // Re-apply a save step that followed, so the "saved" state lines up again.
+  while (d.canRedo() && isSaveStep(d.getJournal(), d.getJournal().position + 1)) d.redo();
+  return describe(d);
+}
+
+function save(opts: EngineCalls["save"]["args"]): EngineCalls["save"]["result"] {
+  const d = requireDoc();
+  if (opts.subsetFonts) {
+    d.beginOperation("subset-fonts");
+    try {
+      d.subsetFonts();
+      d.endOperation();
+      renameLastStep("Compress fonts");
+    } catch {
+      d.abandonOperation(); // some fonts can't be subset; saving still works
+    }
+  }
+  const requested = opts.encryption ?? { mode: "keep" };
+  const next: EncryptionState = requested.mode === "keep" ? encryption : requested.mode === "remove" ? { mode: "none" } : requested;
+  const buf = d.saveToBuffer(saveOptionString(opts, next));
+  const bytes = buf.asUint8Array().slice();
+  buf.destroy();
+  if (opts.markSaved !== false) {
+    encryption = next;
+    encrypted = next.mode !== "none";
+    savedPosition = d.getJournal().position;
+    forceDirty = false;
+  }
+  return { data: bytes.buffer, info: describe(d) };
+}
+
+function extract({ groups }: EngineCalls["extract"]["args"]): ArrayBuffer[] {
+  const d = requireDoc();
+  return groups.map((pages) => {
+    const out = new mupdf.PDFDocument();
+    const map = out.newGraftMap();
+    pages.forEach((p, i) => map.graftPage(i, d, p));
+    const buf = out.saveToBuffer("garbage=3,compress=yes,objstms=yes");
+    const bytes = buf.asUint8Array().slice();
+    buf.destroy();
+    out.destroy();
+    return bytes.buffer;
+  });
+}
+
+function exportImages({ pages, dpi, format, quality }: EngineCalls["export-images"]["args"]): ArrayBuffer[] {
+  const d = requireDoc();
+  return pages.map((index) => {
+    const page = d.loadPage(index);
+    const pix = page.toPixmap(mupdf.Matrix.scale(dpi / 72, dpi / 72), mupdf.ColorSpace.DeviceRGB, false, true);
+    pix.setResolution(dpi, dpi);
+    const bytes = (format === "png" ? pix.asPNG() : pix.asJPEG(quality)).slice();
+    pix.destroy();
+    page.destroy();
+    return bytes.buffer;
+  });
 }
 
 function render({ page: index, scale }: EngineCalls["render"]["args"]): RenderResult {
-  if (!doc) throw new Error("No document is open.");
-  const page = doc.loadPage(index);
+  const page = requireDoc().loadPage(index);
   const pixmap = page.toPixmap(
     mupdf.Matrix.scale(scale, scale),
     mupdf.ColorSpace.DeviceRGB,
@@ -166,9 +324,16 @@ function search({ page: index, query }: EngineCalls["search"]["args"]): SearchHi
 const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls[K]["result"] } = {
   open,
   unlock,
+  "open-images": openImages,
   render,
   text,
   search,
+  edit,
+  undo,
+  redo,
+  save,
+  extract,
+  "export-images": exportImages,
   close: () => {
     closeDocument();
     return null;
@@ -182,6 +347,8 @@ self.onmessage = (event: MessageEvent<Request>) => {
   try {
     const result = (handlers[call] as (a: unknown) => unknown)(args);
     if (call === "render") transfer.push((result as RenderResult).pixels);
+    if (call === "save") transfer.push((result as EngineCalls["save"]["result"]).data);
+    if (call === "extract" || call === "export-images") transfer.push(...(result as ArrayBuffer[]));
     reply = { id, ok: true, result };
   } catch (err) {
     reply = { id, ok: false, error: err instanceof Error ? err.message : String(err) };
