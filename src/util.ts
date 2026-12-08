@@ -68,8 +68,8 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 2 : 1)} MB`;
 }
 
-const IMAGE_TYPES = /^image\/(png|jpe?g|gif|bmp|tiff|webp|x-portable|jxr|vnd\.ms-photo)/;
-const IMAGE_EXT = /\.(png|jpe?g|gif|bmp|tiff?|webp|jxr|pnm|pbm|pgm|ppm|pam)$/i;
+const IMAGE_TYPES = /^image\/(png|jpe?g|gif|bmp|tiff|webp|avif|svg\+xml|hei[cf]|x-portable|jxr|vnd\.ms-photo)/;
+const IMAGE_EXT = /\.(png|jpe?g|gif|bmp|tiff?|webp|avif|svg|hei[cf]|jxr|pnm|pbm|pgm|ppm|pam)$/i;
 
 export function fileKind(file: File): FileKind | null {
   if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) return "pdf";
@@ -85,7 +85,70 @@ export function sniffKind(bytes: Uint8Array): FileKind | null {
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return "image";
   if (s.startsWith("GIF8") || s.startsWith("BM") || s.startsWith("II*") || s.startsWith("MM\0*")) return "image";
   if (s.startsWith("RIFF") && s.slice(8, 12) === "WEBP") return "image";
+  if (/^....ftyp(avif|heic|heix|mif1|msf1)/.test(s)) return "image";
+  if (/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(s)) return "image";
   return null;
+}
+
+/** Formats the PDF engine reads itself (PNG, JPEG, GIF, BMP, TIFF, JPEG XR, JPEG 2000, PNM). */
+function engineReads(b: Uint8Array): boolean {
+  const s = String.fromCharCode(...b.subarray(0, 12));
+  return (
+    s.startsWith("\x89PNG") ||
+    (b[0] === 0xff && b[1] === 0xd8) ||
+    s.startsWith("GIF8") ||
+    s.startsWith("BM") ||
+    s.startsWith("II*\0") ||
+    s.startsWith("MM\0*") ||
+    s.startsWith("II\xbc") ||
+    s.startsWith("\0\0\0\x0cjP") ||
+    /^P[1-7]\s/.test(s)
+  );
+}
+
+/**
+ * Image bytes the PDF engine can use. Formats it doesn't read (WebP, AVIF, SVG,
+ * HEIC where the browser supports it…) are drawn by the browser and handed over as
+ * PNG (with transparency) or JPEG (photos).
+ */
+export async function engineImage(file: Blob, name = ""): Promise<ArrayBuffer> {
+  const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  if (engineReads(head)) return file.arrayBuffer();
+  const svg = /svg/.test(file.type) || /\.svg$/i.test(name) || sniffKind(new Uint8Array(await file.slice(0, 1024).arrayBuffer())) === "image" && /<svg/i.test(await file.slice(0, 1024).text());
+  const url = URL.createObjectURL(svg && !file.type ? new Blob([file], { type: "image/svg+xml" }) : file);
+  try {
+    const img = new Image();
+    img.src = url;
+    try {
+      await img.decode();
+    } catch {
+      const heic = /hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(name);
+      throw new Error(
+        heic
+          ? "This browser can't read HEIC photos. Open it in Safari, or save it as JPEG first (on iPhone: Settings → Camera → Formats → Most Compatible)."
+          : "This browser can't read that image.",
+      );
+    }
+    let w = img.naturalWidth || 800;
+    let h = img.naturalHeight || 600;
+    // Vector images are drawn large enough to stay sharp.
+    if (svg) {
+      const k = Math.min(4, 3000 / Math.max(w, h));
+      w = Math.round(w * k);
+      h = Math.round(h * k);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0, w, h);
+    const type = svg || /png|webp|avif|gif/.test(file.type) ? "image/png" : "image/jpeg";
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, type, 0.92));
+    if (!blob) throw new Error("This browser can't read that image.");
+    return blob.arrayBuffer();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 // ---- Zip (store only; PDFs and images are already compressed) -------------

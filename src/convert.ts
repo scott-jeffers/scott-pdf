@@ -7,7 +7,7 @@ import { zip } from "./util";
 
 // ---- Into PDF -------------------------------------------------------------------
 
-export type SourceKind = "docx" | "xlsx" | "pptx" | "html" | "text" | "markdown" | "epub" | "other-office";
+export type SourceKind = "docx" | "xlsx" | "pptx" | "html" | "text" | "csv" | "markdown" | "epub" | "other-office";
 
 export function sourceKind(name: string, type = ""): SourceKind | null {
   const n = name.toLowerCase();
@@ -16,7 +16,8 @@ export function sourceKind(name: string, type = ""): SourceKind | null {
   if (n.endsWith(".pptx") || type.includes("presentationml")) return "pptx";
   if (/\.(html?|xhtml)$/.test(n) || type === "text/html") return "html";
   if (/\.(md|markdown)$/.test(n)) return "markdown";
-  if (/\.(txt|csv|log)$/.test(n) || type === "text/plain") return "text";
+  if (/\.(csv|tsv)$/.test(n) || type === "text/csv" || type === "text/tab-separated-values") return "csv";
+  if (/\.(txt|log)$/.test(n) || type === "text/plain") return "text";
   if (n.endsWith(".epub")) return "epub";
   if (/\.(odt|ods|odp|hwpx|fb2|cbz|xps|oxps)$/.test(n)) return "other-office";
   return null;
@@ -29,7 +30,17 @@ const PAGE_CSS = `
   td, th { border: 0.5pt solid #888; padding: 2pt 5pt; vertical-align: top; }
   th { background: #eee; }
   img { max-width: 100%; }
-  pre { font-family: Courier, monospace; font-size: 9pt; white-space: pre-wrap; }
+  pre { font-family: Courier, monospace; font-size: 9.5pt; line-height: 1.3; white-space: pre-wrap; }
+  code { font-family: Courier, monospace; font-size: 0.92em; }
+  p.title, h1.title { font-size: 24pt; margin: 0 0 10pt; }
+`;
+
+/** Defaults for web pages that bring little or no styling of their own. */
+const WEB_CSS = `
+  body { font-family: Helvetica, Arial, sans-serif; font-size: 11pt; line-height: 1.4; margin: 48pt; }
+  table { border-collapse: collapse; }
+  table[border] td, table[border] th { border: 0.5pt solid #888; padding: 2pt 5pt; }
+  img { max-width: 100%; }
 `;
 
 function htmlPage(body: string, extraCss = ""): string {
@@ -58,8 +69,21 @@ function markdownToHtml(md: string): string {
     list = null;
   };
   const lines = md.split(/\r?\n/);
+  const cells = (row: string) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    // A table: a header row, a |---|---| row, then body rows.
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] ?? "")) {
+      flush();
+      endList();
+      const head = cells(line);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
+      i--;
+      out.push(`<table><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</table>`);
+      continue;
+    }
     if (/^```/.test(line)) {
       flush();
       endList();
@@ -90,26 +114,88 @@ function markdownToHtml(md: string): string {
   return out.join("\n");
 }
 
-async function sheetsToHtml(data: ArrayBuffer): Promise<string> {
+/** Rows of cells → an HTML table, and how wide the page must be to show every column. */
+function tableHtml(rows: { text: string; bold?: boolean; number?: boolean }[][], header: boolean): { html: string; width: number } {
+  const cols = Math.max(0, ...rows.map((r) => r.length));
+  // Rough widths at 9pt: about 5pt per character, plus padding; long cells wrap at 40 characters.
+  const chars = Array.from({ length: cols }, (_, c) => Math.min(40, Math.max(3, ...rows.map((r) => (r[c]?.text ?? "").length))));
+  const width = chars.reduce((w, n) => w + n * 5 + 12, 0);
+  const html = `<table>${rows
+    .map((r, i) => {
+      const tag = header && i === 0 ? "th" : "td";
+      const cellsHtml = Array.from({ length: cols }, (_, c) => {
+        const cell = r[c] ?? { text: "" };
+        const style = [cell.bold ? "font-weight:bold" : "", cell.number ? "text-align:right" : ""].filter(Boolean).join(";");
+        return `<${tag}${style ? ` style="${style}"` : ""}>${esc(cell.text)}</${tag}>`;
+      }).join("");
+      return `<tr>${cellsHtml}</tr>`;
+    })
+    .join("")}</table>`;
+  return { html, width };
+}
+
+/** A landscape page wide enough for the widest table (taller in proportion, so it prints scaled to fit). */
+function sheetPage(tableWidth: number): { width: number; height: number } {
+  const width = Math.max(792, Math.ceil(tableWidth + 72));
+  return { width, height: Math.round((width * 612) / 792) };
+}
+
+function parseDelimited(text: string): string[][] {
+  const delim = (text.split("\n", 1)[0].match(/\t/g)?.length ?? 0) > (text.split("\n", 1)[0].match(/,/g)?.length ?? 0) ? "\t" : text.split("\n", 1)[0].includes(";") && !text.split("\n", 1)[0].includes(",") ? ";" : ",";
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && !cell) quoted = true;
+    else if (ch === delim) {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else cell += ch;
+  }
+  if (cell || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+
+async function sheetsToHtml(data: ArrayBuffer): Promise<{ html: string; width: number; height: number }> {
   const ExcelJS = (await import("exceljs/dist/exceljs.min.js")).default as typeof import("exceljs");
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(data);
   const parts: string[] = [];
+  let widest = 0;
   wb.eachSheet((ws) => {
-    parts.push(`<h2>${esc(ws.name)}</h2><table>`);
-    ws.eachRow({ includeEmpty: false }, (row, r) => {
-      const cells: string[] = [];
+    const rows: { text: string; bold?: boolean; number?: boolean }[][] = [];
+    ws.eachRow({ includeEmpty: false }, (row) => {
+      const cells = [];
       for (let c = 1; c <= ws.columnCount; c++) {
         const cell = row.getCell(c);
-        const text = cell.text ?? "";
-        const style = [cell.font?.bold ? "font-weight:bold" : "", typeof cell.value === "number" ? "text-align:right" : ""].filter(Boolean).join(";");
-        cells.push(`<${r === 1 ? "th" : "td"}${style ? ` style="${style}"` : ""}>${esc(text)}</${r === 1 ? "th" : "td"}>`);
+        cells.push({ text: cell.text ?? "", bold: !!cell.font?.bold, number: typeof cell.value === "number" });
       }
-      parts.push(`<tr>${cells.join("")}</tr>`);
+      rows.push(cells);
     });
-    parts.push("</table>");
+    if (!rows.length) return;
+    const t = tableHtml(rows, true);
+    widest = Math.max(widest, t.width);
+    parts.push(`<h2>${esc(ws.name)}</h2>${t.html}`);
   });
-  return htmlPage(parts.join("\n"), "body { margin: 36pt; font-size: 9pt; } td, th { font-size: 9pt; }");
+  const page = sheetPage(widest);
+  return { html: htmlPage(parts.join("\n"), "body { margin: 36pt; font-size: 9pt; } td, th { font-size: 9pt; } h2 { font-size: 13pt; page-break-before: auto; }"), ...page };
 }
 
 /**
@@ -120,14 +206,32 @@ export async function prepareForPdf(file: File, kind: SourceKind): Promise<{ dat
   const enc = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
   switch (kind) {
     case "docx": {
-      const mammoth = (await import("mammoth/mammoth.browser.min.js")).default as { convertToHtml(i: { arrayBuffer: ArrayBuffer }): Promise<{ value: string }> };
-      const { value } = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
+      const mammoth = (await import("mammoth/mammoth.browser.min.js")).default as {
+        convertToHtml(i: { arrayBuffer: ArrayBuffer }, o?: { styleMap?: string[] }): Promise<{ value: string }>;
+      };
+      const { value } = await mammoth.convertToHtml(
+        { arrayBuffer: await file.arrayBuffer() },
+        { styleMap: ["p[style-name='Title'] => h1.title:fresh", "p[style-name='Subtitle'] => h2:fresh", "p[style-name='Quote'] => blockquote:fresh", "r[style-name='Strong'] => b"] },
+      );
       return { data: enc(htmlPage(value)), mime: "text/html", width: 612, height: 792 };
     }
-    case "xlsx":
-      return { data: enc(await sheetsToHtml(await file.arrayBuffer())), mime: "text/html", width: 792, height: 612 };
-    case "html":
-      return { data: await file.arrayBuffer(), mime: "text/html", width: 612, height: 792 };
+    case "xlsx": {
+      const sheet = await sheetsToHtml(await file.arrayBuffer());
+      return { data: enc(sheet.html), mime: "text/html", width: sheet.width, height: sheet.height };
+    }
+    case "csv": {
+      const rows = parseDelimited(await file.text()).map((r) => r.map((text) => ({ text, number: /^-?[\d,]*\.?\d+%?$/.test(text.trim()) })));
+      const t = tableHtml(rows, true);
+      const page = sheetPage(t.width);
+      return { data: enc(htmlPage(t.html, "body { margin: 36pt; font-size: 9pt; } td, th { font-size: 9pt; }")), mime: "text/html", ...page };
+    }
+    case "html": {
+      // Our defaults go first, so the page's own styles still win.
+      const html = await file.text();
+      const style = `<style>${WEB_CSS}</style>`;
+      const withCss = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + style) : style + html;
+      return { data: enc(withCss), mime: "text/html", width: 612, height: 792 };
+    }
     case "markdown":
       return { data: enc(htmlPage(markdownToHtml(await file.text()))), mime: "text/html", width: 612, height: 792 };
     case "text":

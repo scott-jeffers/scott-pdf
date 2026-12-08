@@ -1,6 +1,6 @@
 :root {
   /* Native controls, dropdown menus and scrollbars follow the theme. */
-  color-scheme: light dark;
+  color-scheme: light;
   --ink: #1c1b1a;
   --ink-2: #4a4744;
   --ink-3: #6b6661;
@@ -28,8 +28,7 @@
   -webkit-font-smoothing: antialiased;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
     --ink: #f1eeea;
     --ink-2: #c4beb7;
     --ink-3: #8d8780;
@@ -44,7 +43,6 @@
     --focus: #6b9bf0;
     --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 20px rgba(0, 0, 0, 0.35);
   }
-}
 
 * {
   box-sizing: border-box;
@@ -911,10 +909,8 @@ body:not(.has-doc) .toolbar .group:first-child {
   color: #15803d;
 }
 #save-btn.just-saved svg { color: inherit; }
-@media (prefers-color-scheme: dark) {
-  #save-btn.attention { color: #fbbf24; }
-  #save-btn.just-saved { color: #4ade80; }
-}
+:root[data-theme="dark"] #save-btn.attention { color: #fbbf24; }
+:root[data-theme="dark"] #save-btn.just-saved { color: #4ade80; }
 
 #save-btn.attention::after {
   content: "";
@@ -2319,8 +2315,7 @@ body.presenting .tabbar {
   --c-file: #0369a1;
   --c-view: #4f46e5;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
     --c-edit: #cbd5e1;
     --c-mark: #fbbf24;
     --c-note: #60a5fa;
@@ -2331,7 +2326,6 @@ body.presenting .tabbar {
     --c-file: #38bdf8;
     --c-view: #a5b4fc;
   }
-}
 
 .tool-btn[data-tool="snapshot"],
 .tool-btn[data-tool="edit-text"],
@@ -2435,10 +2429,8 @@ body.presenting .tabbar {
   background: none;
   font-size: 11px;
 }
-@media (prefers-color-scheme: dark) {
-  .save-status.unsaved { color: #fbbf24; }
-  .save-status.saved { color: #4ade80; }
-}
+:root[data-theme="dark"] .save-status.unsaved { color: #fbbf24; }
+:root[data-theme="dark"] .save-status.saved { color: #4ade80; }
 @media (max-width: 760px) {
   .save-status span { display: none; }
   .save-status { padding: 0 6px; }
@@ -2838,11 +2830,9 @@ body.dragging .dropzone {
   color: #b45309;
   font-weight: 600;
 }
-@media (prefers-color-scheme: dark) {
-  .recent-dirty {
+:root[data-theme="dark"] .recent-dirty {
     color: #fbbf24;
   }
-}
 .recent-more {
   position: absolute;
   top: 6px;
@@ -2974,5 +2964,29 @@ body.dragging .dropzone {
   }
   .dropzone {
     border-style: solid;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Theme switch: shows the mode it switches to. */
+#theme-btn .theme-sun { display: none; }
+:root[data-theme="dark"] #theme-btn .theme-moon { display: none; }
+:root[data-theme="dark"] #theme-btn .theme-sun { display: block; }
+.theme-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.theme-choice select {
+  width: auto;
+}
+/* Phones: the toolbar is full, so the theme lives in Help once a file is open. */
+@media (max-width: 720px) {
+  body.has-doc #theme-btn {
+    display: none;
   }
 }

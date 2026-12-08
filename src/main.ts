@@ -12,7 +12,8 @@ import * as session from "./session";
 import { preparePrint, printRoute } from "./print";
 import { openForm, type FormValues } from "./dialog";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, OutlineInput, Pt, WidgetData } from "./engine/protocol";
-import { formatRanges, parseRanges } from "./util";
+import { engineImage, formatRanges, parseRanges } from "./util";
+import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme";
 import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength } from "./measure";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
@@ -882,15 +883,16 @@ const pickerWindow = window as PickerWindow;
 const PDF_TYPES = [{ description: "PDF documents", accept: { "application/pdf": [".pdf"] } }];
 const OPEN_TYPES = [
   {
-    description: "PDFs and images",
+    description: "PDFs, images and documents",
     accept: {
       "application/pdf": [".pdf"],
-      "image/*": [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"],
+      "image/*": [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".avif", ".svg", ".heic", ".heif"],
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
       "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
       "text/html": [".html", ".htm"],
-      "text/plain": [".txt", ".md", ".csv"],
+      "text/plain": [".txt", ".md", ".markdown", ".log"],
+      "text/csv": [".csv", ".tsv"],
       "application/epub+zip": [".epub"],
     },
   },
@@ -926,7 +928,7 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
     let result: OpenResult;
     const allImages = kinds.every((k) => k === "image");
     if (allImages) {
-      const images = await Promise.all(files.map((f) => f.arrayBuffer()));
+      const images = await Promise.all(files.map((f) => engineImage(f, f.name)));
       result = await engine.call("open-images", { images }, images);
     } else {
       const data = await first.arrayBuffer();
@@ -994,7 +996,7 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
 
 function errorText(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
-  return /password/i.test(msg) ? msg : "The file may be damaged or in an unsupported format.";
+  return /password|browser can't/i.test(msg) ? msg : "The file may be damaged or in an unsupported format.";
 }
 
 async function chooseFiles(): Promise<void> {
@@ -1245,7 +1247,13 @@ async function insertFiles(at: number, files: File[]): Promise<void> {
       continue;
     }
     const before = state.info?.pageCount ?? 0;
-    const data = await file.arrayBuffer();
+    let data: ArrayBuffer;
+    try {
+      data = kind === "image" ? await engineImage(file, file.name) : await file.arrayBuffer();
+    } catch (err) {
+      toast(`Skipped “${file.name}”: ${errorText(err)}`);
+      continue;
+    }
     try {
       const info = await busy(`Adding ${file.name}…`, () => engine.call("edit", { op: "insert-file", at: pos, data, kind }, [data]));
       applyInfo(info);
@@ -2352,6 +2360,7 @@ async function showHelp(): Promise<void> {
   dialog.innerHTML = `<h2>ScottPDF ${VERSION}</h2>
     <p class="dialog-desc">Free and open source. Everything runs on your device; files are never uploaded. ${isInstalled() ? "You're using the installed app." : ""}</p>
     <div class="help-actions">${isInstalled() ? "" : `<button class="btn" data-act="install">Install as an app</button>`}<button class="btn" data-act="new">What's new</button><a class="btn" href="https://github.com/scott-jeffers/scott-pdf" target="_blank" rel="noopener">Source code</a></div>
+    <label class="theme-choice">Appearance <select data-act="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Match system</option></select></label>
     <h3>Keyboard shortcuts</h3><dl class="shortcuts"></dl>
     <p class="dialog-desc" style="margin-top:16px">On a Mac, use ⌘ instead of Ctrl. Tips: drop files on the window to open them, right-click almost anything for options, and use Tools for page numbers, compression, redaction, OCR and more.</p>
     <div class="whats-new" hidden>${whatsNewHtml()}</div>
@@ -2365,6 +2374,9 @@ async function showHelp(): Promise<void> {
     wn.hidden = !wn.hidden;
     if (!wn.hidden) wn.scrollIntoView({ block: "start", behavior: "smooth" });
   });
+  const themeSelect = dialog.querySelector<HTMLSelectElement>('[data-act="theme"]')!;
+  themeSelect.value = themePref();
+  themeSelect.addEventListener("change", () => setThemePref(themeSelect.value as ThemePref));
   const dl = dialog.querySelector("dl")!;
   for (const [k, d] of SHORTCUTS) {
     const dt = document.createElement("dt");
@@ -2378,6 +2390,13 @@ async function showHelp(): Promise<void> {
   dialog.addEventListener("close", () => dialog.remove());
   dialog.showModal();
 }
+onThemeChange((_, dark) => {
+  const label = dark ? "Switch to light mode" : "Switch to dark mode";
+  $("theme-btn").title = label;
+  $("theme-btn").setAttribute("aria-label", label);
+});
+$("theme-btn").addEventListener("click", () => setThemePref(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"));
+
 $("help-btn").addEventListener("click", () => void showHelp());
 
 window.addEventListener("keydown", (e) => {
