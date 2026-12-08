@@ -415,7 +415,13 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
         if (it.spec.line || it.spec.vertices || it.spec.rect) refreshMeasurements(doc, [it.page], it.id);
       }
       const n = op.items.length;
-      return op.items.every((it) => it.move) ? `Move ${n} markups` : `Edit ${n} markups`;
+      const what = n === 1 ? "markup" : `${n} markups`;
+      const keys = new Set(op.items.flatMap((it) => Object.keys(it.spec)));
+      if (op.items.every((it) => it.move)) return `Move ${what}`;
+      if (keys.size === 1 && keys.has("hatch")) return n === 1 ? "Fill pattern" : `Fill pattern on ${n} markups`;
+      if (keys.size === 1 && keys.has("locked")) return op.items.every((it) => it.spec.locked) ? `Lock ${what}` : `Unlock ${what}`;
+      if (keys.size === 1 && keys.has("group")) return op.items.every((it) => it.spec.group) ? `Group ${what}` : `Ungroup ${what}`;
+      return `Edit ${what}`;
     }
     case "annot-order-many": {
       for (const it of op.items) reorderAnnot(doc, it.page, it.id, op.to);

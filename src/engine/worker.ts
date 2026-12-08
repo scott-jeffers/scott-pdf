@@ -101,13 +101,16 @@ function isSaveStep(journal: { steps: string[] }, pos: number): boolean {
 
 function history(d: mupdf.PDFDocument): History {
   const journal = d.getJournal();
-  let pos = journal.position;
-  while (pos > 0 && isSaveStep(journal, pos)) pos--;
+  let at = journal.position;
+  while (at > 0 && isSaveStep(journal, at)) at--;
   return {
-    canUndo: pos > 0,
+    canUndo: at > 0,
     canRedo: d.canRedo(),
-    undoLabel: pos > 0 ? stepLabels.get(pos) ?? journal.steps[pos - 1] ?? null : null,
+    undoLabel: at > 0 ? stepLabels.get(at) ?? journal.steps[at - 1] ?? null : null,
     redoLabel: d.canRedo() ? stepLabels.get(journal.position + 1) ?? journal.steps[journal.position] ?? null : null,
+    // Unsaved means edits since the last save, counted in our own edit log. (MuPDF's
+    // journal can also hold steps of its own, like redrawing a markup's appearance,
+    // which aren't changes the person made.)
     dirty: forceDirty || pos !== savedLog,
   };
 }
@@ -259,8 +262,8 @@ function applyEntry(d: mupdf.PDFDocument, e: LogEntry): string {
   return label;
 }
 
-/** Replay a log onto the current (freshly opened) document, then undo back to `to`. */
-function replay(entries: LogEntry[], to: number): void {
+/** Replay a log onto the current (freshly opened) document, then undo back to `to`. Returns false if an edit wouldn't replay. */
+function replay(entries: LogEntry[], to: number): boolean {
   const d = requireDoc();
   log = [];
   pos = 0;
@@ -269,16 +272,21 @@ function replay(entries: LogEntry[], to: number): void {
       applyEntry(d, e);
     } catch (err) {
       console.error("[engine] replay stopped", e.op.op, err);
-      break;
+      return false;
     }
     log.push(e);
     pos++;
   }
   while (pos > to && d.canUndo()) undo();
+  return true;
 }
 
-/** Reopen the base and replay the log: brings back the undo history after a save. */
-function rebuild(): void {
+/**
+ * Reopen the base and replay the log: brings back the undo history after a save.
+ * If an edit won't replay, carry on from the saved bytes instead (undo history
+ * starts again there, but nothing that was saved is lost).
+ */
+function rebuild(saved?: Uint8Array): void {
   if (!base) return;
   const fresh = mupdf.Document.openDocument(base.bytes, "application/pdf").asPDF();
   if (!fresh) return;
@@ -289,14 +297,29 @@ function rebuild(): void {
   const old = doc;
   const entries = log;
   const target = pos;
-  const saved = savedLog;
+  const savedPos = savedLog;
   const forced = forceDirty;
   doc = fresh;
   stepLabels.clear();
   fresh.enableJournal();
-  replay(entries, target);
-  savedLog = saved;
+  const ok = replay(entries, target);
+  savedLog = savedPos;
   forceDirty = forced;
+  if (!ok && saved) {
+    fresh.destroy();
+    const from = mupdf.Document.openDocument(saved, "application/pdf").asPDF();
+    if (from) {
+      const password = base?.password;
+      setBase(saved, password);
+      if (from.needsPassword()) from.authenticatePassword(password ?? "");
+      doc = from;
+      stepLabels.clear();
+      from.enableJournal();
+      forceDirty = false;
+    } else doc = old;
+    if (doc !== old) old?.destroy();
+    return;
+  }
   old?.destroy();
 }
 
@@ -408,7 +431,7 @@ function save(opts: EngineCalls["save"]["args"]): EngineCalls["save"]["result"] 
     forceDirty = false;
   }
   // Saving breaks MuPDF's undo history: rebuild it from the log.
-  rebuild();
+  rebuild(opts.markSaved !== false && !incremental ? bytes : undefined);
   return { data: bytes.buffer, info: describe(requireDoc()) };
 }
 

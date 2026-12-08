@@ -39,6 +39,7 @@ export const RELEASES: Release[] = [
       "Form fields move like markups: with Markup open, drag a field to move it, drag a corner to resize it, nudge it with the arrow keys (Shift for bigger steps), press Delete to remove it, or double-click for its properties. Close Markup to fill the form in.",
       "The snap button is now a red horseshoe magnet with silver tips when snapping is on, and grey when it's off, so it no longer looks like a Measure tool.",
       "A tidier Tools menu: tools are grouped into Pages, Add to pages, Drawings & takeoff, Review & compare, Text & conversion, Forms, Protect & sign and File, with a Find box at the top (type and press Enter).",
+      "Fixed: the Unsaved badge could stay on after saving. It now counts only your own edits since the last save, and if an edit can't be rebuilt after saving, the app carries on from the saved file instead of losing anything.",
       "Visual search (Tools): box a symbol and find every copy on this page or the whole set, including turned copies. Matches become count markers (totalled in Takeoff, optionally under an item) or boxes to review.",
       "Spaces (Measure menu): outline a room, or right-click an area and Make a space. Measurements inside are totalled by room with By space in the Takeoff tab, and in a By space sheet in the Excel export.",
       "Legends (Comment menu): a key of the markups on a sheet, with a sample of each, counts and totals. It updates itself as you mark up.",
