@@ -3306,3 +3306,20 @@ body.marking .space-shapes { display: block; }
 body.marking .space-tag { display: block; }
 #pages.drawing .space-tag { pointer-events: none; }
 .to-title select { margin-left: auto; height: 24px; padding: 0 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--field-bg); color: var(--field-ink); font-size: 11px; text-transform: none; letter-spacing: 0; }
+
+/* ---- Split screen ------------------------------------------------------------ */
+body.split-open .workspace { grid-template-columns: var(--sidebar-w) 1fr 1fr; }
+body.split-open.wide-sidebar .workspace { grid-template-columns: 300px 1fr 1fr; }
+body.split-open.sidebar-collapsed .workspace { grid-template-columns: 0 1fr 1fr; }
+.split-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--canvas, inherit); }
+.split-view[hidden] { display: none; }
+.split-bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--line); background: var(--chrome); }
+.split-bar select { min-width: 0; max-width: min(180px, 38vw); height: 28px; border: 1px solid var(--line); border-radius: 6px; background: var(--field-bg); color: var(--field-ink); }
+.split-nav { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; color: var(--ink-3); font-size: 13px; white-space: nowrap; }
+#split-page { width: 3.2em; height: 26px; text-align: center; border: 1px solid var(--line); border-radius: 5px; background: var(--field-bg); color: var(--field-ink); }
+.split-scroller { flex: 1; }
+@media (max-width: 720px) {
+  body.split-open .workspace { grid-template-columns: 0 1fr; grid-template-rows: 1fr 1fr; }
+  body.split-open .sidebar { grid-row: 1 / -1; }
+  body.split-open .split-view { grid-column: 2; grid-row: 2; border-left: 0; border-top: 2px solid var(--line); }
+}

@@ -8,6 +8,7 @@ import { dynamicFill, invalidateFill } from "./dynfill";
 import { Overlay } from "./overlay";
 import { ToolChest } from "./chest";
 import { visualSearch } from "./vsearch";
+import { SplitView } from "./split";
 import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
 import { FormLayer, type FormHost } from "./formfields";
@@ -562,6 +563,7 @@ function pageMenu(page: number, x: number, y: number): MenuEntry[] {
     { label: "Move this page to…", disabled: (state.info?.pageCount ?? 1) < 2, run: () => movePagesTo([page]) },
     "-",
     { label: "Find…", hint: "Ctrl+F", run: () => search.open() },
+    { label: split.isOpen ? "Show this page in split view" : "Open in split view", run: () => split.open(page) },
     { label: "Print…", hint: "Ctrl+P", run: () => printDoc() },
   ];
 }
@@ -1121,6 +1123,7 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
     comments.clear();
     takeoff.clear();
     overlay.close();
+    split.reset();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     let result: OpenResult;
@@ -1172,6 +1175,7 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
     comments.clear();
     takeoff.clear();
     overlay.close();
+    split.reset();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     let result: OpenResult;
@@ -1244,6 +1248,7 @@ function showWelcome(): void {
   comments.clear();
     takeoff.clear();
     overlay.close();
+    split.reset();
   $<HTMLButtonElement>("toggle-sidebar").disabled = true;
   document.body.classList.remove("has-doc");
   $("welcome").hidden = false;
@@ -1336,6 +1341,7 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): 
     }
     comments.refresh();
     takeoff.refresh();
+    split.documentChanged(info);
   }
   const h = info.history;
   const undo = $<HTMLButtonElement>("undo-btn");
@@ -1657,6 +1663,7 @@ const toolContext: ToolContext = {
   toast,
   goTo: (page) => viewer.goTo(page),
   overlay: (file) => overlay.open(file),
+  split: () => split.open(viewer.currentPage),
   visualSearch: () => {
     setMarkup(true);
     annotator.select(null);
@@ -2088,6 +2095,7 @@ async function openStored(id: string): Promise<void> {
     comments.clear();
     takeoff.clear();
     overlay.close();
+    split.reset();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     if ((doc.format ?? 1) > session.FORMAT) toast("This work was saved by a newer ScottPDF. Press Update (or reload) to get the newest version.");
@@ -3092,3 +3100,5 @@ $("pages").addEventListener("click", (e) => {
   if (!sp) return;
   void spaceDialog("Space", sp.name, sp.color).then((r) => r && edit({ op: "space-update", page, index, space: { ...sp, ...r } }));
 });
+
+const split = new SplitView({ engine, info: () => state.info, name: () => state.name, toast: (m) => toast(m) });

@@ -23,6 +23,8 @@ export interface ToolContext {
   progress(label: string): Progress;
   toast(message: string): void;
   goTo(page: number): void;
+  /** Open a second view beside the first. */
+  split(): void;
   /** Start Visual Search: box a symbol on the page. */
   visualSearch(): void;
   /** Lay another PDF over this one in the viewer. */
@@ -646,6 +648,16 @@ export const TOOLS: Tool[] = [
     hint: "Find every copy of a symbol and count it",
     async run(ctx) {
       ctx.visualSearch();
+    },
+  },
+  {
+    id: "split",
+    label: "Split screen",
+    group: "Pages",
+    icon: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M12 4v16"/><path d="M6 9h3M15 9h3M6 12h3M15 12h3" stroke-opacity=".5"/>',
+    hint: "Two views side by side: another page, or another PDF",
+    async run(ctx) {
+      ctx.split();
     },
   },
   {

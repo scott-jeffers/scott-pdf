@@ -38,6 +38,7 @@ export const RELEASES: Release[] = [
       "Visual search (Tools): box a symbol and find every copy on this page or the whole set, including turned copies. Matches become count markers (totalled in Takeoff, optionally under an item) or boxes to review.",
       "Spaces (Measure menu): outline a room, or right-click an area and Make a space. Measurements inside are totalled by room with By space in the Takeoff tab, and in a By space sheet in the Excel export.",
       "Legends (Comment menu): a key of the markups on a sheet, with a sample of each, counts and totals. It updates itself as you mark up.",
+      "Split screen (Tools, or right-click a page): a second view beside the first (stacked on phones), showing another page of this document or a different PDF. Type a page or sheet number to jump.",
       "Measurements stay live: changing the scale (or reshaping a measurement) recalculates every value and label. Labels can mix words with the value (“North wall: {value}”), and Edit label has a switch to show the calculated value again.",
       "Rotate markups from the right-click menu: 90° either way or any angle (lines, arrows, shapes, drawings, measurements, stamps and signatures); text boxes turn in quarter turns. Several selected turn together.",
       "PowerPoint files keep their slides: layout, pictures, shapes, tables, charts (bar, column, line, area, pie, doughnut) and SmartArt, with real searchable text.",
