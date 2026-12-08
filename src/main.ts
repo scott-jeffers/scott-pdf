@@ -238,6 +238,33 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
+/** Turn markups clockwise (negative: counter-clockwise). */
+async function rotateMarkups(items: { page: number; id: number }[], degrees: number): Promise<void> {
+  if (!degrees || !items.length) return;
+  const info = await edit({ op: "annot-rotate", items, degrees });
+  if (!info) return;
+  await annotator.reload([...new Set(items.map((t) => t.page))]);
+  const skipped = info.count ?? 0;
+  if (skipped) toast(`Text boxes turn in quarter turns (90°), so ${skipped === 1 ? "one wasn't" : `${skipped} weren't`} turned.`);
+}
+
+async function rotateMarkupsBy(items: { page: number; id: number }[]): Promise<void> {
+  const v = await openForm({
+    title: items.length > 1 ? `Rotate ${items.length} markups` : "Rotate markup",
+    fields: [
+      { kind: "number", key: "deg", label: "Angle", value: 45, min: -360, max: 360, step: 1, unit: "°", hint: "Clockwise; use a minus sign for counter-clockwise. Text boxes turn in steps of 90°." },
+    ],
+    submitLabel: "Rotate",
+  });
+  if (v) await rotateMarkups(items, Number(v.deg));
+}
+
+const rotateEntries = (items: { page: number; id: number }[], enabled: boolean): MenuEntry[] => [
+  { label: "Rotate right 90°", disabled: !enabled, run: () => rotateMarkups(items, 90) },
+  { label: "Rotate left 90°", disabled: !enabled, run: () => rotateMarkups(items, -90) },
+  { label: "Rotate…", disabled: !enabled, run: () => rotateMarkupsBy(items) },
+];
+
 function annotMenu(a: AnnotData): MenuEntry[] {
   const isText = a.type === "FreeText";
   const kind = a.type === "Text" ? "note" : isText ? "text" : "markup";
@@ -246,6 +273,7 @@ function annotMenu(a: AnnotData): MenuEntry[] {
     { label: annotator.labelOf(a) ? "Edit label" : isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
     { label: "Copy text", disabled: !copyable, run: () => copyText(copyable) },
     { label: "Duplicate", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
+    ...(a.rotatable ? (["-", ...rotateEntries([{ page: a.page, id: a.id }], a.editable)] as MenuEntry[]) : []),
     "-",
     { label: "Bring to front", run: () => edit({ op: "annot-order", page: a.page, id: a.id, to: "front" }).then(() => annotator.reload([a.page])) },
     { label: "Send to back", run: () => edit({ op: "annot-order", page: a.page, id: a.id, to: "back" }).then(() => annotator.reload([a.page])) },
@@ -258,6 +286,8 @@ function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
   const n = items.length;
   const pages = [...new Set(items.map((t) => t.page))];
   return [
+    ...rotateEntries(items, true),
+    "-",
     { label: "Bring to front", run: () => edit({ op: "annot-order-many", items, to: "front" }).then(() => annotator.reload(pages)) },
     { label: "Send to back", run: () => edit({ op: "annot-order-many", items, to: "back" }).then(() => annotator.reload(pages)) },
     { label: "Select all on this page", hint: "Ctrl+A", run: () => annotator.selectAllOnPage(items[items.length - 1].page) },

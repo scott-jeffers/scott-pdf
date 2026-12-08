@@ -64,6 +64,7 @@ export function readAnnots(doc: mupdf.PDFDocument, index: number): AnnotData[] {
       author: safe(() => (a.hasAuthor() ? a.getAuthor() : ""), ""),
       modified: safe(() => a.getModificationDate().toISOString(), ""),
       replyTo: irt && irt.isIndirect() ? irt.asIndirect() : null,
+      rotatable: canRotate(a),
       state: obj.get("State").isString() ? obj.get("State").asString() : null,
     };
     if (a.hasQuadPoints()) data.quads = a.getQuadPoints().map((q) => q.map((v, i) => v - (i % 2 ? oy : ox)));
@@ -99,6 +100,15 @@ function findAnnot(page: mupdf.PDFPage, id: number): mupdf.PDFAnnotation {
 /** Apply the fields of a spec to an annotation. */
 function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.PDFPage, spec: AnnotSpec): void {
   const [ox, oy] = origin(page);
+  // A turned stamp resized by its corners keeps its turn and grows in proportion.
+  const turned = stampTurn(a);
+  if (turned && spec.rect) {
+    const [x0, y0, x1, y1] = a.getRect();
+    const k = Math.min(spec.rect.width / Math.max(1, x1 - x0), spec.rect.height / Math.max(1, y1 - y0));
+    const o = a.getObject();
+    o.put("SPDFW", o.get("SPDFW").asNumber() * k);
+    o.put("SPDFH", o.get("SPDFH").asNumber() * k);
+  }
   const abs = ([x, y]: Pt): Pt => [x + ox, y + oy];
   if (spec.contents !== undefined) a.setContents(spec.contents);
   if (spec.author !== undefined && spec.author) a.setAuthor(spec.author);
@@ -139,6 +149,7 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
   }
   a.setModificationDate(now());
   a.update();
+  if (turned) applyStampTurn(page, a);
 }
 
 export function addAnnot(doc: mupdf.PDFDocument, index: number, spec: AnnotSpec): number {
@@ -176,6 +187,190 @@ export function updateAnnot(doc: mupdf.PDFDocument, index: number, id: number, s
   applySpec(doc, a, page, { type: a.getType(), ...spec } as AnnotSpec);
   page.update();
   page.destroy();
+}
+
+// ---- Rotating markups -------------------------------------------------------------------
+
+/** How far a stamp has been turned (degrees clockwise), kept in the PDF so later edits keep it. */
+function stampTurn(a: mupdf.PDFAnnotation): number {
+  if (a.getType() !== "Stamp") return 0;
+  const v = a.getObject().get("SPDFRot");
+  return v.isNumber() ? v.asNumber() : 0;
+}
+
+/**
+ * Draw a stamp turned: its appearance is made at the stamp's own size, then the
+ * appearance's matrix turns it and the box grows to hold it. Every PDF app shows it.
+ */
+function applyStampTurn(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
+  const o = a.getObject();
+  const deg = stampTurn(a);
+  const W = o.get("SPDFW").asNumber();
+  const H = o.get("SPDFH").asNumber();
+  const [x0, y0, x1, y1] = a.getRect();
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  a.setRect([cx - W / 2, cy - H / 2, cx + W / 2, cy + H / 2]);
+  a.update();
+  if (!deg) return;
+  const r = (deg * Math.PI) / 180;
+  const cos = Math.cos(r);
+  const sin = Math.sin(r);
+  const ap = o.get("AP").get("N");
+  // PDF space has y up, so a clockwise turn on screen is a negative angle there.
+  if (ap.isStream()) ap.put("Matrix", [cos, -sin, sin, cos, 0, 0]);
+  const bw = Math.abs(W * cos) + Math.abs(H * sin);
+  const bh = Math.abs(W * sin) + Math.abs(H * cos);
+  // Write the box directly (in PDF space), so the turned appearance isn't redrawn.
+  const inv = mupdf.Matrix.invert(page.getTransform());
+  const tp = ([x, y]: Pt): Pt => [inv[0] * x + inv[2] * y + inv[4], inv[1] * x + inv[3] * y + inv[5]];
+  const p0 = tp([cx - bw / 2, cy - bh / 2]);
+  const p1 = tp([cx + bw / 2, cy + bh / 2]);
+  o.put("Rect", [Math.min(p0[0], p1[0]), Math.min(p0[1], p1[1]), Math.max(p0[0], p1[0]), Math.max(p0[1], p1[1])]);
+}
+
+const turnPoint = ([x, y]: Pt, [cx, cy]: Pt, deg: number): Pt => {
+  const r = (deg * Math.PI) / 180;
+  const dx = x - cx;
+  const dy = y - cy;
+  return [cx + dx * Math.cos(r) - dy * Math.sin(r), cy + dx * Math.sin(r) + dy * Math.cos(r)];
+};
+
+export function canRotate(a: mupdf.PDFAnnotation): boolean {
+  const t = a.getType();
+  if (t === "FreeText") return safe(() => a.getIntent(), "") !== "FreeTextCallout";
+  return ["Line", "PolyLine", "Polygon", "Ink", "Square", "Circle", "Stamp"].includes(t);
+}
+
+/**
+ * Turn markups clockwise by `deg`: one by one about their own centres, or several
+ * together about their shared centre. Returns how many couldn't turn that far
+ * (text boxes turn in quarter turns only).
+ */
+export function rotateAnnots(doc: mupdf.PDFDocument, items: { page: number; id: number }[], deg: number): number {
+  let skipped = 0;
+  const byPage = new Map<number, number[]>();
+  for (const { page, id } of items) byPage.set(page, [...(byPage.get(page) ?? []), id]);
+  const quarter = ((Math.round(deg) % 360) + 360) % 90 === 0;
+  for (const [index, ids] of byPage) {
+    const page = doc.loadPage(index);
+    const all = page.getAnnotations();
+    const chosen = ids.map((id) => all.find((x) => annotId(x) === id)).filter((x): x is mupdf.PDFAnnotation => !!x && canRotate(x));
+    // Lines and drawings have no box of their own: use what they cover.
+    const box = (a: mupdf.PDFAnnotation): mupdf.Rect => (a.hasRect() ? a.getRect() : a.getBounds());
+    const centre = (a: mupdf.PDFAnnotation): Pt => {
+      const [x0, y0, x1, y1] = box(a);
+      return [(x0 + x1) / 2, (y0 + y1) / 2];
+    };
+    // Several together turn about the middle of them all.
+    let pivot: Pt | null = null;
+    if (chosen.length > 1) {
+      const rects = chosen.map(box);
+      pivot = [(Math.min(...rects.map((r) => r[0])) + Math.max(...rects.map((r) => r[2]))) / 2, (Math.min(...rects.map((r) => r[1])) + Math.max(...rects.map((r) => r[3]))) / 2];
+    }
+    for (const a of chosen) {
+      const type = a.getType();
+      if (type === "FreeText" && !quarter) {
+        skipped++;
+        continue;
+      }
+      const own = centre(a);
+      const c = pivot ?? own;
+      // Box-shaped markups move their centre around the pivot, then turn in place.
+      const moveCentre = () => {
+        if (!pivot) return;
+        const [nx, ny] = turnPoint(own, pivot, deg);
+        moveAnnot(a, nx - own[0], ny - own[1]);
+      };
+      const turnLabels = (from: Pt) => {
+        // A measurement's label goes round with its line, staying upright.
+        for (const other of all) {
+          const irt = other.getObject().get("IRT");
+          if (other.getType() === "FreeText" && irt.isIndirect() && irt.asIndirect() === annotId(a)) {
+            const lc = centre(other);
+            const [nx, ny] = turnPoint(lc, from, deg);
+            moveAnnot(other, nx - lc[0], ny - lc[1]);
+            other.update();
+          }
+        }
+      };
+      if (type === "Line") {
+        const [p, q] = a.getLine();
+        a.setLine(turnPoint(p, c, deg), turnPoint(q, c, deg));
+        turnLabels(c);
+      } else if (type === "PolyLine" || type === "Polygon") {
+        a.setVertices(a.getVertices().map((v) => turnPoint(v, c, deg)));
+        turnLabels(c);
+      } else if (type === "Ink") {
+        a.setInkList(a.getInkList().map((s) => s.map((v) => turnPoint(v, c, deg))));
+      } else if (type === "Square" || type === "Circle") {
+        moveCentre();
+        const [x0, y0, x1, y1] = a.getRect();
+        const [cx, cy] = centre(a);
+        if (quarter) {
+          // A quarter turn swaps width and height; the shape stays a rectangle or ellipse.
+          if (((Math.round(deg) % 180) + 180) % 180 === 90) {
+            const w = x1 - x0;
+            const h = y1 - y0;
+            a.setRect([cx - h / 2, cy - w / 2, cx + h / 2, cy + w / 2]);
+          }
+        } else {
+          // Any other angle: the same shape as a polygon, with its colours, comment and replies.
+          const pts: Pt[] =
+            type === "Square"
+              ? [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+              : Array.from({ length: 64 }, (_, i) => {
+                  const t = (i / 64) * Math.PI * 2;
+                  return [cx + ((x1 - x0) / 2) * Math.cos(t), cy + ((y1 - y0) / 2) * Math.sin(t)] as Pt;
+                });
+          const poly = page.createAnnotation("Polygon");
+          poly.setVertices(pts.map((p) => turnPoint(p, [cx, cy], deg)));
+          const src = a.getObject();
+          const dst = poly.getObject();
+          for (const key of ["C", "IC", "CA", "BS", "BE", "Contents", "T", "CreationDate", "NM", "Subj", "Measure", "RC"]) {
+            const v = src.get(key);
+            if (!v.isNull()) dst.put(key, v);
+          }
+          poly.setModificationDate(now());
+          poly.update();
+          for (const other of all) {
+            const irt = other.getObject().get("IRT");
+            if (irt.isIndirect() && irt.asIndirect() === annotId(a)) other.getObject().put("IRT", poly.getObject());
+          }
+          page.deleteAnnotation(a);
+          continue;
+        }
+      } else if (type === "FreeText") {
+        moveCentre();
+        const o = a.getObject();
+        const cur = o.get("Rotate").isNumber() ? o.get("Rotate").asNumber() : 0;
+        // PDF's Rotate turns text counter-clockwise; ours turns clockwise.
+        o.put("Rotate", (((cur - Math.round(deg)) % 360) + 360) % 360);
+        if (((Math.round(deg) % 180) + 180) % 180 === 90) {
+          const [x0, y0, x1, y1] = a.getRect();
+          const [cx, cy] = centre(a);
+          a.setRect([cx - (y1 - y0) / 2, cy - (x1 - x0) / 2, cx + (y1 - y0) / 2, cy + (x1 - x0) / 2]);
+        }
+      } else if (type === "Stamp") {
+        moveCentre();
+        const o = a.getObject();
+        if (!o.get("SPDFW").isNumber()) {
+          const [x0, y0, x1, y1] = a.getRect();
+          o.put("SPDFW", x1 - x0);
+          o.put("SPDFH", y1 - y0);
+        }
+        o.put("SPDFRot", (((stampTurn(a) + deg) % 360) + 360) % 360);
+        a.setModificationDate(now());
+        applyStampTurn(page, a);
+        continue;
+      }
+      a.setModificationDate(now());
+      a.update();
+    }
+    page.update();
+    page.destroy();
+  }
+  return skipped;
 }
 
 function moveAnnot(a: mupdf.PDFAnnotation, dx: number, dy: number): void {

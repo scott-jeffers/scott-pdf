@@ -4,7 +4,7 @@
 import * as mupdf from "mupdf";
 import { now } from "./clock";
 import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
-import { addAnnot, deleteAnnots, reorderAnnot, importAnnot, updateAnnot } from "./annots";
+import { addAnnot, deleteAnnots, reorderAnnot, importAnnot, rotateAnnots, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
 import { findReplace, makePdfa, searchRegex } from "./convert";
@@ -259,6 +259,10 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
     case "annot-order": {
       reorderAnnot(doc, op.page, op.id, op.to);
       return op.to === "front" ? "Bring markup to front" : "Send markup to back";
+    }
+    case "annot-rotate": {
+      lastCount = rotateAnnots(doc, op.items, op.degrees);
+      return op.items.length > 1 ? "Rotate markups" : "Rotate markup";
     }
     case "annot-delete": {
       deleteAnnots(doc, op.items);

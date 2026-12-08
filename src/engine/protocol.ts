@@ -118,6 +118,8 @@ export interface AnnotData {
   replyTo: number | null;
   /** Review state such as "Accepted" (on replies that set a status). */
   state: string | null;
+  /** Can be turned (lines, shapes, drawings, stamps, text boxes). */
+  rotatable?: boolean;
   quads?: number[][];
   vertices?: Pt[];
   ink?: Pt[][];
@@ -291,6 +293,8 @@ export type EditOp =
   | { op: "annot-update-many"; items: { page: number; id: number; spec: Partial<AnnotSpec>; move?: { dx: number; dy: number } }[] }
   | { op: "annot-order-many"; items: { page: number; id: number }[]; to: "front" | "back" }
   | { op: "annot-delete"; items: { page: number; id: number }[] }
+  /** Turn markups clockwise by `degrees` (several together turn about their shared centre). */
+  | { op: "annot-rotate"; items: { page: number; id: number }[]; degrees: number }
   | { op: "annot-import"; items: XfdfAnnot[] }
   | { op: "flatten"; annotations: boolean; forms: boolean }
   | { op: "field-set"; page: number; id: number; value: string }
