@@ -21,11 +21,16 @@ export interface StoredDoc {
   /** How many logged edits are applied (the rest can be redone). */
   pos?: number;
   savedLog?: number | null;
+  /** Storage format: 1 = whole PDF, 2 = original file + edit log. */
+  format?: number;
   /** Unsaved changes at the time of the autosave. */
   dirty: boolean;
   /** Where Save writes (Chrome/Edge), if known. */
   handle?: unknown;
 }
+
+/** The newest stored-work format this version writes and reads. */
+export const FORMAT = 2;
 
 const DB = "scottpdf";
 const STORE = "docs";

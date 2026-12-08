@@ -1,7 +1,7 @@
 import { installContextMenu, type MenuEntry } from "./contextmenu";
 import { announceSignatures, digitalSign, showSignatures, type SigningHost } from "./signing";
 import "./styles.css";
-import { registerSW } from "virtual:pwa-register";
+import { afterStart, install, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
 import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId } from "./annotate";
 import { CommentsPanel } from "./comments";
 import { confirmDialog } from "./dialog";
@@ -1276,8 +1276,11 @@ $("save-as-btn").addEventListener("click", () => void saveAs());
 $("undo-btn").addEventListener("click", () => void undo());
 $("redo-btn").addEventListener("click", () => void redo());
 
+/** Set while reloading to update: the work is already kept, so no "Leave site?" warning. */
+let reloadingForUpdate = false;
+
 window.addEventListener("beforeunload", (e) => {
-  if (state.info?.history.dirty) {
+  if (state.info?.history.dirty && !reloadingForUpdate) {
     e.preventDefault();
     e.returnValue = "";
   }
@@ -1564,12 +1567,36 @@ engine.whenReady().catch((err) => {
 
 // ---- Offline support ----------------------------------------------------------
 
-registerSW({
-  immediate: true,
-  onOfflineReady() {
-    toast("ScottPDF is ready to work offline.");
+const appHost: AppHost = {
+  toast,
+  async keepWork() {
+    if (!state.info) return true;
+    if (session.enabled()) {
+      await autosaveNow();
+      return true;
+    }
+    return !state.info.history.dirty;
   },
+  openDocuments: () => ({ ids: [...new Set([...openTabs.map((t) => t.id), ...(state.id ? [state.id] : [])])], current: state.id || null }),
+  async reopen(ids, current) {
+    const stored = await session.list();
+    openTabs = ids.map((id) => ({ id, name: stored.find((d) => d.id === id)?.name ?? "Document" })).filter((t) => stored.some((d) => d.id === t.id));
+    const target = current && openTabs.some((t) => t.id === current) ? current : openTabs[openTabs.length - 1]?.id;
+    if (target) await openStored(target);
+    renderTabs();
+  },
+  confirm: confirmDialog,
+  allowReload: () => (reloadingForUpdate = true),
+};
+
+watchForUpdates(appHost, () => {
+  $("update-btn").hidden = false;
+  toast("A new version of ScottPDF is ready. Press Update when it suits you; your work comes back right where it was.");
 });
+$("update-btn").addEventListener("click", () => void updateNow(appHost));
+onInstallAvailability((available) => ($("install-btn").hidden = !available));
+$("install-btn").addEventListener("click", () => void install(appHost));
+void afterStart(appHost);
 
 $("scale-btn").addEventListener("click", async () => {
   if (!state.info) return;
@@ -1591,9 +1618,15 @@ function scheduleAutosave(delay = 1500): void {
 /** What autosave last stored for the open document: its base file and edit log. */
 let autosaveCache: { id: string; baseVersion: number; base: ArrayBuffer; log: HistoryEntry[] } | null = null;
 
+let storageKept = false;
+
 async function autosaveNow(): Promise<void> {
   clearTimeout(autosaveTimer);
   if (!session.enabled() || !state.info || !state.id) return;
+  if (!storageKept) {
+    storageKept = true;
+    void keepStorage();
+  }
   const id = state.id;
   const name = state.name;
   const handle = state.handle;
@@ -1626,6 +1659,7 @@ async function autosaveNow(): Promise<void> {
       log: autosaveCache.log,
       pos: h.pos,
       savedLog: h.savedLog,
+      format: session.FORMAT,
       dirty: info.history.dirty,
       handle: handle ?? undefined,
     });
@@ -1649,6 +1683,7 @@ async function openStored(id: string): Promise<void> {
     comments.clear();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
+    if ((doc.format ?? 1) > session.FORMAT) toast("This work was saved by a newer ScottPDF. Press Update (or reload) to get the newest version.");
     const data = doc.data.slice(0);
     let result = await engine.call(
       "open",
@@ -1978,9 +2013,23 @@ const SHORTCUTS: [string, string][] = [
 async function showHelp(): Promise<void> {
   const dialog = document.createElement("dialog");
   dialog.className = "tool-dialog";
-  dialog.innerHTML = `<h2>Keyboard shortcuts</h2><dl class="shortcuts"></dl>
-    <p class="dialog-desc" style="margin-top:16px">On a Mac, use ⌘ instead of Ctrl. Everything runs on your device; files are never uploaded. Tips: drop files on the window to open them, right-click a form field for its properties, and use Tools for page numbers, compression, redaction, OCR and more.</p>
-    <div class="dialog-actions"><button class="btn primary">Close</button></div>`;
+  dialog.classList.add("help-dialog");
+  dialog.innerHTML = `<h2>ScottPDF ${VERSION}</h2>
+    <p class="dialog-desc">Free and open source. Everything runs on your device; files are never uploaded. ${isInstalled() ? "You're using the installed app." : ""}</p>
+    <div class="help-actions">${isInstalled() ? "" : `<button class="btn" data-act="install">Install as an app</button>`}<button class="btn" data-act="new">What's new</button><a class="btn" href="https://github.com/scott-jeffers/scott-pdf" target="_blank" rel="noopener">Source code</a></div>
+    <h3>Keyboard shortcuts</h3><dl class="shortcuts"></dl>
+    <p class="dialog-desc" style="margin-top:16px">On a Mac, use ⌘ instead of Ctrl. Tips: drop files on the window to open them, right-click almost anything for options, and use Tools for page numbers, compression, redaction, OCR and more.</p>
+    <div class="whats-new" hidden>${whatsNewHtml()}</div>
+    <div class="dialog-actions"><button class="btn primary" data-act="close">Close</button></div>`;
+  dialog.querySelector('[data-act="install"]')?.addEventListener("click", () => {
+    dialog.close();
+    void install(appHost);
+  });
+  dialog.querySelector('[data-act="new"]')!.addEventListener("click", () => {
+    const wn = dialog.querySelector<HTMLElement>(".whats-new")!;
+    wn.hidden = !wn.hidden;
+    if (!wn.hidden) wn.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
   const dl = dialog.querySelector("dl")!;
   for (const [k, d] of SHORTCUTS) {
     const dt = document.createElement("dt");
@@ -1990,7 +2039,7 @@ async function showHelp(): Promise<void> {
     dl.append(dt, dd);
   }
   document.body.append(dialog);
-  dialog.querySelector("button")!.addEventListener("click", () => dialog.close());
+  dialog.querySelector('[data-act="close"]')!.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => dialog.remove());
   dialog.showModal();
 }

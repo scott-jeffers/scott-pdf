@@ -17,6 +17,29 @@ Popular free PDF tools upload your file to their servers, process it there, and 
 
 The goal is not "good enough for free". The goal is everything a professional expects from a paid PDF editor: annotation and markup, forms, signatures, true redaction, OCR, page organization, conversion, comparison and text editing.
 
+## Install it as an app
+
+ScottPDF installs straight from the website: no installer, no admin rights,
+nothing that IT software flags (it is the same web app in its own window).
+
+- **Chrome or Edge (Windows, Mac, ChromeOS, Linux):** open scottpdf.com and
+  click **Install ScottPDF as an app** on the start screen (or the install
+  icon in the address bar). It then appears in your Start menu or Dock, works
+  offline, and shows up in **Open with** for PDFs.
+- **Safari on a Mac (macOS 14+):** File › Add to Dock.
+- **iPhone / iPad:** Share › Add to Home Screen. **Android:** ⋮ › Install app.
+- **Firefox:** use it in a tab (it works offline once loaded).
+
+**Updates** are never forced. When a new version is out, an **Update** button
+appears; pressing it saves your work, switches to the new version, and
+reopens your documents with their undo history. Work is stored as the
+original file plus a log of edits, and every version is tested to replay work
+saved by older ones (`tests/unit/history.test.ts`).
+
+Your files are always the copy you save to disk. Recent files and unsaved
+work also live in the browser's storage (ScottPDF asks the browser to keep it
+permanently), which clearing browsing data would remove.
+
 ## Running it locally
 
 You need [Node.js](https://nodejs.org) 20 or newer.

@@ -2581,3 +2581,59 @@ body.picking-font #pages * {
     padding-right: 28px;
   }
 }
+
+/* ---- Install, update, What's new --------------------------------------------- */
+
+.update-btn {
+  color: #fff;
+  background: #15803d;
+  font-weight: 600;
+}
+.update-btn:hover {
+  background: #166534;
+}
+.update-btn[hidden],
+.install-btn[hidden] {
+  display: none;
+}
+.update-btn svg {
+  color: inherit;
+}
+.install-btn {
+  margin: 4px auto 14px;
+  color: var(--c-file);
+  border: 1px solid color-mix(in srgb, var(--c-file) 40%, transparent);
+}
+.help-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 18px;
+}
+.help-actions a.btn {
+  text-decoration: none;
+  color: inherit;
+}
+.help-dialog h3 {
+  margin: 18px 0 8px;
+  font-size: 14px;
+}
+.whats-new h3 small {
+  font-weight: 400;
+  color: var(--ink-3);
+  margin-left: 6px;
+}
+.whats-new ul {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+.dialog-desc {
+  white-space: pre-line;
+}
+@media (max-width: 720px) {
+  .update-btn {
+    order: 1;
+    font-size: 0;
+  }
+}
