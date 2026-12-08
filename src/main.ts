@@ -1042,6 +1042,8 @@ function showStyle(style: Style, kind: string): void {
 function setMarkup(on: boolean): void {
   if (on && !state.info) return;
   document.body.classList.toggle("marking", on);
+  // Fields get frames to move and resize while marking up; inputs again after.
+  void formLayer.reload();
   $("markup-bar").hidden = !on;
   $("markup-btn").setAttribute("aria-pressed", String(on));
   if (!on) annotator.setTool("select");

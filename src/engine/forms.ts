@@ -497,6 +497,11 @@ export function updateField(doc: mupdf.PDFDocument, index: number, id: number, f
   const page = doc.loadPage(index);
   const w = findWidget(page, id);
   const o = w.getObject();
+  if (f.rect) {
+    // Moved or resized: the field keeps its value and settings.
+    const [ox, oy] = page.getBounds();
+    w.setRect([f.rect.x + ox, f.rect.y + oy, f.rect.x + ox + f.rect.width, f.rect.y + oy + f.rect.height]);
+  }
   if (f.name) o.put("T", doc.newString(f.name));
   if (f.options) {
     const opt = doc.newArray();

@@ -209,7 +209,7 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
     case "field-update":
       updateField(doc, op.page, op.id, op.field);
       recalculate(doc);
-      return "Edit form field";
+      return op.field.rect && Object.keys(op.field).length === 1 ? "Move form field" : "Edit form field";
     case "field-delete":
       deleteField(doc, op.page, op.id);
       recalculate(doc);

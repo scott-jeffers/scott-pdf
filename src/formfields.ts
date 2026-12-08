@@ -20,6 +20,8 @@ export interface FormHost {
 export type LayerTarget = { kind: "field"; field: WidgetData } | { kind: "link"; link: LinkData; page: number; index: number };
 
 export class FormLayer {
+  /** The field picked for moving, resizing or deleting while marking up. */
+  private picked: { page: number; id: number } | null = null;
   private shown = new Map<number, HTMLElement>();
   private fields = new Map<number, WidgetData[]>();
   private targets = new WeakMap<Element, LayerTarget>();
@@ -37,7 +39,115 @@ export class FormLayer {
     private engine: Engine,
     private viewer: Viewer,
     private host: FormHost,
-  ) {}
+  ) {
+    // Arrow keys nudge the picked field; Delete removes it.
+    document.addEventListener("keydown", (e) => {
+      const f = this.pickedField();
+      if (!f || !document.body.classList.contains("marking") || document.querySelector("dialog[open], .context-menu")) return;
+      const t = e.target as HTMLElement;
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+      const step = e.shiftKey ? 10 : 1;
+      const d: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+      if (d[e.key]) {
+        e.preventDefault();
+        e.stopPropagation();
+        void this.setRect(f, { ...f.rect, x: f.rect.x + d[e.key][0], y: f.rect.y + d[e.key][1] });
+      } else if ((e.key === "Delete" || e.key === "Backspace") && !f.signed) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.picked = null;
+        void this.host.edit({ op: "field-delete", page: f.page, id: f.id });
+      } else if (e.key === "Escape") {
+        this.pick(null);
+      }
+    }, true);
+    document.addEventListener("pointerdown", (e) => {
+      if (this.picked && !(e.target as HTMLElement).closest(".ff-frame, .context-menu, dialog")) this.pick(null);
+    });
+  }
+
+  private pickedField(): WidgetData | null {
+    const p = this.picked;
+    return p ? this.fields.get(p.page)?.find((f) => f.id === p.id) ?? null : null;
+  }
+
+  private pick(target: { page: number; id: number } | null): void {
+    this.picked = target;
+    for (const el of document.querySelectorAll<HTMLElement>(".ff-frame")) el.classList.toggle("picked", !!target && el.dataset.page === String(target.page) && el.dataset.id === String(target.id));
+  }
+
+  private async setRect(f: WidgetData, rect: WidgetData["rect"]): Promise<void> {
+    const r = { x: Math.round(rect.x * 10) / 10, y: Math.round(rect.y * 10) / 10, width: Math.max(6, Math.round(rect.width * 10) / 10), height: Math.max(6, Math.round(rect.height * 10) / 10) };
+    // Keep the new place right away, so quick nudges build on each other.
+    f.rect = r;
+    await this.host.edit({ op: "field-update", page: f.page, id: f.id, field: { rect: r } });
+    await this.reload([f.page]);
+  }
+
+  /**
+   * While marking up, each field gets a frame: drag it to move the field, drag a
+   * corner to resize, double-click for its properties. (Close Markup to fill in.)
+   */
+  private frame(f: WidgetData): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "ff-frame" + (this.picked?.page === f.page && this.picked.id === f.id ? " picked" : "");
+    el.dataset.page = String(f.page);
+    el.dataset.id = String(f.id);
+    el.title = `${f.label || f.name} · drag to move, corners to resize, double-click for properties`;
+    this.targets.set(el, { kind: "field", field: f });
+    const place = (r: WidgetData["rect"]) => Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
+    place(f.rect);
+    for (const c of ["nw", "ne", "sw", "se"]) {
+      const h = document.createElement("span");
+      h.className = `ff-handle ${c}`;
+      h.dataset.corner = c;
+      el.append(h);
+    }
+    el.addEventListener("dblclick", () => void this.properties(f));
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.pick({ page: f.page, id: f.id });
+      const corner = (e.target as HTMLElement).dataset.corner;
+      const k = el.getBoundingClientRect().width / f.rect.width || 1;
+      const sx = e.clientX;
+      const sy = e.clientY;
+      let r = { ...f.rect };
+      el.setPointerCapture(e.pointerId);
+      const move = (ev: PointerEvent) => {
+        const dx = (ev.clientX - sx) / k;
+        const dy = (ev.clientY - sy) / k;
+        r = { ...f.rect };
+        if (!corner) {
+          r.x += dx;
+          r.y += dy;
+        } else {
+          if (corner.includes("w")) {
+            r.x += dx;
+            r.width -= dx;
+          } else r.width += dx;
+          if (corner.includes("n")) {
+            r.y += dy;
+            r.height -= dy;
+          } else r.height += dy;
+          // Checkboxes and radio buttons stay square.
+          if (f.kind === "checkbox" || f.kind === "radio") r.width = r.height = Math.max(r.width, r.height);
+        }
+        place(r);
+      };
+      const up = () => {
+        el.removeEventListener("pointermove", move);
+        el.removeEventListener("pointerup", up);
+        el.removeEventListener("pointercancel", up);
+        if (Math.abs(r.x - f.rect.x) > 0.3 || Math.abs(r.y - f.rect.y) > 0.3 || Math.abs(r.width - f.rect.width) > 0.3 || Math.abs(r.height - f.rect.height) > 0.3) void this.setRect(f, r);
+      };
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointercancel", up);
+    });
+    return el;
+  }
 
   /** True if the document has any fields on pages seen so far. */
   get hasFields(): boolean {
@@ -90,7 +200,12 @@ export class FormLayer {
     const active = el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     const typing = active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && !["checkbox", "radio", "date"].includes(active.type));
     const keep = active && typing && !(active as HTMLInputElement).readOnly && list.some((f) => String(f.id) === active.dataset.id) ? active : null;
-    const nodes = [...links.map((l, i) => this.link(l, page, i)), ...list.map((f) => (keep && String(f.id) === keep.dataset.id ? keep : this.input(f)))];
+    const arranging = document.body.classList.contains("marking");
+    const nodes = [
+      ...links.map((l, i) => this.link(l, page, i)),
+      ...list.map((f) => (keep && String(f.id) === keep.dataset.id ? keep : this.input(f))),
+      ...(arranging ? list.map((f) => this.frame(f)) : []),
+    ];
     for (const c of [...el.children]) if (c !== keep) c.remove();
     let before = true;
     for (const n of nodes) {

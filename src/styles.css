@@ -3323,3 +3323,21 @@ body.split-open.sidebar-collapsed .workspace { grid-template-columns: 0 1fr 1fr;
   body.split-open .sidebar { grid-row: 1 / -1; }
   body.split-open .split-view { grid-column: 2; grid-row: 2; border-left: 0; border-top: 2px solid var(--line); }
 }
+
+/* Form fields while marking up: a frame to drag, corners to resize */
+.ff-frame {
+  position: absolute;
+  pointer-events: auto;
+  cursor: move;
+  border: 1px dashed rgba(21, 128, 61, 0.85);
+  background: rgba(21, 128, 61, 0.06);
+  touch-action: none;
+}
+.ff-frame:hover { background: rgba(21, 128, 61, 0.12); }
+.ff-frame.picked { border-style: solid; border-width: 1.5px; box-shadow: 0 0 0 2px rgba(21, 128, 61, 0.25); }
+.ff-handle { position: absolute; width: 8px; height: 8px; border: 1px solid #15803d; background: #fff; border-radius: 2px; display: none; }
+.ff-frame.picked .ff-handle, .ff-frame:hover .ff-handle { display: block; }
+.ff-handle.nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.ff-handle.ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.ff-handle.sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.ff-handle.se { right: -5px; bottom: -5px; cursor: nwse-resize; }

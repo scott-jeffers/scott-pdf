@@ -36,6 +36,7 @@ export const RELEASES: Release[] = [
       "Fill patterns: right-click a rectangle, ellipse, polygon or area to add a hatch (diagonal, crosshatch, grid, dots and more) in its line colour.",
       "Tool Chest (on the Markup bar): select any markups, right-click and Add to Tool Chest, then place them again with a click in any document. A set is placed as a group. Export and import your chest to share it.",
       "Right-click any tool on the Markup bar (or in its menu) and Add to Tool Chest to keep it with its colour, line and fill, like a blue revision cloud. The Tool Chest now sits after Measure.",
+      "Form fields move like markups: with Markup open, drag a field to move it, drag a corner to resize it, nudge it with the arrow keys (Shift for bigger steps), press Delete to remove it, or double-click for its properties. Close Markup to fill the form in.",
       "Visual search (Tools): box a symbol and find every copy on this page or the whole set, including turned copies. Matches become count markers (totalled in Takeoff, optionally under an item) or boxes to review.",
       "Spaces (Measure menu): outline a room, or right-click an area and Make a space. Measurements inside are totalled by room with By space in the Takeoff tab, and in a By space sheet in the Excel export.",
       "Legends (Comment menu): a key of the markups on a sheet, with a sample of each, counts and totals. It updates itself as you mark up.",
