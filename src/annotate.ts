@@ -42,7 +42,8 @@ export interface AnnotatorHost {
   author(): string;
   onChange(): void;
   onToolChange(tool: ToolId, style: Style): void;
-  onSelect(a: AnnotData | null): void;
+  /** The primary selected markup, and how many are selected in all. */
+  onSelect(a: AnnotData | null, count?: number): void;
 }
 
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
@@ -113,6 +114,8 @@ export class Annotator {
   private annots = new Map<number, AnnotData[]>();
   private layers = new Map<number, HTMLElement>();
   private selected: { page: number; id: number } | null = null;
+  /** Other selected markups besides `selected` (multi-select), as "page:id". */
+  private extra = new Set<string>();
   private gesture: Gesture | null = null;
   private poly: { page: number; pts: Pt[]; svg: SVGSVGElement } | null = null;
   private lastPolyDown: { t: number; x: number; y: number } | null = null;
@@ -137,6 +140,69 @@ export class Annotator {
     return this.annots.get(this.selected.page)?.find((a) => a.id === this.selected!.id) ?? null;
   }
 
+  /** Every selected markup (the primary one last). */
+  get selectedItems(): { page: number; id: number }[] {
+    const out = [...this.extra].map((k) => {
+      const [page, id] = k.split(":").map(Number);
+      return { page, id };
+    });
+    if (this.selected) out.push(this.selected);
+    return out;
+  }
+
+  get selections(): AnnotData[] {
+    return this.selectedItems.map((t) => this.annots.get(t.page)?.find((a) => a.id === t.id)).filter((a): a is AnnotData => !!a);
+  }
+
+  isSelected(page: number, id: number): boolean {
+    return (this.selected?.page === page && this.selected.id === id) || this.extra.has(`${page}:${id}`);
+  }
+
+  /** Add a markup to the selection, or take it out (Shift/Ctrl-click). */
+  toggle(target: { page: number; id: number }): void {
+    const key = `${target.page}:${target.id}`;
+    const pages = new Set([target.page, ...this.selectedItems.map((t) => t.page)]);
+    if (this.isSelected(target.page, target.id)) {
+      if (this.extra.delete(key)) {
+        /* removed an extra one */
+      } else {
+        const next = [...this.extra].pop();
+        if (next) {
+          this.extra.delete(next);
+          const [page, id] = next.split(":").map(Number);
+          this.selected = { page, id };
+        } else this.selected = null;
+      }
+    } else {
+      if (this.selected) this.extra.add(`${this.selected.page}:${this.selected.id}`);
+      this.selected = target;
+    }
+    for (const p of pages) this.renderBoxes(p);
+    this.host.onSelect(this.selection, this.selectedItems.length);
+  }
+
+  /** Select several markups at once (box selection, Select all). */
+  selectMany(items: { page: number; id: number }[], add = false): void {
+    const pages = new Set([...items.map((t) => t.page), ...this.selectedItems.map((t) => t.page)]);
+    const all = add ? [...this.selectedItems, ...items.filter((t) => !this.isSelected(t.page, t.id))] : items;
+    this.extra = new Set(all.slice(0, -1).map((t) => `${t.page}:${t.id}`));
+    this.selected = all[all.length - 1] ?? null;
+    for (const p of pages) this.renderBoxes(p);
+    this.host.onSelect(this.selection, this.selectedItems.length);
+  }
+
+  /** Select every markup on a page. */
+  selectAllOnPage(page: number): void {
+    this.selectMany((this.annots.get(page) ?? []).filter((a) => a.replyTo === null && a.editable).map((a) => ({ page, id: a.id })));
+  }
+
+  /** Move the selected markups by an offset in points (arrow keys). */
+  async nudge(dx: number, dy: number): Promise<void> {
+    const items = this.selectedItems;
+    if (!items.length) return;
+    await this.host.edit(items.length === 1 ? { op: "annot-update", ...items[0], spec: {}, move: { dx, dy } } : { op: "annot-update-many", items: items.map((t) => ({ ...t, spec: {}, move: { dx, dy } })) });
+  }
+
   /** The signature image waiting to be placed by the Sign tools. */
   private pendingSignature: ArrayBuffer | null = null;
 
@@ -156,18 +222,23 @@ export class Annotator {
 
   /** Change the style of the current tool, and of the selected markup if any. */
   async setStyle(patch: Partial<Style>): Promise<void> {
-    const sel = this.selection;
-    if (sel && this.tool === "select") {
-      const spec: Partial<AnnotSpec> = {};
-      if (patch.color) {
-        if (sel.type === "FreeText") spec.textColor = patch.color;
-        else spec.color = patch.color;
-      }
-      if (patch.fill !== undefined) spec.interior = patch.fill;
-      if (patch.opacity !== undefined) spec.opacity = patch.opacity;
-      if (patch.width !== undefined) spec.borderWidth = patch.width;
-      if (patch.fontSize !== undefined) spec.fontSize = patch.fontSize;
-      if (Object.keys(spec).length) await this.host.edit({ op: "annot-update", page: sel.page, id: sel.id, spec });
+    const sels = this.selections;
+    if (sels.length && this.tool === "select") {
+      const specFor = (sel: AnnotData) => {
+        const spec: Partial<AnnotSpec> = {};
+        if (patch.color) {
+          if (sel.type === "FreeText") spec.textColor = patch.color;
+          else spec.color = patch.color;
+        }
+        if (patch.fill !== undefined) spec.interior = patch.fill;
+        if (patch.opacity !== undefined) spec.opacity = patch.opacity;
+        if (patch.width !== undefined) spec.borderWidth = patch.width;
+        if (patch.fontSize !== undefined && sel.type === "FreeText") spec.fontSize = patch.fontSize;
+        return spec;
+      };
+      const items = sels.map((a) => ({ page: a.page, id: a.id, spec: specFor(a) })).filter((it) => Object.keys(it.spec).length);
+      if (items.length === 1) await this.host.edit({ op: "annot-update", ...items[0] });
+      else if (items.length) await this.host.edit({ op: "annot-update-many", items });
       return;
     }
     Object.assign(this.styles[this.tool], patch);
@@ -191,8 +262,13 @@ export class Annotator {
   async reload(pages?: number[]): Promise<void> {
     const list = pages ?? [...this.layers.keys()];
     await Promise.all(list.filter((p) => this.layers.has(p)).map((p) => this.load(p)));
+    for (const k of [...this.extra]) {
+      const [page, id] = k.split(":").map(Number);
+      const list = this.annots.get(page);
+      if (list && !list.some((a) => a.id === id)) this.extra.delete(k);
+    }
     if (this.selected && !this.selection) this.select(null);
-    else this.host.onSelect(this.selection);
+    else this.host.onSelect(this.selection, this.selectedItems.length);
   }
 
   reset(): void {
@@ -232,9 +308,9 @@ export class Annotator {
       box.style.width = `${a.rect.width + pad * 2}px`;
       box.style.height = `${a.rect.height + pad * 2}px`;
       box.title = [a.author, a.contents].filter(Boolean).join(": ") || typeName(a.type);
-      if (this.selected?.page === page && this.selected.id === a.id) {
+      if (this.isSelected(page, a.id)) {
         box.classList.add("selected");
-        if (RECT_TYPES.has(a.type)) {
+        if (RECT_TYPES.has(a.type) && !this.extra.size) {
           for (const corner of ["nw", "ne", "sw", "se"]) {
             const h = document.createElement("span");
             h.className = `annot-handle ${corner}`;
@@ -249,11 +325,12 @@ export class Annotator {
   }
 
   select(target: { page: number; id: number } | null): void {
-    const prev = this.selected?.page;
+    const pages = new Set(this.selectedItems.map((t) => t.page));
+    this.extra.clear();
     this.selected = target;
-    if (prev !== undefined) this.renderBoxes(prev);
-    if (target && target.page !== prev) this.renderBoxes(target.page);
-    this.host.onSelect(this.selection);
+    if (target) pages.add(target.page);
+    for (const p of pages) this.renderBoxes(p);
+    this.host.onSelect(this.selection, target ? 1 : 0);
   }
 
   /** Select a markup that may be on a page not yet on screen. */
@@ -268,7 +345,7 @@ export class Annotator {
     }
     this.selected = { page, id };
     this.renderBoxes(page);
-    this.host.onSelect(this.selection);
+    this.host.onSelect(this.selection, 1);
   }
 
   /** Highlight, underline, strike out or redact the text between two points (from the right-click menu). */
@@ -321,10 +398,10 @@ export class Annotator {
   }
 
   async deleteSelected(): Promise<void> {
-    const sel = this.selected;
-    if (!sel) return;
+    const items = this.selectedItems;
+    if (!items.length) return;
     this.select(null);
-    await this.host.edit({ op: "annot-delete", items: [sel] });
+    await this.host.edit({ op: "annot-delete", items });
   }
 
   async editContents(a: AnnotData): Promise<void> {
@@ -344,14 +421,31 @@ export class Annotator {
     if (this.tool === "select") {
       const box = target.closest<HTMLElement>(".annot-box");
       if (!box) {
-        if (this.selected) this.select(null);
+        // On page text: leave it to the browser's text selection. Elsewhere: drag a box to select markups.
+        const onText = !!target.closest(".text-layer span");
+        const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
+        if (!e.shiftKey && !e.ctrlKey && !e.metaKey && this.selected) this.select(null);
+        if (onText || !hit) return;
+        e.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        this.track(e, hit.page, "lasso");
         return;
       }
       e.preventDefault();
       const page = Number(box.dataset.page);
       const id = Number(box.dataset.id);
-      if (this.selected?.id !== id || this.selected.page !== page) this.select({ page, id });
-      const corner = target.dataset.corner;
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        this.toggle({ page, id });
+        return;
+      }
+      // Dragging one of several selected markups moves them all.
+      if (!this.isSelected(page, id)) this.select({ page, id });
+      else if (this.selected?.id !== id || this.selected.page !== page) {
+        this.extra.delete(`${page}:${id}`);
+        if (this.selected) this.extra.add(`${this.selected.page}:${this.selected.id}`);
+        this.selected = { page, id };
+      }
+      const corner = this.extra.size ? undefined : target.dataset.corner;
       const selBox = this.pagesEl.querySelector<HTMLElement>(`.annot-box[data-id="${id}"][data-page="${page}"]`)!;
       this.track(e, page, corner ? "resize" : "move", selBox, corner);
       return;
@@ -391,7 +485,7 @@ export class Annotator {
   }
 
   /** Follow a drag on one page: drawing a new markup, moving or resizing one. */
-  private track(e: PointerEvent, page: number, mode: "draw" | "move" | "resize", box?: HTMLElement, corner?: string): void {
+  private track(e: PointerEvent, page: number, mode: Gesture["mode"], box?: HTMLElement, corner?: string): void {
     const layer = this.viewer.pageLayer(page);
     if (!layer) return;
     const start = this.viewer.pointOnPage(page, e.clientX, e.clientY);
@@ -402,7 +496,7 @@ export class Annotator {
     svg.style.width = `${size.width}px`;
     svg.style.height = `${size.height}px`;
     layer.append(svg);
-    const g: Gesture = { page, mode, start: [start.x, start.y], points: [[start.x, start.y]], pressures: [e.pointerType === "pen" ? e.pressure : -1], svg, box, corner, quads: [], pending: false };
+    const g: Gesture = { page, mode, start: [start.x, start.y], points: [[start.x, start.y]], pressures: [e.pointerType === "pen" ? e.pressure : -1], svg, box, corner, quads: [], pending: false, additive: e.shiftKey || e.ctrlKey || e.metaKey };
     this.gesture = g;
     this.pagesEl.setPointerCapture(e.pointerId);
 
@@ -445,7 +539,13 @@ export class Annotator {
     const color = css(st.color);
     const w = Math.max(st.width, 0.75);
     if (g.mode === "move" && g.box) {
-      g.box.style.transform = `translate(${ex - sx}px, ${ey - sy}px)`;
+      const t = `translate(${ex - sx}px, ${ey - sy}px)`;
+      if (this.extra.size) for (const b of this.pagesEl.querySelectorAll<HTMLElement>(".annot-box.selected")) b.style.transform = t;
+      else g.box.style.transform = t;
+      return;
+    }
+    if (g.mode === "lasso") {
+      g.svg.innerHTML = rectEl(sx, sy, ex, ey, `fill="#2f6fdb" fill-opacity="0.08" stroke="#2f6fdb" stroke-width="0.75" stroke-dasharray="3 2"`);
       return;
     }
     if (g.mode === "resize" && g.box) {
@@ -525,9 +625,21 @@ export class Annotator {
     const [ex, ey] = g.points[g.points.length - 1];
     const moved = Math.hypot(ex - sx, ey - sy) > 2;
     const sel = this.selection;
+    if (g.mode === "lasso") {
+      if (!moved) return;
+      const x0 = Math.min(sx, ex), x1 = Math.max(sx, ex), y0 = Math.min(sy, ey), y1 = Math.max(sy, ey);
+      const hits = (this.annots.get(g.page) ?? [])
+        .filter((a) => a.replyTo === null && a.editable)
+        .filter((a) => a.rect.x < x1 && a.rect.x + a.rect.width > x0 && a.rect.y < y1 && a.rect.y + a.rect.height > y0)
+        .map((a) => ({ page: g.page, id: a.id }));
+      this.selectMany(hits, g.additive);
+      return;
+    }
     if (g.mode === "move") {
-      if (moved && sel) await this.host.edit({ op: "annot-update", page: g.page, id: sel.id, spec: {}, move: { dx: ex - sx, dy: ey - sy } });
-      else if (g.box) g.box.style.transform = "";
+      const items = this.selectedItems;
+      if (moved && items.length > 1) await this.host.edit({ op: "annot-update-many", items: items.map((t) => ({ ...t, spec: {}, move: { dx: ex - sx, dy: ey - sy } })) });
+      else if (moved && sel) await this.host.edit({ op: "annot-update", page: g.page, id: sel.id, spec: {}, move: { dx: ex - sx, dy: ey - sy } });
+      else for (const b of this.pagesEl.querySelectorAll<HTMLElement>(".annot-box.selected")) b.style.transform = "";
       return;
     }
     if (g.mode === "resize") {
@@ -824,13 +936,22 @@ export class Annotator {
       e.preventDefault();
       e.stopPropagation();
       void this.deleteSelected();
+    } else if (e.key.startsWith("Arrow") && this.selected && this.tool === "select" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      const step = e.shiftKey ? 10 : 1;
+      void this.nudge(e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0, e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && document.body.classList.contains("marking") && this.tool === "select") {
+      e.preventDefault();
+      e.stopPropagation();
+      this.selectAllOnPage(this.viewer.currentPage);
     }
   }
 }
 
 interface Gesture {
   page: number;
-  mode: "draw" | "move" | "resize";
+  mode: "draw" | "move" | "resize" | "lasso";
   start: Pt;
   points: Pt[];
   /** Pen pressure per point (0–1), when a pen reports it. */
@@ -840,6 +961,8 @@ interface Gesture {
   corner?: string;
   quads: number[][];
   pending: boolean;
+  /** Box selection adds to what's already selected (Shift/Ctrl held). */
+  additive?: boolean;
 }
 
 // ---- Helpers ------------------------------------------------------------------

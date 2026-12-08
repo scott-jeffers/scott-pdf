@@ -117,9 +117,10 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   author: authorName,
   onChange: () => comments.refresh(),
   onToolChange: (tool, style) => showToolState(tool, style),
-  onSelect: (a) => {
-    if (a) showStyle({ color: (a.type === "FreeText" ? a.textColor : a.color) ?? [0, 0, 0], fill: a.interior, opacity: a.opacity, width: a.borderWidth, fontSize: a.fontSize ?? 12, stamp: "" }, a.type);
+  onSelect: (a, count = a ? 1 : 0) => {
+    if (a) showStyle({ color: (a.type === "FreeText" ? a.textColor : a.color) ?? [0, 0, 0], fill: a.interior, opacity: a.opacity, width: a.borderWidth, fontSize: a.fontSize ?? 12, stamp: "" }, count > 1 ? "rect" : a.type);
     else showToolState(annotator.tool, annotator.style);
+    if (count > 1) $("markup-hint").textContent = `${count} markups selected · drag to move them · arrow keys nudge · Del deletes · colours and styles apply to all`;
   },
 });
 
@@ -240,6 +241,18 @@ function annotMenu(a: AnnotData): MenuEntry[] {
   ];
 }
 
+function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
+  const n = items.length;
+  const pages = [...new Set(items.map((t) => t.page))];
+  return [
+    { label: "Bring to front", run: () => edit({ op: "annot-order-many", items, to: "front" }).then(() => annotator.reload(pages)) },
+    { label: "Send to back", run: () => edit({ op: "annot-order-many", items, to: "back" }).then(() => annotator.reload(pages)) },
+    { label: "Select all on this page", hint: "Ctrl+A", run: () => annotator.selectAllOnPage(items[items.length - 1].page) },
+    "-",
+    { label: `Delete ${n} markups`, hint: "Del", danger: true, run: () => annotator.deleteSelected() },
+  ];
+}
+
 function fieldMenu(f: WidgetData): MenuEntry[] {
   const fillable = f.kind !== "signature" && f.kind !== "button";
   return [
@@ -316,7 +329,9 @@ installContextMenu(
     if (box) {
       const page = Number(box.dataset.page);
       const id = Number(box.dataset.id);
-      annotator.select({ page, id });
+      if (!annotator.isSelected(page, id)) annotator.select({ page, id });
+      const items = annotator.selectedItems;
+      if (items.length > 1) return multiMenu(items);
       const a = annotator.selection;
       return a ? annotMenu(a) : null;
     }
@@ -506,7 +521,7 @@ const comments: CommentsPanel = new CommentsPanel(engine, $("comments"), {
 
 const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   snapshot: "Drag a box around what you want to copy as a picture",
-  select: "Click a markup to select it · drag to move · double-click to edit · Del to delete · right-click a form field for its properties",
+  select: "Click a markup to select it · Shift-click or drag a box around several · drag to move · double-click to edit · Del to delete",
   redact: "Drag across text or draw a box · then Tools → Apply redactions",
   sign: "Click or drag where your signature goes",
   initials: "Click or drag where your initials go",

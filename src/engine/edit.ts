@@ -236,6 +236,15 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       updateAnnot(doc, op.page, op.id, op.spec, op.move);
       return op.move ? "Move markup" : "Edit markup";
     }
+    case "annot-update-many": {
+      for (const it of op.items) updateAnnot(doc, it.page, it.id, it.spec, it.move);
+      const n = op.items.length;
+      return op.items.every((it) => it.move) ? `Move ${n} markups` : `Edit ${n} markups`;
+    }
+    case "annot-order-many": {
+      for (const it of op.items) reorderAnnot(doc, it.page, it.id, op.to);
+      return op.to === "front" ? "Bring markups to front" : "Send markups to back";
+    }
     case "annot-order": {
       reorderAnnot(doc, op.page, op.id, op.to);
       return op.to === "front" ? "Bring markup to front" : "Send markup to back";

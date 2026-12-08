@@ -208,7 +208,11 @@ export function deleteAnnots(doc: mupdf.PDFDocument, items: { page: number; id: 
       const irt = a.getObject().get("IRT");
       if (irt.isIndirect() && doomed.has(irt.asIndirect())) doomed.add(annotId(a));
     }
-    for (const a of annots) if (doomed.has(annotId(a))) page.deleteAnnotation(a);
+    // Look each one up afresh: deleting shifts MuPDF's list of annotations.
+    for (const id of doomed) {
+      const a = page.getAnnotations().find((x) => annotId(x) === id);
+      if (a) page.deleteAnnotation(a);
+    }
     page.update();
     page.destroy();
   }
