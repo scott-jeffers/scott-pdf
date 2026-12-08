@@ -80,6 +80,8 @@ export interface DocumentInfo {
   pages: PageSize[];
   /** Measurement scale per page (null = not calibrated). */
   scales: (PageScale | null)[];
+  /** Page labels (sheet numbers and names), or null when the document has none. */
+  labels: string[] | null;
   /** Viewports on each page (empty when none). */
   viewports: Viewport[][];
   title: string | null;
@@ -351,6 +353,10 @@ export type EditOp =
   | { op: "set-scale"; pages: number[]; scale: PageScale | null }
   /** Add a viewport, or change or remove one (by its index on the page). */
   | { op: "viewport-add"; page: number; viewport: Viewport }
+  /** Label pages (sheet number and name); null or "" leaves a plain page number. */
+  | { op: "page-labels"; labels: (string | null)[] }
+  /** Link every mention of a sheet number to that sheet. */
+  | { op: "link-sheets"; sheets: { page: number; number: string }[] }
   | { op: "viewport-update"; page: number; index: number; viewport: Viewport }
   | { op: "viewport-delete"; page: number; index: number }
   /** A measurement's label: {value} stands for the calculated value. */
@@ -653,6 +659,7 @@ export interface EngineCalls {
   "export-images": { args: { pages: number[]; dpi: number; format: "png" | "jpeg"; quality: number; gray?: boolean }; result: ArrayBuffer[] };
   annots: { args: { page: number }; result: AnnotData[] };
   "all-annots": { args: Record<string, never>; result: AnnotData[] };
+  "detect-sheets": { args: Record<string, never>; result: { number: string | null; title: string | null }[] };
   "text-quads": { args: { page: number; from: Pt; to: Pt }; result: number[][] };
   "export-annots": { args: Record<string, never>; result: XfdfAnnot[] };
   widgets: { args: { page: number }; result: WidgetData[] };

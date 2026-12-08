@@ -27,6 +27,7 @@ import { pageGeometry } from "./geometry";
 import { hasSignatures, listSignatures, prepareSignature } from "./signatures";
 import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./reports";
 import { openPdf } from "./edit";
+import { detectSheets, readLabels as readLabelsOf } from "./sheets";
 import { getAttachment, imagePng, listAttachments, listImages, listLayers } from "./extras";
 import { pageStructure, reflowToPdf, searchPage, searchRegex, textAt } from "./convert";
 import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, readViewports, saveOptionString, type EncryptionState } from "./edit";
@@ -140,6 +141,7 @@ function describe(d: mupdf.PDFDocument): DocumentInfo {
     pages,
     scales,
     viewports,
+    labels: readLabelsOf(d),
     title: metadata.title || null,
     author: metadata.author || null,
     metadata,
@@ -618,6 +620,7 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   "export-images": exportImages,
   "print-prepare": printPrepare,
   annots: ({ page }) => readAnnots(requireDoc(), page),
+  "detect-sheets": () => detectSheets(requireDoc()),
   "all-annots": () => {
     const d = requireDoc();
     const n = d.countPages();

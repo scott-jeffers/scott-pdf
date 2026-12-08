@@ -4,6 +4,7 @@
 import * as mupdf from "mupdf";
 import { now } from "./clock";
 import type { EditOp, Metadata, PageScale, Permission, Viewport, Pt, SaveOptions, StampSpec } from "./protocol";
+import { customLabels as readLabels, linkSheets, writeLabels } from "./sheets";
 import { DEFAULT_SCALE, measureOf, scaleAt, type MeasureExtras, type MeasureKind } from "./measurefmt";
 import { addAnnot, cutoutsOf, deleteAnnots, finishAppearance, reorderAnnot, importAnnot, rotateAnnots, setCutouts, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
@@ -235,6 +236,13 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       }
       refreshMeasurements(doc, op.pages);
       return op.scale ? "Set scale" : "Remove scale";
+    case "page-labels":
+      writeLabels(doc, op.labels);
+      return "Name sheets";
+    case "link-sheets":
+      lastCount = linkSheets(doc, op.sheets);
+      if (!lastCount) throw new Error("No references to other sheets were found to link.");
+      return "Link sheets";
     case "viewport-add":
     case "viewport-update":
     case "viewport-delete": {
@@ -383,20 +391,28 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
     }
     case "rearrange": {
       if (!op.order.length) throw new Error("A document needs at least one page.");
+      const labels = readLabels(doc);
       rearrange(doc, op.order);
+      // Sheet labels follow their pages.
+      if (labels) writeLabels(doc, op.order.map((i) => labels[i] ?? null));
       return op.label;
     }
     case "insert-blank": {
+      const labels = readLabels(doc);
+      if (labels) labels.splice(op.at, 0, ...Array<string | null>(op.count).fill(null));
       for (let k = 0; k < op.count; k++) {
         const obj = doc.addPage([0, 0, op.width, op.height], 0, {}, "");
         doc.insertPage(op.at + k, obj);
       }
+      if (labels) writeLabels(doc, labels);
       return op.count > 1 ? "Insert blank pages" : "Insert blank page";
     }
     case "insert-file": {
       const src = op.kind === "image" ? imagesToPdf([op.data]) : openPdf(op.data, op.password);
       const map = doc.newGraftMap();
       const n = src.countPages();
+      const labels = readLabels(doc);
+      const srcLabels = op.kind === "image" ? null : readLabels(src);
       for (let i = 0; i < n; i++) map.graftPage(op.at + i, src, i);
       // Bring the new pages' comments, markup, links and form fields too.
       const pageMap = new Map(Array.from({ length: n }, (_, i) => [i, op.at + i] as [number, number]));
@@ -404,6 +420,11 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       for (let i = 0; i < n; i++) roots.push(...copyPageAnnots(map, src, i, doc, op.at + i, pageMap));
       addFields(doc, roots, src, map);
       src.destroy();
+      if (labels || srcLabels) {
+        const all: (string | null)[] = labels ?? Array<string | null>(doc.countPages() - n).fill(null);
+        all.splice(op.at, 0, ...Array.from({ length: n }, (_, i) => srcLabels?.[i] ?? null));
+        writeLabels(doc, all);
+      }
       return "Insert pages";
     }
     case "crop": {

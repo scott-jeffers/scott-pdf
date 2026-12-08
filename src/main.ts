@@ -1649,6 +1649,8 @@ launchQueue?.setConsumer(async (params) => {
 
 function updatePageControls(page: number, count: number): void {
   if (document.activeElement !== pageInput) pageInput.value = String(page + 1);
+  const label = state.info?.labels?.[page];
+  pageInput.title = label && label !== String(page + 1) ? `Sheet ${label} · type a page or sheet number` : "Type a page number";
   pageInput.style.width = `${Math.max(2, String(count).length) + 1}ch`;
   $("page-count").textContent = `/ ${count}`;
   $<HTMLButtonElement>("prev-page").disabled = page <= 0;
@@ -1670,8 +1672,17 @@ function updateZoomControls(zoom: number, mode: ZoomMode): void {
 }
 
 pageInput.addEventListener("change", () => {
-  const n = parseInt(pageInput.value, 10);
+  const text = pageInput.value.trim();
+  const n = /^\d+$/.test(text) ? parseInt(text, 10) : NaN;
   if (Number.isFinite(n)) viewer.goTo(n - 1);
+  else if (text && state.info?.labels) {
+    // A sheet number or name: A-201, a201, "floor plan"…
+    const want = text.toLowerCase().replace(/[\s-]/g, "");
+    const flat = state.info.labels.map((l) => l.toLowerCase().replace(/[\s-]/g, ""));
+    const i = flat.findIndex((l) => l.startsWith(want)) >= 0 ? flat.findIndex((l) => l.startsWith(want)) : flat.findIndex((l) => l.includes(want));
+    if (i >= 0) viewer.goTo(i);
+    else toast(`No sheet matches “${text}”.`);
+  }
   pageInput.value = String(viewer.currentPage + 1);
 });
 pageInput.addEventListener("focus", () => pageInput.select());

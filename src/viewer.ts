@@ -271,8 +271,18 @@ export class Viewer {
   /** Replace document info without rebuilding (same pages, same sizes). */
   update(info: DocumentInfo): void {
     this.info = info;
+    this.thumbs.forEach((t, i) => {
+      const l = t.el.querySelector(".thumb-label");
+      if (l) l.textContent = this.thumbText(i);
+    });
     this.els.outline.replaceChildren();
     this.buildOutline(info.outline);
+  }
+
+  /** A thumbnail's caption: its number, and its sheet label when it has one. */
+  private thumbText(i: number): string {
+    const l = this.info?.labels?.[i];
+    return l && l !== String(i + 1) ? `${i + 1} · ${l}` : String(i + 1);
   }
 
   // ---- Zoom ---------------------------------------------------------------
@@ -700,7 +710,7 @@ export class Viewer {
       frame.append(canvas);
       const label = document.createElement("span");
       label.className = "thumb-label";
-      label.textContent = String(i + 1);
+      label.textContent = this.thumbText(i);
       el.append(frame, label);
       el.addEventListener("click", () => this.goTo(i));
       frag.append(el);

@@ -574,6 +574,67 @@ export const TOOLS: Tool[] = [
   },
 
   {
+    id: "sheets",
+    label: "Sheets & links",
+    group: "Pages",
+    icon: '<rect x="4" y="3" width="13" height="17" rx="1.5"/><path d="M11 15h6M14 12v8"/><path d="M8 7h6M8 10h3"/><path d="M17 8l3 0v13H8v-1" stroke-opacity=".5"/>',
+    hint: "Name sheets from their title blocks and link sheet references",
+    async run(ctx) {
+      const info = ctx.info();
+      const n = info.pageCount;
+      const found = await ctx.busy("Reading title blocks…", () => ctx.engine.call("detect-sheets", {}));
+      // Start from labels already set, else what the title blocks say.
+      const current = (info.labels ?? []).map((l, i) => (l === String(i + 1) ? "" : l));
+      const rows = Array.from({ length: n }, (_, i) => {
+        const have = current[i] ?? "";
+        if (have) {
+          const [num, ...rest] = have.split(" - ");
+          return { number: num.trim(), title: rest.join(" - ").trim() };
+        }
+        return { number: found[i]?.number ?? "", title: found[i]?.title ?? "" };
+      });
+      const detected = found.filter((f) => f.number).length;
+      const v = await openForm({
+        title: "Sheets & links",
+        description:
+          (detected ? `Found sheet numbers on ${detected} of ${n} page${n === 1 ? "" : "s"}. ` : "No sheet numbers were found in title blocks; type them in. ") +
+          "Sheet names show under the page thumbnails, you can type a sheet number in the page box to jump to it, and Acrobat and Bluebeam show them too.",
+        fields: [
+          ...rows.map((r, i): Field => ({ kind: "row", fields: [
+            { kind: "text", key: `n${i}`, label: `Page ${i + 1}`, value: r.number, placeholder: "Sheet no." },
+            { kind: "text", key: `t${i}`, label: "Title", value: r.title, placeholder: "e.g. Floor plan" },
+          ] })),
+          { kind: "checkbox", key: "link", label: "Link references to other sheets (like A-201 or 3/A-501) to those sheets", value: true },
+        ],
+        submitLabel: "Save sheets",
+        validate: (vals) => {
+          const seen = new Map<string, number>();
+          for (let i = 0; i < n; i++) {
+            const num = String(vals[`n${i}`] ?? "").trim().toUpperCase();
+            if (!num) continue;
+            if (seen.has(num)) return `Pages ${seen.get(num)! + 1} and ${i + 1} both use sheet number ${num}.`;
+            seen.set(num, i);
+          }
+          return null;
+        },
+      });
+      if (!v) return;
+      const labels = Array.from({ length: n }, (_, i) => {
+        const num = String(v[`n${i}`] ?? "").trim();
+        const title = String(v[`t${i}`] ?? "").trim();
+        return num && title ? `${num} - ${title}` : num || title || null;
+      });
+      await ctx.edit({ op: "page-labels", labels });
+      if (v.link) {
+        const sheets = labels.map((_, i) => ({ page: i, number: String(v[`n${i}`] ?? "").trim() })).filter((s) => s.number);
+        if (sheets.length > 1) {
+          const r = (await ctx.edit({ op: "link-sheets", sheets })) as { count?: number } | null;
+          if (r?.count) ctx.toast(`Named ${sheets.length} sheets and linked ${r.count} reference${r.count === 1 ? "" : "s"} between them.`);
+        }
+      }
+    },
+  },
+  {
     id: "compare",
     label: "Compare with another version",
     group: "Pages",
