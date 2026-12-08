@@ -13,6 +13,7 @@ import { preparePrint, printRoute } from "./print";
 import { openForm, type FormValues } from "./dialog";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, OutlineInput, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
+import { groupTools } from "./toolgroups";
 import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme";
 import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength, measureText } from "./measure";
 import { Engine } from "./engine/client";
@@ -736,8 +737,12 @@ const fromHex = (h: string): [number, number, number] => {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
 
+// One button per tool family on the Markup bar (see toolgroups.ts).
+const showFamilyTool = groupTools($("markup-bar"), (tool) => annotator.setTool(tool as ToolId));
+
 function showToolState(tool: ToolId, style: Style): void {
   for (const b of document.querySelectorAll<HTMLElement>(".tool-btn")) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+  showFamilyTool(tool);
   $("markup-hint").textContent = TOOL_HINTS[tool] ?? "";
   showStyle(style, tool);
 }

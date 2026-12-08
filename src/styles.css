@@ -2990,3 +2990,130 @@ body.dragging .dropzone {
     display: none;
   }
 }
+
+/* ---- Markup bar: tool families ---------------------------------------------------- */
+.tool-family {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius);
+}
+.tool-family .family-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.family-main[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.family-more {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.family-more:hover,
+.family-more[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.family-more svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+}
+.tool-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 200px;
+  max-width: calc(100vw - 12px);
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--chrome);
+  box-shadow: 0 12px 36px rgba(28, 27, 26, 0.22);
+  display: grid;
+  gap: 1px;
+}
+.tool-menu[hidden] {
+  display: none;
+}
+.tool-menu .tool-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  text-align: left;
+}
+.tool-menu .tool-item svg {
+  flex: none;
+}
+.tool-menu .tool-item[aria-checked="true"],
+.tool-menu .tool-item[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.tool-menu .tool-action {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+  height: 36px;
+}
+.tool-name {
+  white-space: nowrap;
+  color: var(--ink);
+}
+.markup-bar .tool-name {
+  display: none;
+}
+.family-main {
+  position: relative;
+}
+@media (max-width: 720px) {
+  .tool-menu .tool-item {
+    height: 42px;
+  }
+  /* Phones: no ▾ buttons; a corner mark says there's more, and a second tap opens it. */
+  .family-more {
+    display: none;
+  }
+  .tool-family .family-main {
+    border-radius: var(--radius);
+  }
+  .family-main::after {
+    content: "";
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    border: 3px solid transparent;
+    border-right-color: currentColor;
+    border-bottom-color: currentColor;
+    opacity: 0.55;
+  }
+  /* The style controls wrap below the tools instead of scrolling out of sight. */
+  .markup-bar {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+    padding-right: 6px !important;
+    row-gap: 4px;
+  }
+  .markup-bar .style-controls {
+    flex-wrap: wrap;
+  }
+}

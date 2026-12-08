@@ -98,6 +98,26 @@ await signedPage.waitForSelector("dialog.tool-dialog[open] .form-note", { timeou
 const notes = await signedPage.$$eval("dialog.tool-dialog .form-note", (n) => n.map((x) => x.textContent));
 check(notes.length === 2 && notes.every((t) => t.includes("hasn't changed since it was signed")), "checks digital signatures");
 
+// Markup tools come in families: pick one from its menu and draw with it.
+const markPage = await browser.newPage(pageOptions);
+markPage.on("pageerror", (e) => errors.push(e.message));
+await markPage.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+await markPage.goto(base);
+await markPage.setInputFiles("#file-input", fixture("plan.pdf"));
+await markPage.waitForSelector(".page.rendered", { timeout: 30000 });
+await markPage.click("#markup-btn");
+const drawFamily = '.tool-family[data-family="draw"] .family-main';
+await markPage.click(drawFamily);
+await markPage.click(drawFamily); // a second click opens the family
+await markPage.click('.tool-menu:not([hidden]) [data-tool="rect"]');
+const box = await markPage.locator(".page").first().boundingBox();
+await markPage.mouse.move(box.x + 60, box.y + 60);
+await markPage.mouse.down();
+await markPage.mouse.move(box.x + 160, box.y + 120, { steps: 5 });
+await markPage.mouse.up();
+await markPage.waitForTimeout(800);
+check((await markPage.getAttribute("#undo-btn", "title")).includes("rectangle"), "draws with a tool from a family menu");
+
 // A PowerPoint file becomes one page per slide, with its text and chart drawn.
 const deckPage = await browser.newPage(pageOptions);
 deckPage.on("pageerror", (e) => errors.push(e.message));
