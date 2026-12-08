@@ -104,7 +104,8 @@ svg {
   background: var(--chrome);
   border-bottom: 1px solid var(--line);
   min-width: 0;
-  z-index: 3;
+  /* Above the workspace (and the Organize view), so the Tools menu shows over it. */
+  z-index: 10;
 }
 
 .group {

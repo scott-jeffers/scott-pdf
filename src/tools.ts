@@ -64,13 +64,15 @@ const FONTS: [StampSpec["font"], string][] = [
 ];
 
 function pagesField(ctx: ToolContext, label = "Pages"): Field {
+  // Pages selected in Organize are filled in; clear the box to use all pages.
   const sel = ctx.selection();
   return {
     kind: "text",
     key: "pages",
     label,
-    value: sel.length > 1 ? formatRanges(sel) : "",
+    value: sel.length ? formatRanges(sel) : "",
     placeholder: "All pages (or e.g. 1-3, 5, 8-)",
+    ...(sel.length ? { hint: "The pages selected in Organize. Clear the box to use all pages." } : {}),
   };
 }
 
@@ -1399,6 +1401,12 @@ export async function extractPages(ctx: ToolContext, pages: number[]): Promise<v
 }
 
 /** Fill the Tools menu. */
+/** Run a tool by its id (e.g. from the Organize right-click menu). */
+export async function runTool(id: string, ctx: ToolContext): Promise<void> {
+  const tool = TOOLS.find((t) => t.id === id);
+  if (tool && (!tool.available || tool.available(ctx))) await tool.run(ctx);
+}
+
 export function buildToolsMenu(menu: HTMLElement, ctx: ToolContext, onPick: (tool: Tool) => void): void {
   menu.replaceChildren();
   let group = "";

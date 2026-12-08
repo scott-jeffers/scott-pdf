@@ -18,7 +18,7 @@ import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
 import { Organizer } from "./organizer";
 import { Search } from "./search";
-import { buildToolsMenu, extractPages, type ToolContext } from "./tools";
+import { buildToolsMenu, extractPages, runTool, type ToolContext } from "./tools";
 import { baseName, download, fileKind, sniffKind } from "./util";
 import { rememberZoomMode, Viewer, type ZoomMode } from "./viewer";
 
@@ -336,6 +336,38 @@ function textMenu(s: NonNullable<ReturnType<typeof selectionOnPage>>, x: number,
   ];
 }
 
+/** Right-click on pages in Organize: acts on all selected pages. */
+function orgMenu(): MenuEntry[] {
+  const sel = organizer.selection;
+  const n = sel.length;
+  const total = state.info?.pageCount ?? 0;
+  const what = n > 1 ? `${n} pages` : "page";
+  const tool = (id: string) => () => runTool(id, toolContext);
+  return [
+    { label: "Rotate right", run: () => organizer.run("rotate-right") },
+    { label: "Rotate left", run: () => organizer.run("rotate-left") },
+    { label: n > 1 ? `Duplicate ${n} pages` : "Duplicate page", run: () => organizer.run("duplicate") },
+    "-",
+    { label: "Move to start", disabled: n === total, run: () => organizer.run("move-start") },
+    { label: "Move to end", disabled: n === total, run: () => organizer.run("move-end") },
+    ...(n > 1 ? [{ label: "Reverse order", run: () => organizer.run("reverse") }] : []),
+    "-",
+    { label: "Insert blank page after", run: () => organizer.run("insert-blank") },
+    { label: "Insert file after…", run: () => organizer.run("insert-file") },
+    { label: `Extract ${what}…`, run: () => organizer.run("extract") },
+    "-",
+    { label: "Crop…", run: tool("crop") },
+    { label: "Change page size…", run: tool("page-size") },
+    { label: "Page numbers…", run: tool("page-numbers") },
+    { label: "Watermark…", run: tool("watermark") },
+    { label: "Recognize text (OCR)…", run: tool("ocr") },
+    { label: "Split…", run: tool("split") },
+    "-",
+    { label: "Select all", hint: "Ctrl+A", run: () => organizer.select([...Array(total).keys()]) },
+    { label: n > 1 ? `Delete ${n} pages` : "Delete page", hint: "Del", danger: true, disabled: n === total, run: () => organizer.run("delete") },
+  ];
+}
+
 function thumbMenu(i: number): MenuEntry[] {
   const info = state.info;
   if (!info) return [];
@@ -377,6 +409,12 @@ installContextMenu(
     const layered = formLayer.targetOf(target);
     if (layered?.kind === "field") return fieldMenu(layered.field);
     if (layered?.kind === "link") return linkMenu(layered.link, layered.page, layered.index);
+    const card = target.closest<HTMLElement>(".org-card");
+    if (card) {
+      const i = Number(card.dataset.index);
+      if (!organizer.selection.includes(i)) organizer.select([i]);
+      return orgMenu();
+    }
     const thumb = target.closest<HTMLElement>("#thumbs .thumb");
     if (thumb) return thumbMenu(Number(thumb.dataset.index));
     const s = selectionOnPage();
@@ -391,7 +429,7 @@ installContextMenu(
     }
     return null;
   },
-  (target) => (target.closest(".thumb") ? "Page actions" : target.closest(".annot-box") ? "Markup actions" : "Actions"),
+  (target) => (target.closest(".thumb, .org-card") ? "Page actions" : target.closest(".annot-box") ? "Markup actions" : "Actions"),
 );
 
 // ---- Editing page text ------------------------------------------------------------

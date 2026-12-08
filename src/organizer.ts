@@ -185,7 +185,8 @@ export class Organizer {
 
   // ---- Actions --------------------------------------------------------------
 
-  private async run(action: string): Promise<void> {
+  /** Do an Organize action on the selected pages (also used by the right-click menu). */
+  async run(action: string): Promise<void> {
     const info = this.info;
     if (!info) return;
     const sel = this.selection;
@@ -233,6 +234,14 @@ export class Organizer {
       case "insert-file":
         this.actions.insertFiles(sel.length ? sel[sel.length - 1] + 1 : info.pageCount);
         break;
+      case "move-start":
+      case "move-end": {
+        const rest = all.filter((i) => !this.selected.has(i));
+        const order = action === "move-start" ? [...sel, ...rest] : [...rest, ...sel];
+        await this.actions.edit({ op: "rearrange", order, label: sel.length > 1 ? "Move pages" : "Move page" });
+        this.select(action === "move-start" ? sel.map((_, k) => k) : sel.map((_, k) => rest.length + k));
+        break;
+      }
       case "reverse": {
         const target = sel.length > 1 ? sel : all;
         const reversed = [...target].reverse();
