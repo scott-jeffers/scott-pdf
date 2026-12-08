@@ -886,6 +886,7 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "edit-text": "Click a line of text to change it · Enter to save · Esc to cancel",
   "add-text": "Click where the new text goes · it becomes part of the page, not a comment",
   highlight: "Drag across text · drag a box on scans",
+  highlighter: "Drag over anything, like a marker pen · hold Shift for a straight stroke",
   underline: "Drag across text",
   strikeout: "Drag across text",
   squiggly: "Drag across text",
@@ -1013,7 +1014,7 @@ $("style-family").addEventListener("change", (e) => {
 function showStyle(style: Style, kind: string): void {
   const k = kind.toLowerCase();
   const shapes = ["rect", "ellipse", "polygon", "cloud", "square", "circle"];
-  const stroked = [...shapes, "line", "arrow", "polyline", "ink"];
+  const stroked = [...shapes, "line", "arrow", "polyline", "ink", "highlighter"];
   const visible: Record<string, boolean> = {
     width: stroked.includes(k),
     fill: shapes.includes(k),

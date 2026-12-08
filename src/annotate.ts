@@ -11,7 +11,7 @@ import type { MeasureKind } from "./engine/measurefmt";
 
 export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
-  | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
+  | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "highlighter" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig" | "field-button"
   | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "m-fill" | "m-space" | "legend" | "chest" | "vsearch" | "seal" | "edit-text" | "add-text"
   | "callout" | "link" | "edit-image" | "field-date" | "field-list" | "snapshot";
@@ -129,6 +129,7 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
   return {
     select: s({}),
     highlight: s({ color: [1, 0.85, 0.1] }),
+    highlighter: s({ color: [1, 0.85, 0.1], width: 12, opacity: 1 }),
     underline: s({ color: [0.1, 0.45, 0.9] }),
     strikeout: s({ color: [0.86, 0.15, 0.15] }),
     squiggly: s({ color: [0.1, 0.6, 0.3] }),
@@ -918,6 +919,11 @@ export class Annotator {
       return;
     }
     switch (this.tool) {
+      case "highlighter": {
+        const pts = g.additive ? [g.start, [ex, ey] as Pt] : g.points;
+        g.svg.innerHTML = `<polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="butt" stroke-linejoin="round" stroke-opacity="${st.opacity}" style="mix-blend-mode:multiply"/>`;
+        break;
+      }
       case "ink":
         g.svg.innerHTML = `<polyline points="${g.points.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${st.opacity}"/>`;
         break;
@@ -1141,6 +1147,13 @@ export class Annotator {
           const outline = strokeOutline(g.points, g.pressures.map((p) => (p < 0 ? 0.5 : p)), st.width);
           await this.create(g.page, { type: "Polygon", vertices: outline, color: st.color, interior: st.color, borderWidth: 0, opacity: st.opacity });
         } else await this.create(g.page, { type: "Ink", ink: [simplify(g.points, 0.4)], color: st.color, borderWidth: st.width, opacity: st.opacity });
+        break;
+      }
+      case "highlighter": {
+        // A marker stroke: wide, flat ends, multiplied over the page so text stays readable.
+        const pts = g.additive ? [g.start, [ex, ey] as Pt] : simplify(g.points, 0.6);
+        if (pts.length < 2 || Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]) < 2) break;
+        await this.create(g.page, { type: "Ink", ink: [pts], color: st.color, borderWidth: st.width, opacity: st.opacity, multiply: true });
         break;
       }
       case "line":

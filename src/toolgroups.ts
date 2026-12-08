@@ -13,7 +13,7 @@ export interface Family {
 
 export const FAMILIES: Family[] = [
   { id: "edit", label: "Edit page", tools: ["edit-text", "add-text", "edit-image", "snapshot", "redact"] },
-  { id: "textmark", label: "Highlight", tools: ["highlight", "underline", "strikeout", "squiggly"] },
+  { id: "textmark", label: "Highlight", tools: ["highlighter", "highlight", "underline", "strikeout", "squiggly"] },
   { id: "comment", label: "Comment", tools: ["note", "text", "callout", "link", "legend"] },
   { id: "draw", label: "Draw", tools: ["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "ink"] },
   { id: "stamp", label: "Stamp & sign", tools: ["stamp", "sign", "initials", "seal"] },
@@ -50,6 +50,15 @@ export function groupTools(bar: HTMLElement, pick: (tool: string) => void): (too
     last = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, string>;
   } catch {
     last = {};
+  }
+  // The freehand Highlighter is now the family's main tool (text highlight is still in its menu).
+  try {
+    if (!localStorage.getItem("scottpdf.highlighterFirst")) {
+      if (last.textmark === "highlight") delete last.textmark;
+      localStorage.setItem("scottpdf.highlighterFirst", "1");
+    }
+  } catch {
+    /* storage unavailable */
   }
   const save = () => {
     try {

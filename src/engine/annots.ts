@@ -147,6 +147,10 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
   if (spec.replyTo !== undefined && spec.replyTo !== null) {
     a.getObject().put("IRT", doc.newIndirect(spec.replyTo));
   }
+  if (spec.multiply !== undefined) {
+    if (spec.multiply) a.getObject().put("SPDFMultiply", true);
+    else a.getObject().delete("SPDFMultiply");
+  }
   if (spec.hatch !== undefined) {
     if (spec.hatch) a.getObject().put("SPDFHatch", doc.newName(spec.hatch));
     else a.getObject().delete("SPDFHatch");
@@ -171,6 +175,37 @@ export function finishAppearance(doc: mupdf.PDFDocument, page: mupdf.PDFPage, a:
   if (stampTurn(a)) applyStampTurn(page, a);
   else if (a.getObject().get("SPDFCutouts").isArray()) applyCutouts(doc, page, a);
   if (a.getObject().get("SPDFHatch").isName()) applyHatch(doc, page, a);
+  if (a.getObject().get("SPDFMultiply").isBoolean()) applyMultiply(doc, a);
+}
+
+/** Make a markup's appearance multiply with the page (how a highlighter looks). */
+function applyMultiply(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation): void {
+  const ap = a.getObject().get("AP").get("N");
+  if (!ap.isStream()) return;
+  let res = ap.get("Resources");
+  if (!res.isDictionary()) {
+    ap.put("Resources", doc.newDictionary());
+    res = ap.get("Resources");
+  }
+  let ext = res.get("ExtGState");
+  if (!ext.isDictionary()) {
+    res.put("ExtGState", doc.newDictionary());
+    ext = res.get("ExtGState");
+  }
+  let any = false;
+  ext.forEach((gs) => {
+    const d = gs.resolve();
+    if (d.isDictionary()) {
+      d.put("BM", doc.newName("Multiply"));
+      any = true;
+    }
+  });
+  if (any) return;
+  const gs = doc.newDictionary();
+  gs.put("Type", doc.newName("ExtGState"));
+  gs.put("BM", doc.newName("Multiply"));
+  ext.put("SPDFMul", gs);
+  ap.writeStream("/SPDFMul gs\n" + ap.readStream().asString());
 }
 
 /** Draw a hatch pattern inside a closed shape, on top of what MuPDF drew. */

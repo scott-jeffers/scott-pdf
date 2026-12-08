@@ -188,6 +188,8 @@ export interface AnnotSpec {
   kindLabel?: string;
   /** Image bytes for a custom stamp. */
   image?: ArrayBuffer;
+  /** Draw multiplied over the page (a highlighter stroke), so dark text shows through. */
+  multiply?: boolean;
   /** Closed shapes: a hatch pattern over the fill (null removes it). */
   hatch?: HatchPattern | null;
   /** Locked markups can't be moved, resized or deleted until unlocked. */
