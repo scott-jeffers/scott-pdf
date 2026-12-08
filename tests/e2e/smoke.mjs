@@ -53,6 +53,20 @@ await page.keyboard.press("Tab");
 await page.waitForTimeout(800);
 check((await page.getAttribute("#undo-btn", "title")).includes("form field"), "fills a form field");
 
+// Form calculations: Total = Qty × Unit Price, shown as currency.
+const calcPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+calcPage.on("pageerror", (e) => errors.push(e.message));
+await calcPage.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+await calcPage.goto(base);
+await calcPage.setInputFiles("#file-input", fixture("calc.pdf"));
+await calcPage.waitForSelector(".ff.calculated", { timeout: 30000 });
+await calcPage.fill('.ff[aria-label="Qty"]', "4");
+await calcPage.press('.ff[aria-label="Qty"]', "Tab");
+await calcPage.fill('.ff[aria-label="Unit Price"]', "2.5");
+await calcPage.press('.ff[aria-label="Unit Price"]', "Tab");
+await calcPage.waitForFunction(() => document.querySelector('.ff[aria-label="Total"]')?.value === "$10.00", null, { timeout: 15000 });
+check(true, "calculates form fields");
+
 // A digitally signed PDF (two signatures, the second added as an update) is checked on open.
 const signedPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
 signedPage.on("pageerror", (e) => errors.push(e.message));

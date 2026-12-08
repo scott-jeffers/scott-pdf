@@ -114,10 +114,7 @@ export class FormLayer {
         t.value = shown();
         if (f.maxLen > 0) t.maxLength = f.maxLen;
         if (f.format && (f.format.kind === "number" || f.format.kind === "percent")) t.inputMode = "decimal";
-        if (f.calc) {
-          t.readOnly = true;
-          t.classList.add("calculated");
-        }
+        if (f.calc) t.readOnly = true;
         t.addEventListener("focus", () => {
           if (!f.calc && f.format && f.format.kind !== "percent") t.value = f.value;
           t.removeAttribute("aria-invalid");
@@ -197,7 +194,10 @@ export class FormLayer {
       el.setAttribute("aria-required", "true");
       el.classList.add("required");
     }
-    if (f.calc) el.title = `${f.label || f.name} (calculated)`;
+    if (f.calc) {
+      el.classList.add("calculated");
+      el.title = `${f.label || f.name} (calculated)`;
+    }
     if (f.signed) {
       el.classList.add("signed");
       el.title = "Digitally signed. Click to check the signature.";
