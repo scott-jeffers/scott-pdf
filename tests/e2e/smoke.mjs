@@ -98,6 +98,39 @@ await signedPage.waitForSelector("dialog.tool-dialog[open] .form-note", { timeou
 const notes = await signedPage.$$eval("dialog.tool-dialog .form-note", (n) => n.map((x) => x.textContent));
 check(notes.length === 2 && notes.every((t) => t.includes("hasn't changed since it was signed")), "checks digital signatures");
 
+// Printing: each page goes to the print window at its own size and orientation.
+const printPage = await browser.newPage(pageOptions);
+printPage.on("pageerror", (e) => errors.push(e.message));
+await printPage.addInitScript(() => {
+  localStorage.setItem("scottpdf.welcomed", "1");
+  const append = Element.prototype.append;
+  Element.prototype.append = function (...nodes) {
+    append.apply(this, nodes);
+    for (const f of nodes) {
+      if (!(f instanceof HTMLIFrameElement)) continue;
+      // Don't open a real print window; note what would have printed.
+      const stub = () => {
+        if (f.src.startsWith("blob:")) return void (window.__printed = "pdf");
+        const pages = Array.from(f.contentDocument?.querySelectorAll(".pg") ?? []);
+        window.__printed = pages.map((p) => { const r = getComputedStyle(p); return parseFloat(r.width) > parseFloat(r.height) ? "L" : "P"; }).join("");
+      };
+      f.contentWindow.print = stub;
+      f.addEventListener("load", () => (f.contentWindow.print = stub));
+    }
+  };
+  if (navigator.share) navigator.share = async () => void (window.__printed = "shared");
+});
+await printPage.goto(base);
+await printPage.setInputFiles("#file-input", fixture("report.pdf"));
+await printPage.waitForSelector(".page.rendered", { timeout: 30000 });
+await printPage.click("#print-btn");
+await printPage.click("dialog[open] button[type=submit]");
+await printPage.waitForTimeout(300);
+if (await printPage.$("dialog[open] button[type=submit]")) await printPage.click("dialog[open] button[type=submit]");
+await printPage.waitForFunction(() => window.__printed, null, { timeout: 60000 });
+const printed = await printPage.evaluate(() => window.__printed);
+check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `prints pages in their own orientation (${printed})`);
+
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join("; ") : ""}`);
 await browser.close();
 process.exit(failures.length ? 1 : 0);

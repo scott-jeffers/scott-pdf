@@ -525,6 +525,11 @@ export interface EngineCalls {
   save: { args: SaveOptions; result: { data: ArrayBuffer; info: DocumentInfo } };
   /** Copy page groups into new PDFs (split / extract). */
   extract: { args: { groups: number[][] }; result: ArrayBuffer[] };
+  /** A copy of some pages made for printing: what's on screen baked into the page, as a PDF or as images. */
+  "print-prepare": {
+    args: { pages: number[]; markup: boolean; as: "pdf" | "images" };
+    result: { pdf?: ArrayBuffer; images?: ArrayBuffer[]; sizes: { width: number; height: number }[] };
+  };
   "export-images": { args: { pages: number[]; dpi: number; format: "png" | "jpeg"; quality: number }; result: ArrayBuffer[] };
   annots: { args: { page: number }; result: AnnotData[] };
   "all-annots": { args: Record<string, never>; result: AnnotData[] };

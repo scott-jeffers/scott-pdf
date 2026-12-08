@@ -8,6 +8,16 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.2.1",
+    date: "2026-12-08",
+    notes: [
+      "Printing rebuilt: every page prints at its own size and orientation (no more surprise landscape).",
+      "Chrome and Edge print the real PDF, so lines and text stay sharp; iPhone and iPad print through the share sheet.",
+      "Print all pages, the current page, pages selected in Organize, or a range, with or without comments and markup.",
+      "Cleaner toolbar: the logo is Home, Save has a menu for Save as and Save a copy, and the file name no longer moves the buttons.",
+    ],
+  },
+  {
     version: "0.2.0",
     date: "2026-12-07",
     notes: [

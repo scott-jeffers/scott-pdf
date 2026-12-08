@@ -9,10 +9,10 @@ import { FormLayer, type FormHost } from "./formfields";
 import { getSignature, imageSize } from "./sign";
 import { prepareForPdf, sourceKind } from "./convert";
 import * as session from "./session";
-import { printPages } from "./print";
-import { openForm } from "./dialog";
+import { preparePrint, printRoute } from "./print";
+import { openForm, type FormValues } from "./dialog";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, OutlineInput, Pt, WidgetData } from "./engine/protocol";
-import { parseRanges } from "./util";
+import { formatRanges, parseRanges } from "./util";
 import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength } from "./measure";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
@@ -1910,17 +1910,38 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 async function printDoc(): Promise<void> {
   if (!state.info) return;
   const info = state.info;
+  const route = printRoute();
+  const current = viewer.currentPage;
+  const selected = organizer.isOpen ? organizer.selection : [];
+  const next =
+    route === "pdf"
+      ? "Next, your computer's print window opens: choose the printer, copies, paper and two-sided there. For drawings at true scale, set Scale to “Actual size”."
+      : route === "share"
+        ? "Next, the share sheet opens: tap Print to choose your printer and copies."
+        : "Next, your device's print window opens: choose the printer, copies and paper there. Each page prints at its own size and orientation.";
   const v = await openForm({
     title: "Print",
     fields: [
-      { kind: "text", key: "pages", label: "Pages", placeholder: "All pages (or e.g. 1-3, 5)" },
-      { kind: "select", key: "dpi", label: "Quality", value: "200", options: [["150", "Standard (150 dpi)"], ["200", "High (200 dpi)"], ["300", "Best (300 dpi, slower)"]] },
-      { kind: "note", text: "Comments, markup and form entries print as they appear on screen. Use Tools → Flatten first if you want them baked in for other apps." },
+      {
+        kind: "select",
+        key: "which",
+        label: "Pages",
+        value: selected.length > 1 ? "selected" : "all",
+        options: [
+          ["all", `All pages (${info.pageCount})`],
+          ["current", `Current page (${current + 1})`],
+          ...(selected.length ? ([["selected", `Selected in Organize (${formatRanges(selected)})`]] as [string, string][]) : []),
+          ["custom", "Custom range"],
+        ],
+      },
+      { kind: "text", key: "range", label: "Custom range", placeholder: "e.g. 1-3, 5, 8-" },
+      { kind: "checkbox", key: "markup", label: "Print comments and markup", value: true, hint: "Form entries always print." },
+      { kind: "note", text: next },
     ],
-    submitLabel: "Print…",
+    submitLabel: route === "share" ? "Continue" : "Print…",
     validate: (v) => {
       try {
-        parseRanges(String(v.pages), info.pageCount);
+        printPagesFrom(v);
         return null;
       } catch (e) {
         return (e as Error).message;
@@ -1928,11 +1949,35 @@ async function printDoc(): Promise<void> {
     },
   });
   if (!v) return;
-  const pages = parseRanges(String(v.pages), info.pageCount);
-  await busy("Preparing pages to print…", () => printPages(engine, pages, info.pages, Number(v.dpi), () => {})).catch((err) => {
+  function printPagesFrom(v: FormValues): number[] {
+    const range = String(v.range ?? "").trim();
+    if (range || v.which === "custom") {
+      if (!range) throw new Error("Type the pages to print, like 1-3, 5.");
+      return parseRanges(range, info.pageCount);
+    }
+    if (v.which === "current") return [current];
+    if (v.which === "selected") return selected;
+    return Array.from({ length: info.pageCount }, (_, i) => i);
+  }
+  const pages = printPagesFrom(v);
+  try {
+    const open = await busy("Preparing pages to print…", () =>
+      preparePrint(engine, { pages, markup: !!v.markup, name: state.name }, route),
+    );
+    if (route === "share") {
+      // Sharing needs a fresh tap.
+      const go = await openForm({
+        title: "Ready to print",
+        fields: [{ kind: "note", text: `${pages.length} page${pages.length === 1 ? "" : "s"} ready. In the share sheet, tap Print.` }],
+        submitLabel: "Print…",
+      });
+      if (!go) return;
+    }
+    await open();
+  } catch (err) {
     console.error(err);
-    toast("Printing failed.");
-  });
+    toast("Printing didn't work. Try fewer pages, or save and print from another app.");
+  }
 }
 $("print-btn").addEventListener("click", () => void printDoc());
 

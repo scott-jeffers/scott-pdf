@@ -390,6 +390,66 @@ function extract({ groups }: EngineCalls["extract"]["args"]): ArrayBuffer[] {
   });
 }
 
+/** Largest picture per page when printing as images, so big sheets don't run out of memory. */
+const PRINT_PIXELS = 25e6;
+
+function printPrepare({ pages, markup, as }: EngineCalls["print-prepare"]["args"]): EngineCalls["print-prepare"]["result"] {
+  const d = requireDoc();
+  // Work on a copy so the open document and its undo history are untouched.
+  const out = new mupdf.PDFDocument();
+  try {
+    const map = out.newGraftMap();
+    pages.forEach((p, i) => {
+      map.graftPage(i, d, p);
+      // Copying a page leaves its comments, markup and form fields behind: bring them too.
+      const annots = d.findPage(p).get("Annots");
+      if (!annots.isArray()) return;
+      const dst = out.findPage(i);
+      const copy = map.graftObject(annots);
+      dst.put("Annots", copy);
+      for (let k = 0; k < copy.length; k++) {
+        const a = copy.get(k);
+        if (a.get("P").isDictionary()) a.put("P", dst);
+      }
+    });
+    const n = out.countPages();
+    if (!markup) {
+      for (let i = 0; i < n; i++) {
+        const page = out.loadPage(i);
+        for (const a of page.getAnnotations()) if (a.getType() !== "Link") page.deleteAnnotation(a);
+        page.destroy();
+      }
+    }
+    // Bake comments, markup and form entries into the page so every printer and
+    // PDF viewer prints exactly what's on screen.
+    out.bake(true, true);
+    const sizes: { width: number; height: number }[] = [];
+    const images: ArrayBuffer[] = [];
+    for (let i = 0; i < n; i++) {
+      const page = out.loadPage(i);
+      const [x0, y0, x1, y1] = page.getBounds();
+      const width = x1 - x0;
+      const height = y1 - y0;
+      sizes.push({ width, height });
+      if (as === "images") {
+        const dpi = Math.max(72, Math.min(300, Math.floor(72 * Math.sqrt(PRINT_PIXELS / (width * height)))));
+        const pix = page.toPixmap(mupdf.Matrix.scale(dpi / 72, dpi / 72), mupdf.ColorSpace.DeviceRGB, false, true);
+        pix.setResolution(dpi, dpi);
+        images.push(pix.asJPEG(95).slice().buffer);
+        pix.destroy();
+      }
+      page.destroy();
+    }
+    if (as === "images") return { images, sizes };
+    const buf = out.saveToBuffer("garbage=3,compress=yes");
+    const pdf = buf.asUint8Array().slice().buffer;
+    buf.destroy();
+    return { pdf, sizes };
+  } finally {
+    out.destroy();
+  }
+}
+
 function exportImages({ pages, dpi, format, quality }: EngineCalls["export-images"]["args"]): ArrayBuffer[] {
   const d = requireDoc();
   return pages.map((index) => {
@@ -509,6 +569,7 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   save,
   extract,
   "export-images": exportImages,
+  "print-prepare": printPrepare,
   annots: ({ page }) => readAnnots(requireDoc(), page),
   "all-annots": () => {
     const d = requireDoc();
@@ -630,6 +691,11 @@ self.onmessage = (event: MessageEvent<Request>) => {
     if (call === "render") transfer.push((result as RenderResult).pixels);
     if (call === "save") transfer.push((result as EngineCalls["save"]["result"]).data);
     if (call === "extract" || call === "export-images") transfer.push(...(result as ArrayBuffer[]));
+    if (call === "print-prepare") {
+      const r = result as EngineCalls["print-prepare"]["result"];
+      if (r.pdf) transfer.push(r.pdf);
+      if (r.images) transfer.push(...r.images);
+    }
     if (call === "html-to-pdf" || call === "compare-visual" || call === "sign-prepare" || (call === "font-file" && result)) transfer.push(result as ArrayBuffer);
     reply = { id, ok: true, result };
   } catch (err) {
