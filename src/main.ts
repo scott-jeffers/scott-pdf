@@ -1,4 +1,4 @@
-import { installContextMenu, type MenuEntry } from "./contextmenu";
+import { installContextMenu, showMenu, type MenuEntry } from "./contextmenu";
 import { announceSignatures, digitalSign, showSignatures, type SigningHost } from "./signing";
 import "./styles.css";
 import { afterStart, install, updateIfIdle, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
@@ -424,6 +424,9 @@ function thumbMenu(i: number): MenuEntry[] {
 installContextMenu(
   document.body,
   (target, x, y) => {
+    const recent = target.closest<HTMLElement>(".recent-item");
+    const doc = recent ? recentItems.get(recent.dataset.id ?? "") : undefined;
+    if (doc) return recentMenu(doc);
     if (!state.info) return null;
     // Form fields: while filling in, text boxes keep the browser's menu (paste, spelling).
     const field = formLayer.targetOf(target);
@@ -466,7 +469,7 @@ installContextMenu(
     if (hit) return pageMenu(hit.page, hit.x, hit.y);
     return null;
   },
-  (target) => (target.closest(".thumb, .org-card") ? "Page actions" : target.closest(".annot-box") ? "Markup actions" : "Actions"),
+  (target) => (target.closest(".recent-item") ? "File actions" : target.closest(".thumb, .org-card") ? "Page actions" : target.closest(".annot-box") ? "Markup actions" : "Actions"),
 );
 
 // ---- Editing page text ------------------------------------------------------------
@@ -1874,44 +1877,132 @@ async function openStored(id: string): Promise<void> {
   }
 }
 
+type RecentDoc = Awaited<ReturnType<typeof session.list>>[number];
+
+/** The recent files shown, for their menus. */
+const recentItems = new Map<string, RecentDoc>();
+
 async function renderRecent(): Promise<void> {
   $<HTMLInputElement>("remember").checked = session.enabled();
   const items = await session.list();
+  recentItems.clear();
+  for (const d of items) recentItems.set(d.id, d);
   $("recent").hidden = !items.length;
   $("recent-list").replaceChildren(
     ...items.map((d) => {
       const b = document.createElement("div");
       b.className = "recent-item";
+      b.dataset.id = d.id;
       b.tabIndex = 0;
       b.setAttribute("role", "button");
-      b.innerHTML = `<img alt=""><strong></strong><small></small><button class="recent-x" title="Remove from recent files" aria-label="Remove">×</button>`;
+      b.setAttribute("aria-label", `Open ${d.name}`);
+      b.innerHTML =
+        `<div class="recent-thumb"><img alt="" loading="lazy"></div><strong></strong><span class="recent-meta"></span>` +
+        `<button class="recent-more" type="button" aria-haspopup="menu" aria-expanded="false" title="More" aria-label="More actions for this file">` +
+        `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>`;
       b.querySelector("img")!.src = d.thumb;
       b.querySelector("strong")!.textContent = d.name;
       b.querySelector("strong")!.title = d.name;
-      const small = b.querySelector("small")!;
-      small.textContent = `${d.pages} page${d.pages === 1 ? "" : "s"} · ${session.ago(d.updated)}`;
+      const meta = b.querySelector(".recent-meta")!;
+      const when = document.createElement("span");
+      when.className = "recent-when";
+      when.textContent = `${d.pages} page${d.pages === 1 ? "" : "s"} · ${session.ago(d.updated)}`;
+      meta.append(when);
       if (d.dirty) {
         const span = document.createElement("span");
         span.className = "recent-dirty";
-        span.textContent = " · unsaved";
-        small.append(span);
+        span.textContent = "Unsaved";
+        span.title = "Has changes not saved to the file yet. They're kept here.";
+        meta.append(span);
       }
-      b.querySelector(".recent-x")!.addEventListener("click", async (e) => {
+      const more = b.querySelector<HTMLButtonElement>(".recent-more")!;
+      more.addEventListener("click", (e) => {
         e.stopPropagation();
-        await session.remove(d.id);
-        openTabs = openTabs.filter((t) => t.id !== d.id);
-        renderTabs();
-        void renderRecent();
+        const r = more.getBoundingClientRect();
+        more.setAttribute("aria-expanded", "true");
+        showMenu(r.left, r.bottom + 4, recentMenu(d), "File actions");
+        const reset = () => more.setAttribute("aria-expanded", "false");
+        setTimeout(() => document.addEventListener("pointerdown", reset, { once: true }), 0);
       });
       const go = () => void openStored(d.id);
       b.addEventListener("click", go);
-      b.addEventListener("keydown", (e) => e.key === "Enter" && go());
+      b.addEventListener("keydown", (e) => {
+        if (e.target !== b) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          go();
+        } else if (e.key === "Delete") void forgetRecent(d);
+      });
       return b;
     }),
   );
 }
 
+async function forgetRecent(d: RecentDoc): Promise<void> {
+  if (d.dirty && !(await confirmDialog(`Remove ${d.name}?`, "It has changes that aren't saved to a file. Removing it from recent files deletes them.", "Remove"))) return;
+  await session.remove(d.id);
+  openTabs = openTabs.filter((t) => t.id !== d.id);
+  renderTabs();
+  void renderRecent();
+}
+
+/** Right-click (or ⋯) on a recent file. */
+function recentMenu(d: RecentDoc): MenuEntry[] {
+  return [
+    { label: "Open", run: () => openStored(d.id) },
+    {
+      label: "Rename…",
+      run: async () => {
+        const v = await openForm({
+          title: "Rename",
+          description: "The name used here and when you save. The file on your computer isn't renamed.",
+          fields: [{ kind: "text", key: "name", label: "Name", value: d.name, required: true }],
+          submitLabel: "Rename",
+        });
+        const name = String(v?.name ?? "").trim();
+        if (!name) return;
+        const full = await session.get(d.id);
+        if (!full) return;
+        await session.put({ ...full, name: /\.pdf$/i.test(name) ? name : `${name}.pdf` });
+        const tab = openTabs.find((t) => t.id === d.id);
+        if (tab) tab.name = name;
+        renderTabs();
+        void renderRecent();
+      },
+    },
+    {
+      label: "Discard unsaved changes…",
+      disabled: !d.dirty,
+      run: async () => {
+        const full = await session.get(d.id);
+        if (!full) return;
+        const saved = full.savedLog;
+        if (!full.log || typeof saved !== "number") {
+          toast("These changes can't be separated from the file. Open it and use Undo instead.");
+          return;
+        }
+        if (!(await confirmDialog(`Discard changes to ${d.name}?`, "This goes back to the last time it was saved (or to the original file). Edits after that are deleted.", "Discard"))) return;
+        await session.put({ ...full, log: full.log.slice(0, saved), pos: saved, dirty: false });
+        toast(`Discarded unsaved changes to ${d.name}.`);
+        void renderRecent();
+      },
+    },
+    "-",
+    { label: "Remove from recent", danger: true, hint: "Del", run: () => forgetRecent(d) },
+  ];
+}
+
 $("recent-clear").addEventListener("click", async () => {
+  const items = await session.list();
+  const unsaved = items.filter((d) => d.dirty).length;
+  if (
+    !(await confirmDialog(
+      "Clear recent files?",
+      unsaved ? `${unsaved} of them ${unsaved === 1 ? "has" : "have"} changes that aren't saved to a file. Clearing deletes those changes.` : "They're removed from this list. Your files themselves aren't touched.",
+      "Clear all",
+    ))
+  )
+    return;
   await session.clearAll();
   openTabs = openTabs.filter((t) => t.id === state.id);
   renderTabs();
