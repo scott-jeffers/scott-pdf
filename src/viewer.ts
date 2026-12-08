@@ -19,6 +19,30 @@ const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.
 
 export type ZoomMode = "fit-width" | "fit-page" | "custom";
 
+const ZOOM_KEY = "scottpdf.zoomMode";
+
+/**
+ * How documents open: the whole page, unless the person chose Fit width
+ * (remembered). Phones open at fit width, where a whole page is too small to read.
+ */
+export function defaultZoomMode(): "fit-width" | "fit-page" {
+  try {
+    const saved = localStorage.getItem(ZOOM_KEY);
+    if (saved === "fit-width" || saved === "fit-page") return saved;
+  } catch {
+    /* storage unavailable */
+  }
+  return matchMedia("(max-width: 720px)").matches ? "fit-width" : "fit-page";
+}
+
+export function rememberZoomMode(mode: "fit-width" | "fit-page"): void {
+  try {
+    localStorage.setItem(ZOOM_KEY, mode);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 interface PageView {
   index: number;
   el: HTMLDivElement;
@@ -157,7 +181,8 @@ export class Viewer {
       this.goTo(page);
       this.els.scroller.scrollLeft = scrollLeft;
     } else {
-      this.applyZoom(this.fitWidthZoom(), "fit-width");
+      const start = defaultZoomMode();
+      this.applyZoom(start === "fit-page" ? this.fitPageZoom() : this.fitWidthZoom(), start);
       this.els.scroller.scrollTop = 0;
       this.current = -1;
       this.setCurrent(0);

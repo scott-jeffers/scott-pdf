@@ -18,6 +18,10 @@ export interface AppHost {
   confirm(title: string, text: string, ok: string): Promise<boolean>;
   /** The page is about to reload on purpose (work already kept): don't warn about leaving. */
   allowReload(): void;
+  /** A document is open on screen. */
+  hasOpenDocument(): boolean;
+  /** The open work can be kept without asking (autosave on, or nothing unsaved). */
+  canKeepWorkQuietly(): boolean;
 }
 
 // ---- Install ---------------------------------------------------------------------
@@ -94,24 +98,56 @@ let applyUpdate: ((reload?: boolean) => Promise<void>) | null = null;
  * Watch for new versions. When one is ready, `onReady` shows the Update button;
  * nothing changes until the person presses it.
  */
+let updateWaiting = false;
+
+/**
+ * Keep the app up to date without getting in the way. A new version is
+ * switched to automatically at a moment that can't disturb work: straight
+ * away if no document is open (e.g. at launch), when the person goes back to
+ * the start screen, or while ScottPDF is in the background (its work saved
+ * and reopened). Until then, `onReady` shows an Update button for anyone who
+ * wants it sooner.
+ */
 export function watchForUpdates(host: AppHost, onReady: () => void): void {
+  let lastCheck = Date.now();
   applyUpdate = registerSW({
     immediate: true,
-    onNeedRefresh: onReady,
+    onNeedRefresh() {
+      updateWaiting = true;
+      if (!host.hasOpenDocument()) void updateNow(host, true);
+      else onReady();
+    },
     onOfflineReady() {
       host.toast("ScottPDF is ready to work offline.");
     },
     onRegisteredSW(_url, reg) {
-      // Look for a new version every hour while the app is open.
-      if (reg) setInterval(() => void reg.update().catch(() => {}), 60 * 60 * 1000);
+      if (!reg) return;
+      const check = () => {
+        lastCheck = Date.now();
+        void reg.update().catch(() => {});
+      };
+      // Look for a new version every hour, and when coming back to the app after a while.
+      setInterval(check, 60 * 60 * 1000);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && Date.now() - lastCheck > 10 * 60 * 1000) check();
+      });
     },
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && updateWaiting && host.canKeepWorkQuietly()) void updateNow(host, true);
   });
 }
 
+/** Call when nothing is open (e.g. back at the start screen): a waiting update is applied then. */
+export function updateIfIdle(host: AppHost): void {
+  if (updateWaiting && !host.hasOpenDocument()) void updateNow(host, true);
+}
+
 /** Save everything, switch to the new version, and come back to the same documents. */
-export async function updateNow(host: AppHost): Promise<void> {
+export async function updateNow(host: AppHost, quiet = false): Promise<void> {
   if (!applyUpdate) return;
   const kept = await host.keepWork();
+  if (!kept && quiet) return; // never drop unsaved work without asking
   if (!kept && !(await host.confirm("Update now?", "This document has changes that can't be kept through the update (Remember recent files is off). Save it first, or update and lose the unsaved changes.", "Update anyway"))) return;
   const { ids, current } = host.openDocuments();
   try {
@@ -124,6 +160,7 @@ export async function updateNow(host: AppHost): Promise<void> {
   // signal that, reload anyway.
   navigator.serviceWorker?.addEventListener("controllerchange", () => location.reload(), { once: true });
   setTimeout(() => location.reload(), 4000);
+  updateWaiting = false;
   await applyUpdate(true);
 }
 

@@ -1,7 +1,7 @@
 import { installContextMenu, type MenuEntry } from "./contextmenu";
 import { announceSignatures, digitalSign, showSignatures, type SigningHost } from "./signing";
 import "./styles.css";
-import { afterStart, install, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
+import { afterStart, install, updateIfIdle, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
 import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId } from "./annotate";
 import { CommentsPanel } from "./comments";
 import { confirmDialog } from "./dialog";
@@ -20,7 +20,7 @@ import { Organizer } from "./organizer";
 import { Search } from "./search";
 import { buildToolsMenu, extractPages, type ToolContext } from "./tools";
 import { baseName, download, fileKind, sniffKind } from "./util";
-import { Viewer, type ZoomMode } from "./viewer";
+import { rememberZoomMode, Viewer, type ZoomMode } from "./viewer";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -957,6 +957,8 @@ function showWelcome(): void {
   $("welcome").hidden = false;
   $("doc-title").textContent = "";
   showSaveStatus(false);
+  // Back at the start screen: a good moment to switch to a waiting new version.
+  setTimeout(() => updateIfIdle(appHost), 0);
   document.title = "ScottPDF — free PDF editor, nothing uploaded";
 }
 
@@ -1439,8 +1441,10 @@ $("zoom-in").addEventListener("click", () => viewer.zoomIn());
 $("zoom-out").addEventListener("click", () => viewer.zoomOut());
 zoomSelect.addEventListener("change", () => {
   const v = zoomSelect.value;
-  if (v === "fit-width" || v === "fit-page") viewer.setMode(v);
-  else if (v !== "custom") viewer.setZoom(Number(v));
+  if (v === "fit-width" || v === "fit-page") {
+    viewer.setMode(v);
+    rememberZoomMode(v); // documents open this way from now on
+  } else if (v !== "custom") viewer.setZoom(Number(v));
 });
 
 $("toggle-sidebar").addEventListener("click", () => {
@@ -1526,6 +1530,9 @@ window.addEventListener("keydown", (e) => {
     viewer.zoomOut();
   } else if (mod && e.key === "0") {
     e.preventDefault();
+    viewer.setMode("fit-page");
+  } else if (mod && e.key === "2") {
+    e.preventDefault();
     viewer.setMode("fit-width");
   } else if (!typing && !mod) {
     if (e.key === "Home") {
@@ -1587,11 +1594,13 @@ const appHost: AppHost = {
   },
   confirm: confirmDialog,
   allowReload: () => (reloadingForUpdate = true),
+  hasOpenDocument: () => !!state.info,
+  canKeepWorkQuietly: () => !state.info || session.enabled() || !state.info.history.dirty,
 };
 
 watchForUpdates(appHost, () => {
   $("update-btn").hidden = false;
-  toast("A new version of ScottPDF is ready. Press Update when it suits you; your work comes back right where it was.");
+  // Applied automatically when it can't disturb anything; the button is for anyone who wants it now.
 });
 $("update-btn").addEventListener("click", () => void updateNow(appHost));
 onInstallAvailability((available) => ($("install-btn").hidden = !available));
@@ -1995,7 +2004,7 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl+P", "Print"],
   ["Ctrl+Z / Ctrl+Shift+Z", "Undo / Redo"],
   ["Ctrl+F, F3", "Find, next match"],
-  ["Ctrl+= / Ctrl+- / Ctrl+0", "Zoom in / out / fit width"],
+  ["Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+2", "Zoom in / out / fit page / fit width"],
   ["Ctrl+Shift+= / Ctrl+Shift+-", "Rotate the view clockwise / counterclockwise (the file isn't changed)"],
   ["Shift (while drawing)", "Lock lines to 15° angles"],
   ["Alt (while drawing)", "Draw without snapping"],

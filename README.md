@@ -30,9 +30,12 @@ nothing that IT software flags (it is the same web app in its own window).
 - **iPhone / iPad:** Share › Add to Home Screen. **Android:** ⋮ › Install app.
 - **Firefox:** use it in a tab (it works offline once loaded).
 
-**Updates** are never forced. When a new version is out, an **Update** button
-appears; pressing it saves your work, switches to the new version, and
-reopens your documents with their undo history. Work is stored as the
+**Updates** arrive on their own, at moments that can't disturb your work:
+when ScottPDF opens, when you go back to the start screen, or while it's in
+the background (your work is saved first and reopened, with its undo
+history). If you'd rather have a new version immediately, an **Update**
+button appears. Unsaved work is never dropped to update: if it can't be kept
+(Remember recent files is off), the update waits. Work is stored as the
 original file plus a log of edits, and every version is tested to replay work
 saved by older ones (`tests/unit/history.test.ts`).
 
