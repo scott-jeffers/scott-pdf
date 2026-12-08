@@ -154,6 +154,8 @@ export function groupTools(bar: HTMLElement, pick: (tool: string) => void): (too
       const w = menu.offsetWidth;
       menu.style.left = `${Math.max(6, Math.min(r.left, innerWidth - w - 6))}px`;
       menu.style.top = `${r.bottom + 4}px`;
+      // Never past the bottom of the screen (the list scrolls instead).
+      menu.style.maxHeight = `${Math.max(160, innerHeight - r.bottom - 12)}px`;
       menu.querySelector<HTMLElement>('[aria-checked="true"], .tool-item')?.focus();
     };
     // Click: use the family's tool. Click again while it's in use (or ▾): the whole family.

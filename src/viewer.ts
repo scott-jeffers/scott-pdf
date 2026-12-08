@@ -115,7 +115,11 @@ export class Viewer {
     }).observe(els.scroller);
     // Pinch to zoom on touch screens.
     const touches = new Map<number, { x: number; y: number }>();
-    let pinch: { dist: number; zoom: number } | null = null;
+    let pinch: { dist: number; zoom: number; mid: { x: number; y: number } } | null = null;
+    const middle = () => {
+      const [a, b] = [...touches.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
     let pinchFrame = 0;
     const spread = () => {
       const [a, b] = [...touches.values()];
@@ -124,12 +128,19 @@ export class Viewer {
     els.scroller.addEventListener("pointerdown", (e) => {
       if (e.pointerType !== "touch") return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touches.size === 2 && this.info) pinch = { dist: spread(), zoom: this.zoom };
+      if (touches.size === 2 && this.info) pinch = { dist: spread(), zoom: this.zoom, mid: middle() };
     });
     els.scroller.addEventListener("pointermove", (e) => {
       if (!touches.has(e.pointerId)) return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (!pinch || touches.size !== 2) return;
+      // While drawing, the page doesn't scroll by itself: two fingers move it.
+      if (els.pages.classList.contains("drawing")) {
+        const m = middle();
+        els.scroller.scrollLeft -= m.x - pinch.mid.x;
+        els.scroller.scrollTop -= m.y - pinch.mid.y;
+        pinch.mid = m;
+      }
       const next = pinch.zoom * (spread() / pinch.dist);
       cancelAnimationFrame(pinchFrame);
       pinchFrame = requestAnimationFrame(() => this.setZoom(next));

@@ -57,6 +57,8 @@ body {
 
 body {
   display: grid;
+  /* minmax(0, 1fr): a wide bar scrolls inside itself instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--toolbar-h) auto 1fr;
 }
 
@@ -894,8 +896,15 @@ body:not(.has-doc) .toolbar .group:first-child {
   #search-input {
     width: auto;
     flex: 1;
-    min-width: 0;
+    min-width: 6em;
+    font-size: 16px; /* 16px or more: iPhone doesn't zoom the page in when typing */
   }
+  .search-count {
+    min-width: 0;
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+  .searchbar .opt-btn { width: 28px; }
 }
 
 /* ---- Editing chrome --------------------------------------------------- */
@@ -2557,6 +2566,25 @@ body.picking-font #pages * {
   }
 }
 
+/* Small phones (iPhone SE, 320–380px): ten buttons share each toolbar row. */
+@media (max-width: 380px) {
+  .toolbar .icon-btn,
+  .toolbar .btn {
+    min-width: 0;
+    width: calc((100vw - 10px) / 10);
+    padding: 0;
+    justify-content: center;
+  }
+  .toolbar .split .split-more {
+    width: 16px;
+    min-width: 16px;
+  }
+  .toolbar #page-input { width: 2.4em !important; }
+  /* Turning the view is the least-used control; it gives way so the row fits. */
+  .toolbar #rotate-view-btn { display: none; }
+  .toolbar .page-nav { gap: 2px; }
+}
+
 /* ---- Install, update, What's new --------------------------------------------- */
 
 .update-btn {
@@ -3136,9 +3164,27 @@ body.dragging .dropzone {
     column-gap: 0;
     row-gap: 4px;
   }
-  .markup-bar .style-controls {
-    flex-wrap: wrap;
+  /* Ten tools share one row: each gets a tenth of the width (40px at most). */
+  .markup-bar > .icon-btn,
+  .markup-bar .tool-family .family-main {
+    width: min(40px, calc((100vw - 12px) / 10));
+    min-width: 0;
   }
+  /* Colours, width, fill and opacity: one row that scrolls sideways, not cut off. */
+  .markup-bar .style-controls {
+    flex: 1 1 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-right: 20px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+  .markup-bar .style-controls::-webkit-scrollbar { display: none; }
+  .markup-bar .style-controls > * { flex: none; }
+  .markup-bar > .org-sep { display: none; }
+  .menu { max-height: calc(100dvh - var(--toolbar-bottom, 50px) - 18px); }
 }
 
 /* Typing an exact length while drawing a measurement */
@@ -3379,3 +3425,18 @@ body.split-open.sidebar-collapsed .workspace { grid-template-columns: 0 1fr 1fr;
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
   transition: none;
 }
+
+/* Touch screens: typing boxes at 16px, so iPhone doesn't zoom the page when one is tapped. */
+@media (hover: none) and (pointer: coarse) {
+  dialog input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  dialog select,
+  dialog textarea,
+  .menu-find,
+  #page-input,
+  #split-page {
+    font-size: 16px;
+  }
+}
+
+/* iPhone: no "Copy / Look Up / Share" bubble on a long press over the pages; ScottPDF's menu opens instead. */
+#pages { -webkit-touch-callout: none; }

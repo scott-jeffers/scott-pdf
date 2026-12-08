@@ -1848,6 +1848,11 @@ zoomSelect.addEventListener("change", () => {
   } else if (v !== "custom") viewer.setZoom(Number(v));
 });
 
+// Phones held sideways are short: start with the sidebar closed so the page gets the room.
+if (matchMedia("(max-height: 500px) and (max-width: 1000px)").matches) {
+  document.body.classList.add("sidebar-collapsed");
+  $("toggle-sidebar").setAttribute("aria-pressed", "false");
+}
 $("toggle-sidebar").addEventListener("click", () => {
   if (window.matchMedia("(max-width: 720px)").matches) {
     // On phones the sidebar slides over the page.
@@ -2828,7 +2833,7 @@ window.addEventListener("keydown", (e) => {
 try {
   if (!localStorage.getItem("scottpdf.welcomed")) {
     localStorage.setItem("scottpdf.welcomed", "1");
-    setTimeout(() => toast("Welcome! Press ? any time for shortcuts and tips."), 1500);
+    setTimeout(() => toast(matchMedia("(hover: none)").matches ? "Welcome! Tap ? any time for tips." : "Welcome! Press ? any time for shortcuts and tips."), 1500);
   }
 } catch {
   /* storage unavailable */

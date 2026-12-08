@@ -159,7 +159,7 @@ export function installContextMenu(root: HTMLElement, build: (target: HTMLElemen
       timer: window.setTimeout(() => {
         press = null;
         // Leave long-presses on page text to the browser's text selection.
-        if (target.closest(".text-layer") && !target.closest(".annot-box")) return;
+        if (target.closest(".text-layer span") && !target.closest(".annot-box")) return;
         open(target, x, y, true);
       }, 550),
     };

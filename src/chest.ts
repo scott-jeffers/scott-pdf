@@ -144,6 +144,7 @@ export class ToolChest {
     const w = this.menu.offsetWidth;
     this.menu.style.left = `${Math.max(6, Math.min(r.left, innerWidth - w - 6))}px`;
     this.menu.style.top = `${r.bottom + 4}px`;
+    this.menu.style.maxHeight = `${Math.max(160, innerHeight - r.bottom - 12)}px`;
   }
 
   private close(): void {

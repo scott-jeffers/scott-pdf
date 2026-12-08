@@ -212,7 +212,21 @@ export class Annotator {
     this.snapper = new Snapper(engine);
     pagesEl.addEventListener("pointermove", (e) => this.onHover(e));
     pagesEl.addEventListener("pointerleave", () => this.clearHover());
-    pagesEl.addEventListener("pointerdown", (e) => this.onPointerDown(e));
+    // Fingers on the page: one draws; a second one means pan or pinch, so drawing stops.
+    const fingers = new Set<number>();
+    pagesEl.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "touch") {
+        fingers.add(e.pointerId);
+        if (fingers.size > 1) {
+          this.cancelGesture?.();
+          return;
+        }
+      }
+      this.onPointerDown(e);
+    });
+    const lift = (e: PointerEvent) => fingers.delete(e.pointerId);
+    window.addEventListener("pointerup", lift, true);
+    window.addEventListener("pointercancel", lift, true);
     pagesEl.addEventListener("click", (e) => this.onClick(e));
     pagesEl.addEventListener("dblclick", (e) => this.onDoubleClick(e));
     window.addEventListener("keydown", (e) => this.onKey(e), true);
@@ -727,6 +741,9 @@ export class Annotator {
 
   // ---- Pointer handling -----------------------------------------------------
 
+  /** Abandon the drawing in progress (a second finger touched down). */
+  private cancelGesture: (() => void) | null = null;
+
   private onPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
@@ -855,7 +872,8 @@ export class Annotator {
       this.preview(g);
       if (kind !== "none") g.svg.insertAdjacentHTML("beforeend", this.marker(g.points[g.points.length - 1], kind));
     };
-    const up = async (ev: PointerEvent) => {
+    const up = async (ev: PointerEvent | { type: "pointercancel"; pointerId: number }) => {
+      this.cancelGesture = null;
       this.pagesEl.removeEventListener("pointermove", move);
       this.pagesEl.removeEventListener("pointerup", up);
       this.pagesEl.removeEventListener("pointercancel", up);
@@ -876,6 +894,7 @@ export class Annotator {
     this.pagesEl.addEventListener("pointermove", move);
     this.pagesEl.addEventListener("pointerup", up);
     this.pagesEl.addEventListener("pointercancel", up);
+    this.cancelGesture = () => void up({ type: "pointercancel", pointerId: e.pointerId });
   }
 
   private preview(g: Gesture): void {

@@ -43,6 +43,8 @@ export const RELEASES: Release[] = [
       "Drag document tabs to reorder them. Right-click a tab to switch, save, move it, or close it, other tabs, or tabs to the right.",
       "Right-click is always ScottPDF's own menu, never the browser's: text boxes get Cut, Copy, Paste and Select all.",
       "New Highlighter: a freehand marker that goes exactly where you drag (hold Shift for a straight stroke), drawn so the text underneath stays black and readable. It's now the main tool in the Highlight menu; Highlight text, which snaps to words, is still there.",
+      "Phones: long-press anywhere on a page opens its menu (it only worked on markups before). With a drawing tool on, two fingers move and zoom the page, and touching a second finger never leaves a stray line.",
+      "Phones: the Markup tools fit on one row (snap included); colours, width and opacity scroll sideways instead of being cut off. Small phones like the iPhone SE fit the toolbar in two rows. Menus never run off the bottom of the screen, typing boxes don't make iPhone zoom in, and phones held sideways start with the sidebar closed.",
       "Visual search (Tools): box a symbol and find every copy on this page or the whole set, including turned copies. Matches become count markers (totalled in Takeoff, optionally under an item) or boxes to review.",
       "Spaces (Measure menu): outline a room, or right-click an area and Make a space. Measurements inside are totalled by room with By space in the Takeoff tab, and in a By space sheet in the Excel export.",
       "Legends (Comment menu): a key of the markups on a sheet, with a sample of each, counts and totals. It updates itself as you mark up.",
