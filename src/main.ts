@@ -2,7 +2,7 @@ import { installContextMenu, type MenuEntry } from "./contextmenu";
 import { announceSignatures, digitalSign, showSignatures, type SigningHost } from "./signing";
 import "./styles.css";
 import { registerSW } from "virtual:pwa-register";
-import { Annotator, css, type Style, type ToolId } from "./annotate";
+import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId } from "./annotate";
 import { CommentsPanel } from "./comments";
 import { confirmDialog } from "./dialog";
 import { FormLayer, type FormHost } from "./formfields";
@@ -118,7 +118,19 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   onChange: () => comments.refresh(),
   onToolChange: (tool, style) => showToolState(tool, style),
   onSelect: (a, count = a ? 1 : 0) => {
-    if (a) showStyle({ color: (a.type === "FreeText" ? a.textColor : a.color) ?? [0, 0, 0], fill: a.interior, opacity: a.opacity, width: a.borderWidth, fontSize: a.fontSize ?? 12, stamp: "" }, count > 1 ? "rect" : a.type);
+    if (a)
+      showStyle(
+        {
+          color: (a.type === "FreeText" ? a.textColor : a.color) ?? [0, 0, 0],
+          fill: a.interior,
+          opacity: a.opacity,
+          width: a.borderWidth,
+          fontSize: a.fontSize ?? 12,
+          stamp: "",
+          family: a.font === "TiRo" ? "serif" : a.font === "Cour" ? "mono" : "sans",
+        },
+        count > 1 ? "rect" : a.type,
+      );
     else showToolState(annotator.tool, annotator.style);
     if (count > 1) $("markup-hint").textContent = `${count} markups selected · drag to move them · arrow keys nudge · Del deletes · colours and styles apply to all`;
   },
@@ -492,6 +504,7 @@ function loadPdfFont(page: number, name: string): Promise<string | null> {
 
 /** Type new text onto the page in a standard font. */
 function addTextEditor(layer: HTMLElement, page: number, x: number, y: number, style: Style): void {
+  const parts = style.match ?? fontParts(style.family);
   const ed = document.createElement("div");
   ed.className = "text-editor";
   ed.contentEditable = "plaintext-only";
@@ -505,10 +518,17 @@ function addTextEditor(layer: HTMLElement, page: number, x: number, y: number, s
     minHeight: `${style.fontSize * 1.3 + 2}px`,
     fontSize: `${style.fontSize}px`,
     lineHeight: `${style.fontSize * 1.2}px`,
-    fontFamily: FONT_CSS.sans,
+    fontFamily: FONT_CSS[parts.family],
+    fontWeight: parts.bold ? "bold" : "normal",
+    fontStyle: parts.italic ? "italic" : "normal",
     color: css(style.color),
   });
   layer.append(ed);
+  if (style.match) {
+    void loadPdfFont(page, style.match.fontName).then((family) => {
+      if (family) ed.style.fontFamily = `"${family}", ${FONT_CSS[parts.family]}`;
+    });
+  }
   ed.focus();
   let done = false;
   const finish = async (commit: boolean) => {
@@ -516,7 +536,20 @@ function addTextEditor(layer: HTMLElement, page: number, x: number, y: number, s
     done = true;
     const text = (ed.innerText ?? "").replace(/\n$/, "");
     ed.remove();
-    if (commit && text.trim()) await edit({ op: "text-add", page, x, baseline: y + style.fontSize * 0.85, text, font: "Helvetica", size: style.fontSize, color: style.color });
+    if (!commit || !text.trim()) return;
+    const info = await edit({
+      op: "text-add",
+      page,
+      x,
+      baseline: y + style.fontSize * 0.85,
+      text,
+      font: "Helvetica",
+      size: style.fontSize,
+      color: style.color,
+      match: { fontName: style.match?.fontName, family: parts.family, bold: parts.bold, italic: parts.italic },
+    });
+    const r = info?.report as { substituted?: number } | undefined;
+    if (r?.substituted && style.match) toast(`${r.substituted} ${r.substituted === 1 ? "character isn't" : "characters aren't"} in ${style.match.display} in this PDF, so a similar standard font was used for ${r.substituted === 1 ? "it" : "them"}.`);
   };
   ed.addEventListener("keydown", (e) => {
     e.stopPropagation();
@@ -600,6 +633,81 @@ function showToolState(tool: ToolId, style: Style): void {
   showStyle(style, tool);
 }
 
+const FAMILY_LABELS: [FontChoice, string][] = [
+  ["sans", "Helvetica"],
+  ["sans-b", "Helvetica Bold"],
+  ["sans-i", "Helvetica Italic"],
+  ["serif", "Times"],
+  ["serif-b", "Times Bold"],
+  ["serif-i", "Times Italic"],
+  ["mono", "Courier"],
+  ["mono-b", "Courier Bold"],
+];
+
+/** Font choices: text boxes get the three standard families; page text gets styles and matched fonts. */
+function renderFamilies(style: Style, kind: string): void {
+  const sel = $<HTMLSelectElement>("style-family");
+  const pageText = kind === "add-text";
+  const choices = pageText ? FAMILY_LABELS : FAMILY_LABELS.filter(([v]) => !v.includes("-"));
+  sel.replaceChildren(
+    ...(pageText && style.match ? [new Option(`${style.match.display} (from this PDF)`, "match")] : []),
+    ...choices.map(([v, l]) => new Option(l, v)),
+  );
+  const fam = pageText ? style.family ?? "sans" : (style.family ?? "sans").split("-")[0];
+  sel.value = pageText && style.match ? "match" : fam;
+}
+
+let pickingFont = false;
+
+/** Match font: the next click on page text copies its font, size and colour into the text tool. */
+function startFontPick(): void {
+  pickingFont = !pickingFont;
+  document.body.classList.toggle("picking-font", pickingFont);
+  $("style-match").setAttribute("aria-pressed", String(pickingFont));
+  if (pickingFont) toast("Click some text on the page to match its font.");
+}
+
+document.addEventListener(
+  "pointerdown",
+  async (e) => {
+    if (!pickingFont || e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (!target.closest("#pages")) {
+      if (!target.closest("#style-match")) startFontPick();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    startFontPick();
+    const hit = viewer.pageFromPoint(e.clientX, e.clientY);
+    const block = hit ? await engine.call("text-block-at", { page: hit.page, x: hit.x, y: hit.y }) : null;
+    if (!block) {
+      toast("There's no text there. Click on some text to match its font.");
+      return;
+    }
+    const family = (block.family + (block.bold || block.italic ? "-" + (block.bold ? "b" : "") + (block.italic ? "i" : "") : "")) as FontChoice;
+    const size = Math.round(block.size * 2) / 2;
+    const tool = annotator.tool === "select" && annotator.selection?.type === "FreeText" ? "select" : annotator.tool;
+    const isPageText = tool === "add-text";
+    await annotator.setStyle({
+      fontSize: size,
+      color: block.color,
+      family,
+      ...(isPageText ? { match: { fontName: block.fontName, display: block.displayFont, family: block.family, bold: block.bold, italic: block.italic } } : {}),
+    });
+    refreshStyle();
+    toast(isPageText ? `Matched ${block.displayFont}, ${size} pt.` : `Matched ${block.displayFont} as closely as text boxes allow: ${FAMILY_LABELS.find(([v]) => v === family.split("-")[0])![1]}, ${size} pt.`);
+  },
+  true,
+);
+
+$("style-match").addEventListener("click", () => startFontPick());
+$("style-family").addEventListener("change", (e) => {
+  const v = (e.target as HTMLSelectElement).value;
+  if (v === "match") return;
+  void annotator.setStyle({ family: v as FontChoice, match: null }).then(refreshStyle);
+});
+
 /** Show the style controls that matter for a tool or a selected markup type. */
 function showStyle(style: Style, kind: string): void {
   const k = kind.toLowerCase();
@@ -608,7 +716,8 @@ function showStyle(style: Style, kind: string): void {
   const visible: Record<string, boolean> = {
     width: stroked.includes(k),
     fill: shapes.includes(k),
-    font: k === "text" || k === "freetext",
+    font: k === "text" || k === "freetext" || k === "add-text" || k === "callout",
+    family: k === "text" || k === "freetext" || k === "add-text" || k === "callout",
     stamp: k === "stamp",
     opacity: k !== "select" && k !== "snapshot",
   };
@@ -619,7 +728,15 @@ function showStyle(style: Style, kind: string): void {
   $<HTMLInputElement>("style-color").value = hex;
   $<HTMLSelectElement>("style-width").value = String(style.width);
   $<HTMLSelectElement>("style-fill").value = style.fill ? toHex(style.fill) : "";
-  $<HTMLSelectElement>("style-font").value = String(style.fontSize);
+  const sizeSel = $<HTMLSelectElement>("style-font");
+  if (![...sizeSel.options].some((o) => o.value === String(style.fontSize))) {
+    // A matched size like 10.5 gets its own entry, kept in order.
+    const opt = new Option(String(style.fontSize), String(style.fontSize));
+    const after = [...sizeSel.options].find((o) => Number(o.value) > style.fontSize);
+    sizeSel.add(opt, after ?? null);
+  }
+  sizeSel.value = String(style.fontSize);
+  renderFamilies(style, k);
   $<HTMLSelectElement>("style-opacity").value = String(style.opacity);
   if (style.stamp) $<HTMLSelectElement>("style-stamp").value = style.stamp;
   void css;

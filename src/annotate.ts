@@ -22,6 +22,32 @@ export interface Style {
   width: number;
   fontSize: number;
   stamp: string;
+  /** Text tools: standard font family and style, e.g. "serif-b" (Times Bold). */
+  family?: FontChoice;
+  /** Add text: write in a font matched from the document's own text. */
+  match?: FontMatch | null;
+}
+
+export type FontChoice = "sans" | "sans-b" | "sans-i" | "sans-bi" | "serif" | "serif-b" | "serif-i" | "serif-bi" | "mono" | "mono-b" | "mono-i" | "mono-bi";
+
+export interface FontMatch {
+  fontName: string;
+  display: string;
+  family: "serif" | "sans" | "mono";
+  bold: boolean;
+  italic: boolean;
+}
+
+/** Split a font choice into family, bold and italic. */
+export function fontParts(c: FontChoice | undefined): { family: "serif" | "sans" | "mono"; bold: boolean; italic: boolean } {
+  const [family, v = ""] = (c ?? "sans").split("-") as ["serif" | "sans" | "mono", string?];
+  return { family, bold: v.includes("b"), italic: v.includes("i") };
+}
+
+/** The text-box (FreeText) font for a choice: every PDF app has these three. */
+export function boxFont(c: FontChoice | undefined): string {
+  const f = fontParts(c).family;
+  return f === "serif" ? "TiRo" : f === "mono" ? "Cour" : "Helv";
 }
 
 export interface AnnotatorHost {
@@ -316,6 +342,7 @@ export class Annotator {
         if (patch.opacity !== undefined) spec.opacity = patch.opacity;
         if (patch.width !== undefined) spec.borderWidth = patch.width;
         if (patch.fontSize !== undefined && sel.type === "FreeText") spec.fontSize = patch.fontSize;
+        if (patch.family !== undefined && sel.type === "FreeText") spec.font = boxFont(patch.family);
         return spec;
       };
       const items = sels.map((a) => ({ page: a.page, id: a.id, spec: specFor(a) })).filter((it) => Object.keys(it.spec).length);
@@ -863,7 +890,7 @@ export class Annotator {
         const r = { x: leftSide ? ex - w : ex, y: ey - h / 2, width: w, height: h };
         const edge: Pt = [leftSide ? r.x + w : r.x, ey];
         const knee: Pt = [edge[0] + (leftSide ? 16 : -16), ey];
-        await this.create(g.page, { type: "FreeText", rect: r, contents: String(v.t), fontSize: st.fontSize, textColor: st.color, callout: [g.start, knee, edge] });
+        await this.create(g.page, { type: "FreeText", rect: r, contents: String(v.t), fontSize: st.fontSize, font: boxFont(st.family), textColor: st.color, callout: [g.start, knee, edge] });
         break;
       }
       case "snapshot":
@@ -913,7 +940,7 @@ export class Annotator {
         if (!v || !String(v.text).trim()) return;
         const lines = String(v.text).split("\n");
         r.height = Math.max(r.height, Math.round(lines.length * st.fontSize * 1.3 + 8));
-        await this.create(g.page, { type: "FreeText", rect: r, contents: String(v.text), fontSize: st.fontSize, textColor: st.color, opacity: st.opacity });
+        await this.create(g.page, { type: "FreeText", rect: r, contents: String(v.text), fontSize: st.fontSize, font: boxFont(st.family), textColor: st.color, opacity: st.opacity });
         break;
       }
       case "stamp": {

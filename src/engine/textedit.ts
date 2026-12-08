@@ -191,6 +191,16 @@ export function blockAt(doc: mupdf.PDFDocument, index: number, x: number, y: num
 
 /** Find an embedded font on a page by name. */
 function findFont(doc: mupdf.PDFDocument, index: number, name: string): mupdf.Font | null {
+  // Usually on the same page; otherwise look through the rest of the document.
+  const n = doc.countPages();
+  for (let k = 0; k < n; k++) {
+    const f = findFontOnPage(doc, (index + k) % n, name);
+    if (f) return f;
+  }
+  return null;
+}
+
+function findFontOnPage(doc: mupdf.PDFDocument, index: number, name: string): mupdf.Font | null {
   const page = doc.loadPage(index);
   let found: mupdf.Font | null = null;
   const st = page.toStructuredText("preserve-whitespace");

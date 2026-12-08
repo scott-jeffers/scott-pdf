@@ -2494,3 +2494,13 @@ body.presenting .tabbar {
   .title-wrap > * { display: none; }
 }
 .save-status[hidden] { display: none; }
+
+/* Match font: pick text on the page. */
+body.picking-font #pages,
+body.picking-font #pages * {
+  cursor: crosshair !important;
+}
+#style-match[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--c-note) 18%, transparent);
+  color: var(--c-note);
+}

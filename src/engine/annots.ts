@@ -80,6 +80,7 @@ export function readAnnots(doc: mupdf.PDFDocument, index: number): AnnotData[] {
       const da = safe(() => a.getDefaultAppearance(), null);
       if (da) {
         data.fontSize = da.size;
+        data.font = da.font;
         data.textColor = rgb(da.color as mupdf.AnnotColor);
       }
     }
@@ -116,10 +117,12 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
     a.setBorderEffect(spec.cloudy ? "Cloudy" : "None");
     if (spec.cloudy) a.setBorderEffectIntensity(1);
   }
-  if (a.getType() === "FreeText" && (spec.fontSize !== undefined || spec.textColor !== undefined || spec.color !== undefined)) {
+  if (a.getType() === "FreeText" && (spec.fontSize !== undefined || spec.textColor !== undefined || spec.color !== undefined || spec.font !== undefined)) {
     const cur = safe(() => a.getDefaultAppearance(), { font: "Helv", size: 12, color: [0, 0, 0] as mupdf.AnnotColor });
     const color = spec.textColor ?? spec.color ?? (cur.color as [number, number, number]);
-    a.setDefaultAppearance("Helv", spec.fontSize ?? cur.size, color as mupdf.AnnotColor);
+    // Text boxes can use the three standard families every PDF app has.
+    const font = spec.font ?? (["Helv", "TiRo", "Cour"].includes(cur.font) ? cur.font : "Helv");
+    a.setDefaultAppearance(font, spec.fontSize ?? cur.size, color as mupdf.AnnotColor);
   }
   if (spec.callout && a.getType() === "FreeText") {
     a.setIntent("FreeTextCallout");

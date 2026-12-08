@@ -8,7 +8,7 @@ import { addAnnot, deleteAnnots, reorderAnnot, importAnnot, updateAnnot } from "
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
 import { findReplace, makePdfa, searchRegex } from "./convert";
-import { replaceBlock, replaceLine, type TextWriter } from "./textedit";
+import { replaceBlock, replaceLine, writeParagraph, type TextWriter } from "./textedit";
 import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers, flattenLayers } from "./extras";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField, recalculate } from "./forms";
 
@@ -81,7 +81,17 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       return "Edit text";
     }
     case "text-add": {
-      addPageText(doc, op.page, op.x, op.baseline, op.text, op.font, op.size, op.color);
+      if (op.match) {
+        const r = writeParagraph(
+          doc,
+          op.page,
+          op.text,
+          { x: op.x, width: Infinity, firstBaseline: op.baseline, lineGap: op.size * 1.2, align: "left", wrap: false },
+          { size: op.size, color: op.color, ...op.match },
+          textWriter(doc),
+        );
+        lastReport = r;
+      } else addPageText(doc, op.page, op.x, op.baseline, op.text, op.font, op.size, op.color);
       return "Add text";
     }
     case "outline-set": {

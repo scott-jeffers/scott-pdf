@@ -126,6 +126,7 @@ export interface AnnotData {
   cloudy?: boolean;
   icon?: string;
   fontSize?: number;
+  font?: string;
   textColor?: RGB | null;
 }
 
@@ -147,6 +148,8 @@ export interface AnnotSpec {
   cloudy?: boolean;
   icon?: string;
   fontSize?: number;
+  /** Text boxes: Helv, TiRo or Cour. */
+  font?: string;
   textColor?: RGB;
   /** Leader line for a callout text box: [arrow tip, knee, box edge]. */
   callout?: Pt[];
@@ -209,7 +212,18 @@ export type EditOp =
   | { op: "sanitize"; options: SanitizeOptions }
   | { op: "text-replace"; page: number; run: TextRun; text: string }
   | { op: "text-block-replace"; page: number; block: TextBlock; text: string }
-  | { op: "text-add"; page: number; x: number; baseline: number; text: string; font: string; size: number; color: RGB }
+  | {
+      op: "text-add";
+      page: number;
+      x: number;
+      baseline: number;
+      text: string;
+      font: string;
+      size: number;
+      color: RGB;
+      /** Write in an embedded font from the document (matched from existing text); standard fonts fill any gaps. */
+      match?: { fontName?: string; family: "serif" | "sans" | "mono"; bold: boolean; italic: boolean };
+    }
   | { op: "pdfa" }
   | { op: "a11y-basics"; lang: string; title: string }
   | { op: "link-add"; page: number; rect: { x: number; y: number; width: number; height: number }; uri: string | null; target: number | null }
