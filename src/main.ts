@@ -1363,6 +1363,7 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): 
       search.refresh();
       annotator.reset();
       formLayer.reset();
+      $("sidebar").classList.remove("open-mobile");
       viewer.load(info, { page: viewer.currentPage });
       if (organizer.isOpen) organizer.load(info, organizer.selection);
     }
@@ -1848,14 +1849,16 @@ zoomSelect.addEventListener("change", () => {
   } else if (v !== "custom") viewer.setZoom(Number(v));
 });
 
-// Phones held sideways are short: start with the sidebar closed so the page gets the room.
-if (matchMedia("(max-height: 500px) and (max-width: 1000px)").matches) {
+// Phones and tablets start with the sidebar closed, so the page gets the room.
+const touchFirst = matchMedia("(pointer: coarse) and (max-width: 1100px), (max-height: 500px) and (max-width: 1000px)").matches;
+if (touchFirst) {
   document.body.classList.add("sidebar-collapsed");
   $("toggle-sidebar").setAttribute("aria-pressed", "false");
 }
 $("toggle-sidebar").addEventListener("click", () => {
   if (window.matchMedia("(max-width: 720px)").matches) {
     // On phones the sidebar slides over the page.
+    document.body.classList.remove("sidebar-collapsed");
     const open = $("sidebar").classList.toggle("open-mobile");
     $("toggle-sidebar").setAttribute("aria-pressed", String(open));
     return;

@@ -45,6 +45,8 @@ export const RELEASES: Release[] = [
       "New Highlighter: a freehand marker that goes exactly where you drag (hold Shift for a straight stroke), drawn so the text underneath stays black and readable. It's now the main tool in the Highlight menu; Highlight text, which snaps to words, is still there.",
       "Phones: long-press anywhere on a page opens its menu (it only worked on markups before). With a drawing tool on, two fingers move and zoom the page, and touching a second finger never leaves a stray line.",
       "Phones: the Markup tools fit on one row (snap included); colours, width and opacity scroll sideways instead of being cut off. Small phones like the iPhone SE fit the toolbar in two rows. Menus never run off the bottom of the screen, typing boxes don't make iPhone zoom in, and phones held sideways start with the sidebar closed.",
+      "Phones and tablets start with the side panel closed (tap the panel button to open it).",
+      "Organize on touch screens: press and hold a page, then drag it to move it (the screen scrolls along near the edges). Hold and let go without moving for the page's menu, so it no longer pops up while you drag.",
       "Visual search (Tools): box a symbol and find every copy on this page or the whole set, including turned copies. Matches become count markers (totalled in Takeoff, optionally under an item) or boxes to review.",
       "Spaces (Measure menu): outline a room, or right-click an area and Make a space. Measurements inside are totalled by room with By space in the Takeoff tab, and in a By space sheet in the Excel export.",
       "Legends (Comment menu): a key of the markups on a sheet, with a sample of each, counts and totals. It updates itself as you mark up.",

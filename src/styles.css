@@ -3440,3 +3440,15 @@ body.split-open.sidebar-collapsed .workspace { grid-template-columns: 0 1fr 1fr;
 
 /* iPhone: no "Copy / Look Up / Share" bubble on a long press over the pages; ScottPDF's menu opens instead. */
 #pages { -webkit-touch-callout: none; }
+
+/* Organize on touch screens: press and hold a page to lift it, then drag */
+.org-card { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.org-card.lifted {
+  position: relative;
+  z-index: 5;
+  transform-origin: center;
+  box-shadow: 0 12px 30px rgb(0 0 0 / 0.35);
+  scale: 1.04;
+  transition: scale 0.12s;
+
+}

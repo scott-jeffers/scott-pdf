@@ -20,6 +20,9 @@ interface Card {
   rendered: boolean;
 }
 
+/** Touch-first screens drag pages with press-and-hold instead of the browser's drag and drop. */
+const COARSE = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+
 export class Organizer {
   private info: DocumentInfo | null = null;
   private cards: Card[] = [];
@@ -48,6 +51,8 @@ export class Organizer {
       if (!grid.contains(e.relatedTarget as Node)) this.setDrop(-1);
     });
     grid.addEventListener("drop", (e) => this.onDrop(e));
+    // While a page is lifted, a finger drags it instead of scrolling the grid.
+    grid.addEventListener("touchmove", (e) => this.touch?.lifted && e.preventDefault(), { passive: false });
     root.addEventListener("keydown", (e) => this.onKey(e));
   }
 
@@ -81,7 +86,9 @@ export class Organizer {
     info.pages.forEach((size, i) => {
       const el = document.createElement("div");
       el.className = "org-card";
-      el.draggable = true;
+      // Mouse: the browser's drag and drop. Touch: press and hold, then drag (below).
+      el.draggable = !COARSE;
+      el.addEventListener("pointerdown", (e) => this.onTouchDown(e, i, el));
       el.dataset.index = String(i);
       el.tabIndex = -1;
       el.setAttribute("role", "option");
@@ -284,6 +291,75 @@ export class Organizer {
 
   // ---- Drag to reorder ------------------------------------------------------
 
+  /** Touch: hold a page for a moment, then drag it (and any selected with it). Let go without moving for its menu. */
+  private touch: { id: number; i: number; el: HTMLElement; x: number; y: number; timer: number; lifted: boolean; moved: boolean } | null = null;
+
+  private onTouchDown(e: PointerEvent, i: number, el: HTMLElement): void {
+    if (e.pointerType !== "touch") return;
+    this.endTouch();
+    const t = { id: e.pointerId, i, el, x: e.clientX, y: e.clientY, lifted: false, moved: false, timer: 0 };
+    t.timer = window.setTimeout(() => {
+      t.lifted = true;
+      if (!this.selected.has(i)) this.select([i]);
+      el.classList.add("lifted");
+      this.grid.classList.add("dragging");
+      navigator.vibrate?.(8);
+    }, 280);
+    this.touch = t;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== t.id) return;
+      if (!t.lifted) {
+        // Moving before the hold: it's a scroll.
+        if (Math.hypot(ev.clientX - t.x, ev.clientY - t.y) > 10) this.endTouch();
+        return;
+      }
+      t.moved ||= Math.hypot(ev.clientX - t.x, ev.clientY - t.y) > 8;
+      el.style.transform = `translate(${ev.clientX - t.x}px, ${ev.clientY - t.y}px)`;
+      const under = document.elementsFromPoint(ev.clientX, ev.clientY).find((n) => n !== el && (n as HTMLElement).closest?.(".org-card") && !el.contains(n));
+      const card = (under as HTMLElement | undefined)?.closest<HTMLElement>(".org-card");
+      if (card && card !== el) {
+        const j = Number(card.dataset.index);
+        const r = card.getBoundingClientRect();
+        this.setDrop(ev.clientX < r.left + r.width / 2 ? j : j + 1);
+      }
+      // Near the top or bottom edge: scroll the grid along.
+      const g = this.grid.getBoundingClientRect();
+      if (ev.clientY < g.top + 50) this.grid.scrollTop -= 12;
+      else if (ev.clientY > g.bottom - 50) this.grid.scrollTop += 12;
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== t.id) return;
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      const wasLifted = t.lifted;
+      const moved = t.moved;
+      const at = this.dropIndex;
+      this.endTouch();
+      if (!wasLifted || ev.type === "pointercancel") return;
+      if (!moved) {
+        // Held and let go: the page's menu.
+        el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: ev.clientX, clientY: ev.clientY }));
+        return;
+      }
+      if (at >= 0) void this.moveSelectionTo(at);
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  }
+
+  private endTouch(): void {
+    const t = this.touch;
+    if (!t) return;
+    clearTimeout(t.timer);
+    t.el.classList.remove("lifted");
+    t.el.style.transform = "";
+    this.grid.classList.remove("dragging");
+    this.setDrop(-1);
+    this.touch = null;
+  }
+
   private onDragStart(e: DragEvent, i: number): void {
     if (!this.selected.has(i)) this.select([i]);
     e.dataTransfer!.effectAllowed = "move";
@@ -320,6 +396,12 @@ export class Organizer {
     this.setDrop(-1);
     this.grid.classList.remove("dragging");
     if (at < 0) return;
+    await this.moveSelectionTo(at);
+  }
+
+  /** Move the selected pages so they start at position `at`. */
+  private async moveSelectionTo(at: number): Promise<void> {
+    if (!this.info) return;
     const moving = this.selection;
     const all = [...Array(this.info.pageCount).keys()];
     const before = all.slice(0, at).filter((i) => !this.selected.has(i));

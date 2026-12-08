@@ -160,6 +160,8 @@ export function installContextMenu(root: HTMLElement, build: (target: HTMLElemen
         press = null;
         // Leave long-presses on page text to the browser's text selection.
         if (target.closest(".text-layer span") && !target.closest(".annot-box")) return;
+        // Organize handles its own press-and-hold: drag to move, or let go for the menu.
+        if (target.closest(".org-card")) return;
         open(target, x, y, true);
       }, 550),
     };
