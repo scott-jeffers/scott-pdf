@@ -24,7 +24,7 @@ function apply(): void {
   const pref = themePref();
   const dark = pref === "system" ? system.matches : pref === "dark";
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#1c1b1a" : "#fbfaf8");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#1c1b1a" : "#e9e6e2");
   for (const fn of listeners) fn(pref, dark);
 }
 
