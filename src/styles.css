@@ -1759,6 +1759,32 @@ textarea.ff {
   cursor: text;
 }
 
+.text-editor-box {
+  position: absolute;
+  z-index: 5;
+  pointer-events: auto;
+}
+
+.text-editor.paragraph {
+  position: static;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  box-sizing: border-box;
+}
+
+.text-editor-bar {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 3px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--focus);
+  color: #fff;
+  font: 6.5px/1.4 system-ui, sans-serif;
+  white-space: nowrap;
+}
+
 .pdf-link {
   position: absolute;
   pointer-events: auto;

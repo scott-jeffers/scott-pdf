@@ -82,7 +82,7 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] OCR in 29 languages (English built in, others downloaded once)
 - [x] Make scanned PDFs searchable and selectable
 - [x] Edit existing text line by line (matched to a standard font of the same style, size and color)
-- [ ] Edit text keeping the original embedded font; reflow whole paragraphs
+- [x] Edit whole paragraphs in their original embedded font, re-flowed to fit (a similar standard font fills in letters the embedded subset lacks); find & replace keeps fonts too
 - [x] Move, resize, replace and delete images
 - [x] Clickable links (web and in-document)
 - [x] Create and remove links

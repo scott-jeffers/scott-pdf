@@ -206,6 +206,7 @@ export type EditOp =
   | { op: "redact-apply"; blackBoxes: boolean }
   | { op: "sanitize"; options: SanitizeOptions }
   | { op: "text-replace"; page: number; run: TextRun; text: string }
+  | { op: "text-block-replace"; page: number; block: TextBlock; text: string }
   | { op: "text-add"; page: number; x: number; baseline: number; text: string; font: string; size: number; color: RGB }
   | { op: "pdfa" }
   | { op: "a11y-basics"; lang: string; title: string }
@@ -237,6 +238,31 @@ export interface TextRun {
   bold: boolean;
   italic: boolean;
   color: [number, number, number];
+  horizontal: boolean;
+  /** The embedded font's name, to reuse it when writing. */
+  fontName?: string;
+}
+
+/** A paragraph of page text, for editing as a whole. */
+export interface TextBlock {
+  text: string;
+  rect: { x: number; y: number; width: number; height: number };
+  /** Each line's box (text inside them is replaced). */
+  lines: { x: number; y: number; width: number; height: number }[];
+  x: number;
+  firstBaseline: number;
+  lineGap: number;
+  size: number;
+  color: [number, number, number];
+  family: "serif" | "sans" | "mono";
+  bold: boolean;
+  italic: boolean;
+  fontName: string;
+  /** Font name without the subset prefix, for showing. */
+  displayFont: string;
+  align: "left" | "center" | "right" | "justify";
+  /** More than one font, size or colour (they become the main style). */
+  mixedStyles: boolean;
   horizontal: boolean;
 }
 
@@ -478,6 +504,7 @@ export interface EngineCalls {
   "text-quads": { args: { page: number; from: Pt; to: Pt }; result: number[][] };
   "export-annots": { args: Record<string, never>; result: XfdfAnnot[] };
   widgets: { args: { page: number }; result: WidgetData[] };
+  "text-block-at": { args: { page: number; x: number; y: number }; result: TextBlock | null };
   "text-at": { args: { page: number; x: number; y: number }; result: TextRun | null };
   structure: { args: { pages: number[]; images: boolean }; result: PageStructure[] };
   "plain-text": { args: { pages: number[]; format: "text" | "html" }; result: string[] };

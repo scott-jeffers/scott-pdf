@@ -339,71 +339,109 @@ const FONT_CSS: Record<string, string> = { sans: "Helvetica, Arial, sans-serif",
 async function openTextEditor(page: number, x: number, y: number, mode: "edit" | "add", style: Style): Promise<void> {
   if (!state.info) return;
   document.querySelector(".text-editor")?.remove();
-  const run =
-    mode === "edit"
-      ? await engine.call("text-at", { page, x, y })
-      : {
-          text: "",
-          rect: { x, y, width: 220, height: style.fontSize * 1.3 },
-          x,
-          baseline: y + style.fontSize * 0.85,
-          size: style.fontSize,
-          family: "sans" as const,
-          bold: false,
-          italic: false,
-          color: style.color,
-          horizontal: true,
-        };
-  if (!run) {
-    toast("There's no text there to edit. Click on a line of text, or use Add text.");
+  const layer = viewer.pageLayer(page);
+  if (!layer) return;
+
+  if (mode === "add") {
+    addTextEditor(layer, page, x, y, style);
     return;
   }
-  if (!run.horizontal) {
+  const block = await engine.call("text-block-at", { page, x, y });
+  if (!block) {
+    toast("There's no text there to edit. Click on a paragraph, or use Add text.");
+    return;
+  }
+  if (!block.horizontal) {
     toast("Editing rotated or vertical text isn't supported yet.");
     return;
   }
-  const layer = viewer.pageLayer(page);
-  if (!layer) return;
+  const box = document.createElement("div");
+  box.className = "text-editor-box";
+  Object.assign(box.style, { left: `${block.rect.x - 2}px`, top: `${block.rect.y - 2}px`, width: `${block.rect.width + 4}px` });
+  const ed = document.createElement("div");
+  ed.className = "text-editor paragraph";
+  ed.contentEditable = "plaintext-only";
+  ed.spellcheck = true;
+  ed.setAttribute("role", "textbox");
+  ed.setAttribute("aria-multiline", "true");
+  ed.setAttribute("aria-label", "Edit paragraph");
+  ed.textContent = block.text;
+  Object.assign(ed.style, {
+    width: `${block.rect.width}px`,
+    minHeight: `${block.rect.height}px`,
+    padding: "2px",
+    fontSize: `${block.size}px`,
+    lineHeight: `${block.lineGap}px`,
+    fontFamily: FONT_CSS[block.family],
+    fontWeight: block.bold ? "bold" : "normal",
+    fontStyle: block.italic ? "italic" : "normal",
+    color: css(block.color),
+    textAlign: block.align,
+  });
+  const bar = document.createElement("div");
+  bar.className = "text-editor-bar";
+  bar.textContent = `${block.displayFont} · ${block.size} pt${block.mixedStyles ? " · mixed styles become the main style" : ""} · Ctrl+Enter to save · Esc to cancel`;
+  box.append(bar, ed);
+  layer.append(box);
+  ed.focus();
+  window.getSelection()?.selectAllChildren(ed);
+  let done = false;
+  const finish = async (commit: boolean) => {
+    if (done) return;
+    done = true;
+    const text = (ed.innerText ?? "").replace(/\n+$/, "").replace(/\u00a0/g, " ");
+    box.remove();
+    if (!commit || text === block.text) return;
+    const info = await edit({ op: "text-block-replace", page, block, text });
+    const r = info?.report as { substituted?: number; extraLines?: number } | undefined;
+    const notes: string[] = [];
+    if (r?.substituted) notes.push(`${r.substituted} ${r.substituted === 1 ? "character wasn't" : "characters weren't"} in the original font (${block.displayFont}), so a similar standard font was used for ${r.substituted === 1 ? "it" : "them"}.`);
+    if (r?.extraLines) notes.push(`The paragraph is now ${r.extraLines} ${r.extraLines === 1 ? "line" : "lines"} longer and may overlap what's below.`);
+    if (notes.length) toast(notes.join(" "));
+  };
+  ed.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") void finish(false);
+    else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      void finish(true);
+    }
+  });
+  box.addEventListener("pointerdown", (e) => e.stopPropagation());
+  ed.addEventListener("blur", () => void finish(true));
+}
+
+/** Type new text onto the page in a standard font. */
+function addTextEditor(layer: HTMLElement, page: number, x: number, y: number, style: Style): void {
   const ed = document.createElement("div");
   ed.className = "text-editor";
   ed.contentEditable = "plaintext-only";
   ed.spellcheck = true;
-  ed.textContent = run.text;
+  ed.setAttribute("role", "textbox");
+  ed.setAttribute("aria-label", "New text");
   Object.assign(ed.style, {
-    left: `${run.rect.x - 1}px`,
-    top: `${run.rect.y - 1}px`,
-    minWidth: `${Math.max(run.rect.width + 2, 60)}px`,
-    minHeight: `${run.rect.height + 2}px`,
-    fontSize: `${run.size}px`,
-    lineHeight: `${run.rect.height}px`,
-    fontFamily: FONT_CSS[run.family],
-    fontWeight: run.bold ? "bold" : "normal",
-    fontStyle: run.italic ? "italic" : "normal",
-    color: css(run.color),
+    left: `${x - 1}px`,
+    top: `${y - 1}px`,
+    minWidth: "220px",
+    minHeight: `${style.fontSize * 1.3 + 2}px`,
+    fontSize: `${style.fontSize}px`,
+    lineHeight: `${style.fontSize * 1.2}px`,
+    fontFamily: FONT_CSS.sans,
+    color: css(style.color),
   });
   layer.append(ed);
   ed.focus();
-  const sel = window.getSelection();
-  sel?.selectAllChildren(ed);
   let done = false;
   const finish = async (commit: boolean) => {
     if (done) return;
     done = true;
     const text = (ed.innerText ?? "").replace(/\n$/, "");
     ed.remove();
-    if (!commit) return;
-    if (mode === "edit" && text !== run.text) await edit({ op: "text-replace", page, run, text });
-    if (mode === "add" && text.trim()) {
-      await edit({ op: "text-add", page, x: run.x, baseline: run.baseline, text, font: "Helvetica", size: run.size, color: run.color });
-    }
+    if (commit && text.trim()) await edit({ op: "text-add", page, x, baseline: y + style.fontSize * 0.85, text, font: "Helvetica", size: style.fontSize, color: style.color });
   };
   ed.addEventListener("keydown", (e) => {
     e.stopPropagation();
     if (e.key === "Escape") void finish(false);
-    else if (e.key === "Enter" && !e.shiftKey && mode === "edit") {
-      e.preventDefault();
-      void finish(true);
-    }
   });
   ed.addEventListener("pointerdown", (e) => e.stopPropagation());
   ed.addEventListener("blur", () => void finish(true));

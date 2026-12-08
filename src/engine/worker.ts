@@ -17,6 +17,7 @@ import type {
   TextLine,
 } from "./protocol";
 import { readWidgets, formData } from "./forms";
+import { blockAt } from "./textedit";
 import { hasSignatures, listSignatures, prepareSignature } from "./signatures";
 import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./reports";
 import { openPdf } from "./edit";
@@ -400,6 +401,7 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   "export-annots": () => exportAnnots(requireDoc()),
   widgets: ({ page }) => readWidgets(requireDoc(), page),
   "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),
+  "text-block-at": ({ page, x, y }) => blockAt(requireDoc(), page, x, y),
   check: () => checkDocument(requireDoc()),
   measurements: () => listMeasurements(requireDoc()),
   "html-to-pdf": ({ html }) => htmlToPdf(html),

@@ -6,7 +6,8 @@ import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./pro
 import { addAnnot, deleteAnnots, reorderAnnot, importAnnot, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
-import { findReplace, makePdfa, replaceText, searchRegex } from "./convert";
+import { findReplace, makePdfa, searchRegex } from "./convert";
+import { replaceBlock, replaceLine, type TextWriter } from "./textedit";
 import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers, flattenLayers } from "./extras";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField, recalculate } from "./forms";
 
@@ -70,7 +71,12 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
   lastReport = undefined;
   switch (op.op) {
     case "text-replace": {
-      replaceText(doc, op.page, op.run, op.text, { addText: (p, x, b, t, f, sz, c) => addPageText(doc, p, x, b, t, f, sz, c) });
+      replaceLine(doc, op.page, op.run, op.text, textWriter(doc));
+      return "Edit text";
+    }
+    case "text-block-replace": {
+      const r = replaceBlock(doc, op.page, op.block, op.text, textWriter(doc));
+      lastReport = r;
       return "Edit text";
     }
     case "text-add": {
@@ -98,9 +104,7 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
     }
     case "find-replace": {
       const pages = op.pages ?? [...Array(doc.countPages()).keys()];
-      lastCount = findReplace(doc, pages, searchRegex(op.find, op.matchCase, op.wholeWord), op.replace, {
-        addText: (p, x, b, t, f, sz, c) => addPageText(doc, p, x, b, t, f, sz, c),
-      });
+      lastCount = findReplace(doc, pages, searchRegex(op.find, op.matchCase, op.wholeWord), op.replace, (d, i, run, text) => replaceLine(d, i, run, text, textWriter(doc)));
       if (!lastCount) throw new Error(`“${op.find}” wasn't found.`);
       return "Replace text";
     }
@@ -801,6 +805,60 @@ function pageFont(doc: mupdf.PDFDocument, page: mupdf.PDFObject, fontName: strin
   }
   fonts.put(key, ref);
   return { key, font };
+}
+
+/**
+ * Writes edited page text. Embedded fonts from the document are added once
+ * per edit (as Identity-H fonts built from the same font program); standard
+ * fonts are used for any letters they lack.
+ */
+function textWriter(doc: mupdf.PDFDocument): TextWriter {
+  const embedded = new Map<string, mupdf.PDFObject | null>();
+  return {
+    fontKey(index, font) {
+      const page = pageObject(doc, index);
+      if (typeof font === "string") return pageFont(doc, page, font).key;
+      let ref = embedded.get(font.getName());
+      if (ref === undefined) {
+        try {
+          ref = doc.addFont(font);
+        } catch {
+          ref = null; // e.g. Type 3 or unusual font programs
+        }
+        embedded.set(font.getName(), ref);
+      }
+      if (!ref) return null;
+      const key = `SPDFE${ref.isIndirect() ? ref.asIndirect() : 0}`;
+      let res = page.get("Resources");
+      if (res.isNull()) {
+        const inherited = page.getInheritable("Resources");
+        const own = doc.newDictionary();
+        if (!inherited.isNull()) inherited.forEach((val, k) => own.put(k as string, val));
+        page.put("Resources", own);
+        res = page.get("Resources");
+      }
+      let fonts = res.get("Font");
+      if (fonts.isNull()) {
+        res.put("Font", doc.newDictionary());
+        fonts = res.get("Font");
+      }
+      fonts.put(key, ref);
+      return key;
+    },
+    write(index, content) {
+      const page = pageObject(doc, index);
+      const [x0, y0, x1, y1] = visibleBox(page);
+      const rot = rotation(page);
+      const base = rot === 90 ? [0, 1, -1, 0, x1, y0] : rot === 180 ? [-1, 0, 0, -1, x1, y1] : rot === 270 ? [0, -1, 1, 0, x0, y1] : [1, 0, 0, 1, x0, y0];
+      wrapContents(doc, page, "", `q ${base.map(fmt).join(" ")} cm\n${content}Q\n`);
+    },
+    pageHeight(index) {
+      const page = pageObject(doc, index);
+      const [x0, y0, x1, y1] = visibleBox(page);
+      return rotation(page) % 180 === 0 ? y1 - y0 : x1 - x0;
+    },
+    standardFont: (name) => loadFont(name),
+  };
 }
 
 /** Write text into the page content (not an annotation). Multiple lines allowed. */

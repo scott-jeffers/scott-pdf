@@ -104,6 +104,7 @@ function runFromLine(line: LineInfo, ox: number, oy: number): TextRun {
     italic: first.font.isItalic() || /italic|oblique/i.test(first.font.getName()),
     color: rgbOf(first.color),
     horizontal: Math.abs(line.dir[1]) < 0.01 && line.dir[0] > 0,
+    fontName: first.font.getName(),
   };
 }
 
@@ -150,7 +151,7 @@ export function findReplace(
   pages: number[],
   re: RegExp,
   replacement: string,
-  helpers: Parameters<typeof replaceText>[4],
+  replace: (doc: mupdf.PDFDocument, index: number, run: TextRun, text: string) => void,
 ): number {
   let count = 0;
   for (const i of pages) {
@@ -170,67 +171,9 @@ export function findReplace(
         re.lastIndex = 0;
         runs.push({ run, text: run.text.replace(re, replacement) });
       }
-    for (const r of runs) replaceText(doc, i, r.run, r.text, helpers);
+    for (const r of runs) replace(doc, i, r.run, r.text);
   }
   return count;
-}
-
-// ---- Replacing text -----------------------------------------------------------
-
-const BASE14: Record<string, string[]> = {
-  sans: ["Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"],
-  serif: ["Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"],
-  mono: ["Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"],
-};
-
-export function baseFontName(run: Pick<TextRun, "family" | "bold" | "italic">): string {
-  return BASE14[run.family][(run.bold ? 1 : 0) + (run.italic ? 2 : 0)];
-}
-
-/**
- * Remove the text inside `rect` (only text: images and drawings stay) and
- * write new text in its place. Other pending redaction marks are left alone.
- */
-export function replaceText(
-  doc: mupdf.PDFDocument,
-  index: number,
-  run: TextRun,
-  text: string,
-  helpers: { addText(page: number, x: number, baseline: number, text: string, font: string, size: number, color: [number, number, number]): void },
-): void {
-  const pageObj = doc.findPage(index);
-  // Set aside redaction marks the person made, so only ours is applied.
-  const annots = pageObj.get("Annots");
-  const parked: mupdf.PDFObject[] = [];
-  if (annots.isArray()) {
-    for (let i = annots.length - 1; i >= 0; i--) {
-      const a = annots.get(i);
-      const st = a.get("Subtype");
-      if (st.isName() && st.asName() === "Redact") {
-        parked.push(a);
-        annots.delete(i);
-      }
-    }
-  }
-  const page = doc.loadPage(index);
-  const [ox, oy] = page.getBounds();
-  const r = run.rect;
-  const red = page.createAnnotation("Redact");
-  // A hair inside the line box, so neighbouring lines are untouched.
-  red.setRect([r.x + ox, r.y + oy + r.height * 0.15, r.x + ox + r.width, r.y + oy + r.height * 0.85]);
-  red.update();
-  page.applyRedactions(false, mupdf.PDFPage.REDACT_IMAGE_NONE, mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_REMOVE);
-  page.destroy();
-  const after = doc.findPage(index).get("Annots");
-  if (parked.length) {
-    if (after.isArray()) for (const a of parked.reverse()) after.push(a);
-    else {
-      const arr = doc.newArray();
-      for (const a of parked.reverse()) arr.push(a);
-      doc.findPage(index).put("Annots", arr);
-    }
-  }
-  if (text.trim()) helpers.addText(index, run.x, run.baseline, text, baseFontName(run), run.size, run.color);
 }
 
 // ---- Structure for export (Word, Excel, PowerPoint, Markdown) -----------------
