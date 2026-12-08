@@ -113,51 +113,114 @@ export class Viewer {
     new ResizeObserver(() => {
       if (this.info && this.mode !== "custom") this.applyZoom(this.mode === "fit-width" ? this.fitWidthZoom() : this.fitPageZoom(), this.mode);
     }).observe(els.scroller);
-    // Pinch to zoom on touch screens.
+    // Pinch to zoom on touch screens. While the fingers move, the pages are only
+    // scaled and moved with a CSS transform (smooth, no re-layout); when they lift,
+    // the real zoom is applied and the spot that was under the fingers stays there.
     const touches = new Map<number, { x: number; y: number }>();
-    let pinch: { dist: number; zoom: number; mid: { x: number; y: number } } | null = null;
+    let pinch: { dist: number; zoom: number; m0: { x: number; y: number }; page: number; fx: number; fy: number; scale: number; m: { x: number; y: number } } | null = null;
+    let pinchFrame = 0;
     const middle = () => {
       const [a, b] = [...touches.values()];
       return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     };
-    let pinchFrame = 0;
     const spread = () => {
       const [a, b] = [...touches.values()];
-      return Math.hypot(a.x - b.x, a.y - b.y);
+      return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
     };
+    const startPinch = () => {
+      if (!this.info || !this.pages.length) return;
+      const m0 = middle();
+      // The page under the fingers, and where on it they are (0..1).
+      let page = this.current;
+      for (const v of this.pages) {
+        const r = v.el.getBoundingClientRect();
+        if (m0.y >= r.top && m0.y <= r.bottom) {
+          page = v.index;
+          break;
+        }
+      }
+      const r = this.pages[page].el.getBoundingClientRect();
+      pinch = { dist: spread(), zoom: this.zoom, m0, page, fx: (m0.x - r.left) / r.width, fy: (m0.y - r.top) / r.height, scale: 1, m: m0 };
+      const pr = els.pages.getBoundingClientRect();
+      els.pages.style.transformOrigin = `${m0.x - pr.left}px ${m0.y - pr.top}px`;
+      els.pages.style.willChange = "transform";
+    };
+    const endPinch = () => {
+      const p = pinch;
+      pinch = null;
+      cancelAnimationFrame(pinchFrame);
+      if (!p) return;
+      const zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, p.zoom * p.scale));
+      // Apply the zoom with the transform still on, then line the spot back up and drop the transform in one go.
+      this.applyZoom(zoom, "custom");
+      els.pages.style.transform = "";
+      els.pages.style.willChange = "";
+      const view = this.pages[p.page];
+      if (!view) return;
+      const r = view.el.getBoundingClientRect();
+      els.scroller.scrollLeft += r.left + p.fx * r.width - p.m.x;
+      els.scroller.scrollTop += r.top + p.fy * r.height - p.m.y;
+      this.updateCurrentPage();
+    };
+    let lastTap = { t: 0, x: 0, y: 0 };
+    let tapStart = { t: 0, x: 0, y: 0, multi: false };
     els.scroller.addEventListener("pointerdown", (e) => {
       if (e.pointerType !== "touch") return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touches.size === 2 && this.info) pinch = { dist: spread(), zoom: this.zoom, mid: middle() };
+      if (touches.size === 1) tapStart = { t: e.timeStamp, x: e.clientX, y: e.clientY, multi: false };
+      if (touches.size === 2) {
+        tapStart.multi = true;
+        startPinch();
+      }
+    });
+    // Double-tap the page: zoom in there; double-tap again: back to fit width.
+    els.scroller.addEventListener("pointerup", (e) => {
+      if (e.pointerType !== "touch" || tapStart.multi || e.timeStamp - tapStart.t > 250 || Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 12) return;
+      const t = e.target as HTMLElement;
+      if (els.pages.classList.contains("drawing") || t.closest(".annot-box, .form-layer > *, .pdf-link, input, textarea, button, select, .text-editor-box")) return;
+      if (e.timeStamp - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
+        lastTap = { t: 0, x: 0, y: 0 };
+        const fit = this.fitWidthZoom();
+        if (this.zoom > fit * 1.3) this.zoomAt(fit, e.clientX, e.clientY, "fit-width");
+        else this.zoomAt(fit * 2.5, e.clientX, e.clientY);
+        return;
+      }
+      lastTap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
     });
     els.scroller.addEventListener("pointermove", (e) => {
       if (!touches.has(e.pointerId)) return;
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (!pinch || touches.size !== 2) return;
-      // While drawing, the page doesn't scroll by itself: two fingers move it.
-      if (els.pages.classList.contains("drawing")) {
-        const m = middle();
-        els.scroller.scrollLeft -= m.x - pinch.mid.x;
-        els.scroller.scrollTop -= m.y - pinch.mid.y;
-        pinch.mid = m;
-      }
-      const next = pinch.zoom * (spread() / pinch.dist);
+      const p = pinch;
+      if (!p || touches.size !== 2) return;
+      const lo = ZOOM_MIN / p.zoom;
+      const hi = ZOOM_MAX / p.zoom;
+      p.scale = Math.min(hi, Math.max(lo, spread() / p.dist));
+      p.m = middle();
       cancelAnimationFrame(pinchFrame);
-      pinchFrame = requestAnimationFrame(() => this.setZoom(next));
+      pinchFrame = requestAnimationFrame(() => {
+        if (pinch !== p) return;
+        els.pages.style.transform = `translate(${p.m.x - p.m0.x}px, ${p.m.y - p.m0.y}px) scale(${p.scale})`;
+      });
     });
+    // Two fingers belong to the pinch: the browser mustn't scroll at the same time.
+    els.scroller.addEventListener("touchmove", (e) => e.touches.length > 1 && e.preventDefault(), { passive: false });
     const lift = (e: PointerEvent) => {
-      touches.delete(e.pointerId);
-      if (touches.size < 2) pinch = null;
+      if (!touches.delete(e.pointerId)) return;
+      if (touches.size < 2 && pinch) endPinch();
     };
     els.scroller.addEventListener("pointerup", lift);
     els.scroller.addEventListener("pointercancel", lift);
+    window.addEventListener("pointerup", lift, true);
+    // Safari's own pinch gestures: the app does the zooming, not the browser.
+    for (const ev of ["gesturestart", "gesturechange"]) els.scroller.addEventListener(ev, (e) => e.preventDefault());
     els.scroller.addEventListener(
       "wheel",
       (e) => {
         if (!this.info || !(e.ctrlKey || e.metaKey)) return;
         e.preventDefault();
         const factor = Math.exp(-e.deltaY * 0.0025);
-        this.setZoom(this.zoom * factor);
+        // Trackpad pinch and Ctrl+wheel zoom around the pointer.
+        this.zoomAt(this.zoom * factor, e.clientX, e.clientY);
       },
       { passive: false },
     );
@@ -300,6 +363,27 @@ export class Viewer {
 
   setZoom(zoom: number): void {
     this.applyZoom(zoom, "custom");
+  }
+
+  /** Zoom keeping the spot under a screen point where it is. */
+  zoomAt(zoom: number, x: number, y: number, mode: ZoomMode = "custom"): void {
+    if (!this.info || !this.pages.length) return;
+    let view = this.pages[this.current];
+    for (const v of this.pages) {
+      const r = v.el.getBoundingClientRect();
+      if (y >= r.top && y <= r.bottom) {
+        view = v;
+        break;
+      }
+    }
+    const r0 = view.el.getBoundingClientRect();
+    const fx = (x - r0.left) / r0.width;
+    const fy = (y - r0.top) / r0.height;
+    this.applyZoom(zoom, mode);
+    const r = view.el.getBoundingClientRect();
+    this.els.scroller.scrollLeft += r.left + fx * r.width - x;
+    this.els.scroller.scrollTop += r.top + fy * r.height - y;
+    this.updateCurrentPage();
   }
 
   setMode(mode: ZoomMode): void {

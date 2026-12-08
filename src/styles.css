@@ -3452,3 +3452,12 @@ body.split-open.sidebar-collapsed .workspace { grid-template-columns: 0 1fr 1fr;
   transition: scale 0.12s;
 
 }
+
+/* Touch: a held item glows to say "let go for the menu" */
+.press-armed {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent) !important;
+  outline-offset: 2px;
+  transition: outline-color 0.15s;
+}
+/* No iPhone callouts (link previews, image save) anywhere in the app; text can still be selected. */
+body { -webkit-touch-callout: none; }

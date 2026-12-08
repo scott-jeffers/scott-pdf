@@ -142,34 +142,52 @@ export function installContextMenu(root: HTMLElement, build: (target: HTMLElemen
     if (field) showMenu(e.clientX, e.clientY, editMenu(field), "Edit");
   });
 
-  let press: { id: number; x: number; y: number; timer: number } | null = null;
+  /*
+   * Touch: press and hold, then let go, for the menu (the same everywhere: pages,
+   * markups, tabs, tools, fields). Moving the finger before letting go cancels it,
+   * so holding then dragging moves things instead. A short buzz says it's ready.
+   */
+  let press: { id: number; x: number; y: number; timer: number; armed: boolean; target: HTMLElement; mark: HTMLElement | null } | null = null;
   const cancel = () => {
-    if (press) clearTimeout(press.timer);
+    if (!press) return;
+    clearTimeout(press.timer);
+    press.mark?.classList.remove("press-armed");
     press = null;
   };
   root.addEventListener("pointerdown", (e) => {
     if (e.pointerType !== "touch") return;
-    cancel();
+    // A second finger means pinch or pan.
+    if (press) return cancel();
     const target = e.target as HTMLElement;
-    const { clientX: x, clientY: y } = e;
-    press = {
-      id: e.pointerId,
-      x,
-      y,
-      timer: window.setTimeout(() => {
-        press = null;
-        // Leave long-presses on page text to the browser's text selection.
-        if (target.closest(".text-layer span") && !target.closest(".annot-box")) return;
-        // Organize handles its own press-and-hold: drag to move, or let go for the menu.
-        if (target.closest(".org-card")) return;
-        open(target, x, y, true);
-      }, 550),
-    };
+    // Long-presses on page text are the browser's text selection; Organize has its own.
+    if ((target.closest(".text-layer span") && !target.closest(".annot-box")) || target.closest(".org-card")) return;
+    const p = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: 0, armed: false, target, mark: null as HTMLElement | null };
+    p.timer = window.setTimeout(() => {
+      p.armed = true;
+      p.mark = target.closest<HTMLElement>(".annot-box, .doc-tab, .thumb, .ff-frame, .viewport-tag, .space-tag, button, .menu-item, .page") ?? null;
+      p.mark?.classList.add("press-armed");
+      navigator.vibrate?.(8);
+    }, 450);
+    press = p;
   });
   root.addEventListener("pointermove", (e) => {
     if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancel();
   });
-  root.addEventListener("pointerup", cancel);
+  root.addEventListener("pointerup", (e) => {
+    const p = press;
+    if (!p || e.pointerId !== p.id) return;
+    cancel();
+    if (!p.armed) return;
+    if (open(p.target, p.x, p.y, true)) {
+      // The tap that ends the hold isn't a click on what's underneath.
+      const swallow = (c: Event) => {
+        c.stopPropagation();
+        c.preventDefault();
+      };
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 500);
+    }
+  });
   root.addEventListener("pointercancel", cancel);
 }
 
