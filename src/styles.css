@@ -215,35 +215,34 @@ body:not(.has-doc) .doc-only {
 }
 
 
-.title-wrap {
-  flex: 0 1 auto;
+/* The file name floats in the empty middle of the bar. It lives inside the spacer,
+   whose width doesn't depend on it, so a long or changing name never moves a button. */
+.toolbar-spacer {
+  flex: 1 1 0;
   min-width: 0;
-  max-width: 280px;
+  display: flex;
+  justify-content: center;
+  container-type: inline-size;
   overflow: hidden;
+}
+.title-wrap {
+  min-width: 0;
+  max-width: calc(100% - 24px);
   display: flex;
   align-items: center;
-  justify-content: flex-start;
   gap: 8px;
-  padding-left: 4px;
 }
-.title-wrap:empty,
 body:not(.has-doc) .title-wrap {
   display: none;
 }
-.toolbar > .group.lead {
-  border-right: 0;
-  padding-right: 0;
-}
-body.has-doc .title-wrap {
-  border-right: 1px solid var(--line);
-  padding-right: 10px;
-  height: 28px;
+/* Too little room for a useful name: leave it to the window title. */
+@container (max-width: 140px) {
+  .title-wrap {
+    display: none;
+  }
 }
 .toolbar > .group {
   flex: none;
-}
-.toolbar-spacer {
-  flex: 1;
 }
 /* Mid-size windows: Markup, Organize and Tools become icons (their names stay as tooltips). */
 @media (max-width: 1280px) {
@@ -274,14 +273,6 @@ body.has-doc .title-wrap {
   }
   #zoom-select {
     width: 92px;
-  }
-  .title-wrap,
-  body.has-doc .title-wrap {
-    display: none;
-  }
-  .toolbar > .group.lead {
-    border-right: 1px solid var(--line);
-    padding-right: 8px;
   }
 }
 /* Save with a ▾ for Save as / Save a copy. */

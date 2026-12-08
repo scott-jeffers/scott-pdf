@@ -137,6 +137,7 @@ High-fidelity Office conversion is the hardest problem on this list. The goal is
 - [x] Phone and tablet layout, pinch to zoom
 - [ ] Translations of the interface
 - [ ] Plugin system for community tools
+- [ ] "Report a problem" in Help: no account or email needed. A small Cloudflare Worker files it as a GitHub issue (labelled "user report"), with Turnstile and rate limiting against spam. Sends only what the person typed plus version, browser and recent errors, shown before sending; never the PDF.
 
 ## Principles
 
