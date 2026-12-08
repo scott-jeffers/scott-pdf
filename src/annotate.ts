@@ -2,7 +2,7 @@
 // Everything is saved as standard PDF annotations, so other PDF apps show it.
 
 import type { Engine } from "./engine/client";
-import type { AnnotData, AnnotSpec, ButtonAction, DocumentInfo, EditOp, FieldKind, Pt, RGB, Viewport } from "./engine/protocol";
+import type { AnnotData, AnnotSpec, ButtonAction, DocumentInfo, EditOp, FieldKind, Pt, RGB, Space, Viewport } from "./engine/protocol";
 import { imageSize } from "./sign";
 import { openForm, showField } from "./dialog";
 import { Snapper, snapMarker, type SnapKind } from "./snap";
@@ -13,7 +13,7 @@ export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig" | "field-button"
-  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "m-fill" | "chest" | "vsearch" | "edit-text" | "add-text"
+  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "m-fill" | "m-space" | "legend" | "chest" | "vsearch" | "edit-text" | "add-text"
   | "callout" | "link" | "edit-image" | "field-date" | "field-list" | "snapshot";
 
 export interface Style {
@@ -61,6 +61,12 @@ export interface AnnotatorHost {
   parseLength(page: number, text: string, at?: Pt): number | null;
   /** Viewports on a page, drawn as labelled frames while marking up. */
   viewports(page: number): Viewport[];
+  /** Spaces on a page, drawn as named outlines while marking up. */
+  spaces(page: number): Space[];
+  /** A space was outlined: ask for its name. */
+  addSpace(page: number, points: Pt[]): void;
+  /** Place a legend with its top-left corner here. */
+  addLegend(page: number, at: Pt): void;
   /** Dynamic Fill: measure the closed area around a point. */
   fill(page: number, at: Pt, style: Style): Promise<void>;
   /** Place the Tool Chest tool being used. */
@@ -90,10 +96,10 @@ export interface AnnotatorHost {
 }
 
 /** Tools that snap to the page's line work. */
-const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-viewport"]);
+const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-viewport", "m-space"]);
 
 /** Tools drawn by clicking points one at a time. */
-const POLY_TOOLS = new Set<ToolId>(["polygon", "polyline", "cloud", "m-perimeter", "m-area", "m-volume", "m-cutout", "m-angle", "m-arc"]);
+const POLY_TOOLS = new Set<ToolId>(["m-space", "polygon", "polyline", "cloud", "m-perimeter", "m-area", "m-volume", "m-cutout", "m-angle", "m-arc"]);
 /** Point-by-point tools that don't close into a shape. */
 const OPEN_POLY = new Set<ToolId>(["polyline", "m-perimeter", "m-angle", "m-arc"]);
 
@@ -103,7 +109,7 @@ const MARKUP_TYPES = new Set(["Highlight", "Underline", "StrikeOut", "Squiggly"]
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
-const ONE_SHOT = new Set<ToolId>(["vsearch", "m-viewport", "field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig", "field-button"]);
+const ONE_SHOT = new Set<ToolId>(["legend", "vsearch", "m-viewport", "field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig", "field-button"]);
 const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
   "field-text": "text",
   "field-check": "checkbox",
@@ -158,6 +164,8 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "m-viewport": s({ color: [0.1, 0.45, 0.9], width: 1 }),
     "m-fill": s({ color: [0.1, 0.55, 0.3], width: 1.5 }),
     chest: s({}),
+    "m-space": s({ color: [0.45, 0.3, 0.75], width: 1 }),
+    legend: s({}),
     vsearch: s({ color: [0.1, 0.45, 0.9] }),
     "edit-text": s({}),
     "add-text": s({ color: [0, 0, 0], fontSize: 11 }),
@@ -516,6 +524,31 @@ export class Annotator {
       el.append(tag);
       frag.append(el);
     });
+    const spaces = this.host.spaces(page);
+    if (spaces.length) {
+      const size = this.viewer.document!.pages[page];
+      const svg = document.createElementNS(SVG, "svg");
+      svg.classList.add("space-shapes");
+      svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
+      svg.style.width = `${size.width}px`;
+      svg.style.height = `${size.height}px`;
+      svg.innerHTML = spaces.map((sp) => `<polygon points="${sp.points.map((p) => p.join(",")).join(" ")}" fill="${css(sp.color)}" fill-opacity="0.07" stroke="${css(sp.color)}" stroke-width="1.2" stroke-dasharray="5 3"/>`).join("");
+      frag.append(svg);
+      spaces.forEach((sp, i) => {
+        const tag = document.createElement("button");
+        tag.type = "button";
+        tag.className = "space-tag";
+        tag.dataset.page = String(page);
+        tag.dataset.index = String(i);
+        // Top-left inside the outline, clear of measurement labels in the middle.
+        tag.style.left = `${Math.min(...sp.points.map((p) => p[0])) + 4}px`;
+        tag.style.top = `${Math.min(...sp.points.map((p) => p[1])) + 4}px`;
+        tag.style.background = css(sp.color);
+        tag.textContent = sp.name;
+        tag.title = "Space: measurements inside it are totalled by space in the Takeoff tab. Click to rename.";
+        frag.append(tag);
+      });
+    }
     for (const a of this.annots.get(page) ?? []) {
       if (a.replyTo !== null || !a.editable) continue;
       const box = document.createElement("div");
@@ -728,6 +761,11 @@ export class Annotator {
     }
     if (this.tool === "edit-text" || this.tool === "add-text") {
       this.host.editText(hit.page, hit.x, hit.y, this.tool === "edit-text" ? "edit" : "add", this.style);
+      return;
+    }
+    if (this.tool === "legend") {
+      this.setTool("select");
+      this.host.addLegend(hit.page, [hit.x, hit.y]);
       return;
     }
     if (this.tool === "chest") {
@@ -1238,6 +1276,9 @@ export class Annotator {
         return;
       case "m-cutout":
         void this.cutout(poly.page, poly.pts);
+        return;
+      case "m-space":
+        this.host.addSpace(poly.page, poly.pts);
         return;
     }
     void this.create(poly.page, {

@@ -4,6 +4,7 @@
 import * as mupdf from "mupdf";
 import { now } from "./clock";
 import type { EditOp, Metadata, PageScale, Permission, Viewport, Pt, SaveOptions, StampSpec } from "./protocol";
+import { addLegend, readSpaces, refreshLegends, writeSpaces } from "./legend";
 import { customLabels as readLabels, linkSheets, writeLabels } from "./sheets";
 import { DEFAULT_SCALE, measureOf, scaleAt, type MeasureExtras, type MeasureKind } from "./measurefmt";
 import { addAnnot, cutoutsOf, deleteAnnots, finishAppearance, reorderAnnot, importAnnot, rotateAnnots, setCutouts, updateAnnot } from "./annots";
@@ -69,6 +70,13 @@ const ANNOT_NAMES: Record<string, string> = {
 };
 
 export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
+  const label = applyOp(doc, op);
+  // Legends show what's on their page, so they follow every change.
+  refreshLegends(doc);
+  return label;
+}
+
+function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
   docRef = doc;
   lastCreatedId = undefined;
   lastCount = undefined;
@@ -273,6 +281,21 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       lastCount = op.pairs.length;
       return op.pairs.length === 1 ? "Slip sheet" : "Slip sheets";
     }
+    case "space-add":
+    case "space-update":
+    case "space-delete": {
+      const page = pageObject(doc, op.page);
+      const list = readSpaces(page);
+      if (op.op === "space-add") list.push(op.space);
+      else if (!list[op.index]) throw new Error("That space no longer exists.");
+      else if (op.op === "space-update") list[op.index] = op.space;
+      else list.splice(op.index, 1);
+      writeSpaces(doc, page, list);
+      return op.op === "space-add" ? "Add space" : op.op === "space-update" ? "Change space" : "Delete space";
+    }
+    case "legend-add":
+      lastCreatedId = addLegend(doc, op.page, op.at, op.title);
+      return "Add legend";
     case "page-labels":
       writeLabels(doc, op.labels);
       return "Name sheets";

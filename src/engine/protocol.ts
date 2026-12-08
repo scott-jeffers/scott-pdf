@@ -75,6 +75,14 @@ export interface Viewport {
   scale: PageScale;
 }
 
+/** A named room or area on a sheet; markups inside it belong to it. */
+export interface Space {
+  name: string;
+  /** Outline in page coordinates. */
+  points: Pt[];
+  color: RGB;
+}
+
 export interface DocumentInfo {
   pageCount: number;
   pages: PageSize[];
@@ -82,6 +90,8 @@ export interface DocumentInfo {
   scales: (PageScale | null)[];
   /** Page labels (sheet numbers and names), or null when the document has none. */
   labels: string[] | null;
+  /** Spaces on each page (empty when none). */
+  spaces: Space[][];
   /** Viewports on each page (empty when none). */
   viewports: Viewport[][];
   title: string | null;
@@ -372,6 +382,11 @@ export type EditOp =
   | { op: "viewport-add"; page: number; viewport: Viewport }
   /** Label pages (sheet number and name); null or "" leaves a plain page number. */
   | { op: "page-labels"; labels: (string | null)[] }
+  | { op: "space-add"; page: number; space: Space }
+  | { op: "space-update"; page: number; index: number; space: Space }
+  | { op: "space-delete"; page: number; index: number }
+  /** A live legend of the page's markups, top-left at a point. */
+  | { op: "legend-add"; page: number; at: Pt; title: string }
   /** Link every mention of a sheet number to that sheet. */
   | { op: "link-sheets"; sheets: { page: number; number: string }[] }
   /** Replace pages with a new revision's, keeping their markups, scale and viewports. */

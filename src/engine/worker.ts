@@ -27,6 +27,7 @@ import { pageGeometry } from "./geometry";
 import { hasSignatures, listSignatures, prepareSignature } from "./signatures";
 import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./reports";
 import { openPdf } from "./edit";
+import { readSpaces } from "./legend";
 import { detectSheets, readLabels as readLabelsOf } from "./sheets";
 import { getAttachment, imagePng, listAttachments, listImages, listLayers } from "./extras";
 import { pageStructure, reflowToPdf, searchPage, searchRegex, textAt } from "./convert";
@@ -134,6 +135,8 @@ function describe(d: mupdf.PDFDocument): DocumentInfo {
       sc.isArray() && sc.length >= 3 ? { unitsPerPoint: sc.get(0).asNumber(), unit: sc.get(1).asString(), label: sc.get(2).asString() } : null,
     );
   }
+  const spaces = [];
+  for (let i = 0; i < pageCount; i++) spaces.push(readSpaces(d.findPage(i)));
   const viewports = [];
   for (let i = 0; i < pageCount; i++) viewports.push(readViewports(d.findPage(i)));
   return {
@@ -141,6 +144,7 @@ function describe(d: mupdf.PDFDocument): DocumentInfo {
     pages,
     scales,
     viewports,
+    spaces,
     labels: readLabelsOf(d),
     title: metadata.title || null,
     author: metadata.author || null,

@@ -14,14 +14,14 @@ export interface Family {
 export const FAMILIES: Family[] = [
   { id: "edit", label: "Edit page", tools: ["edit-text", "add-text", "edit-image", "snapshot", "redact"] },
   { id: "textmark", label: "Highlight", tools: ["highlight", "underline", "strikeout", "squiggly"] },
-  { id: "comment", label: "Comment", tools: ["note", "text", "callout", "link"] },
+  { id: "comment", label: "Comment", tools: ["note", "text", "callout", "link", "legend"] },
   { id: "draw", label: "Draw", tools: ["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "ink"] },
   { id: "stamp", label: "Stamp & sign", tools: ["stamp", "sign", "initials"] },
   { id: "forms", label: "Form fields", tools: ["field-text", "field-check", "field-radio", "field-combo", "field-date", "field-list", "field-sig", "field-button"] },
   {
     id: "measure",
     label: "Measure",
-    tools: ["m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-fill", "m-viewport", "m-scale"],
+    tools: ["m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-fill", "m-space", "m-viewport", "m-scale"],
     extras: ["scale-btn"],
   },
 ];

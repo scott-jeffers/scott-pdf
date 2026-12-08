@@ -3283,3 +3283,26 @@ body.marking .annot-box.locked:hover::after {
 @media (hover: none) { .chest-del { opacity: 0.7; } }
 .chest-empty { margin: 4px 10px 8px; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); }
 .chest-foot { display: flex; gap: 6px; padding: 8px 6px 2px; margin-top: 4px; border-top: 1px solid var(--line); }
+
+/* Spaces: named rooms, shown while marking up */
+.space-shapes { position: absolute; top: 0; left: 0; pointer-events: none; display: none; overflow: visible; }
+.space-tag {
+  position: absolute;
+  display: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 7px;
+  border: 0;
+  border-radius: 999px;
+  color: #fff;
+  font: 600 10px/1.6 system-ui, sans-serif;
+  opacity: 0.88;
+  cursor: pointer;
+  pointer-events: auto;
+}
+body.marking .space-shapes { display: block; }
+body.marking .space-tag { display: block; }
+#pages.drawing .space-tag { pointer-events: none; }
+.to-title select { margin-left: auto; height: 24px; padding: 0 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--field-bg); color: var(--field-ink); font-size: 11px; text-transform: none; letter-spacing: 0; }

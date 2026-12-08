@@ -3,7 +3,7 @@
 // document, grouped by item, with costs and an Excel export.
 
 import type { Engine } from "./engine/client";
-import type { AnnotData, EditOp, RGB } from "./engine/protocol";
+import type { AnnotData, EditOp, Pt, RGB, Space } from "./engine/protocol";
 import { css } from "./annotate";
 import { openForm } from "./dialog";
 import { baseName, download } from "./util";
@@ -30,6 +30,8 @@ export interface TakeoffHost {
   toast(msg: string): void;
   /** Currency symbol for costs. */
   currency(): string;
+  /** Spaces on a page. */
+  spaces(page: number): Space[];
 }
 
 const KEY = "scottpdf.takeoffItems";
@@ -83,6 +85,7 @@ export class TakeoffPanel {
   private timer = 0;
   private active: string | null = null;
   private open = new Set<string>();
+  private bySpace = false;
 
   constructor(
     private engine: Engine,
@@ -95,7 +98,7 @@ export class TakeoffPanel {
         <div class="to-items" id="to-items"></div>
       </div>
       <div class="to-section to-grow">
-        <div class="to-title"><span>Quantities</span><span class="to-total" id="to-total"></span></div>
+        <div class="to-title"><span>Quantities</span><select id="to-group" aria-label="Group quantities"><option value="item">By item</option><option value="space">By space</option></select><span class="to-total" id="to-total"></span></div>
         <div class="to-table" id="to-table"></div>
       </div>
       <div class="cm-foot">
@@ -103,6 +106,10 @@ export class TakeoffPanel {
         <button class="btn small" id="to-csv" type="button">Export CSV</button>
       </div>`;
     root.querySelector("#to-new")!.addEventListener("click", () => void this.editItem(null));
+    root.querySelector<HTMLSelectElement>("#to-group")!.addEventListener("change", (e) => {
+      this.bySpace = (e.target as HTMLSelectElement).value === "space";
+      this.render();
+    });
     root.querySelector("#to-xlsx")!.addEventListener("click", () => void this.exportXlsx());
     root.querySelector("#to-csv")!.addEventListener("click", () => this.exportCsv());
     this.renderItems();
@@ -265,12 +272,23 @@ export class TakeoffPanel {
 
   // ---- Quantities ----------------------------------------------------------------
 
-  private rows(): Row[] {
+  /** The space a measurement is in (by its middle), or "". */
+  spaceOf(a: AnnotData): string {
+    const spaces = this.host.spaces(a.page);
+    if (!spaces.length) return "";
+    const pts: Pt[] = a.vertices ?? (a.line ? [...a.line] : [[a.rect.x + a.rect.width / 2, a.rect.y + a.rect.height / 2]]);
+    const mid: Pt = [pts.reduce((t, p) => t + p[0], 0) / pts.length, pts.reduce((t, p) => t + p[1], 0) / pts.length];
+    for (let i = spaces.length - 1; i >= 0; i--) if (inside(mid, spaces[i].points)) return spaces[i].name;
+    return "";
+  }
+
+  private rows(bySpace = this.bySpace): Row[] {
     const groups = new Map<string, Row>();
     for (const a of this.all) {
       const m = a.measure!;
       const item = m.subject ? this.items.find((i) => i.name === m.subject) ?? null : null;
-      const name = m.subject ?? `Unassigned ${pluralKind(m.kind)}`;
+      const base = m.subject ?? `Unassigned ${pluralKind(m.kind)}`;
+      const name = bySpace ? `${this.spaceOf(a) || "No space"} · ${base}` : base;
       const key = `${name}|${m.unit}`;
       const r = groups.get(key) ?? { key, name, unit: m.unit, color: item?.color ?? (m.subject ? a.color ?? null : null), qty: 0, cost: null, item, marks: [] };
       r.qty += m.value;
@@ -326,13 +344,13 @@ export class TakeoffPanel {
     return this.all.map((a) => {
       const m = a.measure!;
       const item = m.subject ? this.items.find((i) => i.name === m.subject) : undefined;
-      return [m.subject ?? `Unassigned ${pluralKind(m.kind)}`, m.kind, a.page + 1, firstLine(a.contents), Math.round(m.value * 10000) / 10000, m.unit, m.cost ?? item?.cost ?? 0];
+      return [m.subject ?? `Unassigned ${pluralKind(m.kind)}`, m.kind, a.page + 1, firstLine(a.contents), Math.round(m.value * 10000) / 10000, m.unit, m.cost ?? item?.cost ?? 0, this.spaceOf(a)];
     });
   }
 
   private exportCsv(): void {
     if (!this.all.length) return this.host.toast("Nothing has been measured yet.");
-    const rows = [["Item", "Type", "Page", "Label", "Quantity", "Unit", "Unit cost", "Cost"], ...this.detail().map((r) => [...r, Math.round(Number(r[4]) * Number(r[6]) * 100) / 100])];
+    const rows = [["Item", "Type", "Page", "Label", "Quantity", "Unit", "Unit cost", "Space", "Cost"], ...this.detail().map((r) => [...r, Math.round(Number(r[4]) * Number(r[6]) * 100) / 100])];
     const csv = rows.map((r) => r.map((c) => String(c)).map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(",")).join("\r\n");
     download("﻿" + csv, `${baseName(this.host.fileName())}-takeoff.csv`, "text/csv");
   }
@@ -356,11 +374,12 @@ export class TakeoffPanel {
       { header: "Unit", key: "unit", width: 9 },
       { header: "Unit cost", key: "rate", width: 11, style: { numFmt: money } },
       { header: "Cost", key: "cost", width: 13, style: { numFmt: money } },
+      { header: "Space", key: "space", width: 18 },
     ];
     const detail = this.detail();
     detail.forEach((r, i) => {
       const n = i + 2;
-      det.addRow([r[0], r[1], r[2], r[3], r[4], r[5], r[6], { formula: `E${n}*G${n}`, result: Number(r[4]) * Number(r[6]) }]);
+      det.addRow([r[0], r[1], r[2], r[3], r[4], r[5], r[6], { formula: `E${n}*G${n}`, result: Number(r[4]) * Number(r[6]) }, r[7]]);
     });
     const last = detail.length + 1;
     sum.columns = [
@@ -379,7 +398,33 @@ export class TakeoffPanel {
     });
     const tot = sum.addRow(["Total", null, null, null, { formula: `SUM(E2:E${rows.length + 1})`, result: rows.reduce((t, r) => t + (r.cost ?? 0), 0) }]);
     tot.font = { bold: true };
-    for (const ws of [sum, det]) {
+    // By space: each space's quantities per item, when the drawings have spaces.
+    const spaced = detail.some((r) => r[7]);
+    const extra = spaced ? [wb.addWorksheet("By space")] : [];
+    if (spaced) {
+      const bs = extra[0];
+      bs.columns = [
+        { header: "Space", key: "space", width: 22 },
+        { header: "Item", key: "item", width: 28 },
+        { header: "Quantity", key: "qty", width: 14, style: { numFmt: "#,##0.00" } },
+        { header: "Unit", key: "unit", width: 9 },
+        { header: "Cost", key: "cost", width: 14, style: { numFmt: money } },
+      ];
+      const combos = new Map<string, { space: string; item: string; unit: string; qty: number; cost: number }>();
+      for (const r of detail) {
+        const k = `${r[7]}|${r[0]}|${r[5]}`;
+        const c = combos.get(k) ?? { space: String(r[7]), item: String(r[0]), unit: String(r[5]), qty: 0, cost: 0 };
+        c.qty += Number(r[4]);
+        c.cost += Number(r[4]) * Number(r[6]);
+        combos.set(k, c);
+      }
+      [...combos.values()].sort((a, b) => a.space.localeCompare(b.space) || a.item.localeCompare(b.item)).forEach((c, i) => {
+        const n = i + 2;
+        const crit = `Measurements!$I$2:$I$${last},A${n},Measurements!$A$2:$A$${last},B${n},Measurements!$F$2:$F$${last},D${n}`;
+        bs.addRow([c.space, c.item, { formula: `SUMIFS(Measurements!$E$2:$E$${last},${crit})`, result: c.qty }, c.unit, { formula: `SUMIFS(Measurements!$H$2:$H$${last},${crit})`, result: c.cost }]);
+      });
+    }
+    for (const ws of [sum, det, ...extra]) {
       ws.getRow(1).font = { bold: true };
       ws.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEDEBE8" } };
       ws.views = [{ state: "frozen", ySplit: 1 }];
@@ -400,4 +445,14 @@ function unitWord(k: TakeoffKind): string {
 function pluralKind(k: string): string {
   const m: Record<string, string> = { distance: "lengths", perimeter: "perimeters", area: "areas", volume: "volumes", count: "counts", angle: "angles", radius: "radii", diameter: "diameters", arc: "arcs" };
   return m[k] ?? k;
+}
+
+function inside(p: Pt, poly: Pt[]): boolean {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
 }

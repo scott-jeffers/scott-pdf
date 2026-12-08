@@ -104,6 +104,9 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   notify: (text) => toast(text),
   parseLength: (page, text, at) => parseLength(text, scaleFor(page, at)),
   viewports: (page) => state.info?.viewports?.[page] ?? [],
+  spaces: (page) => state.info?.spaces?.[page] ?? [],
+  addSpace: (page, points) => void addSpace(page, points),
+  addLegend: (page, at) => void edit({ op: "legend-add", page, at, title: "Legend" }).then((r) => r && toast("Legend added: it keeps itself up to date as markups change. Double-click it to change its title.")),
   visualSearch: (page, rect) => void runVisualSearch(page, rect),
   async placeChest(page, at) {
     const tool = chest.current;
@@ -341,6 +344,9 @@ function annotMenu(a: AnnotData): MenuEntry[] {
     { label: annotator.labelOf(a) || (a.measure && a.measure.kind !== "count") ? "Edit label" : isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
     ...(a.measure && ["area", "volume", "distance", "perimeter", "arc"].includes(a.measure.kind)
       ? [{ label: "Measurement properties…", disabled: !a.editable, run: () => editMeasureProps(a) }]
+      : []),
+    ...(a.measure && (a.measure.kind === "area" || a.measure.kind === "volume") && a.vertices
+      ? [{ label: "Make a space from this…", run: () => addSpace(a.page, a.vertices!) }]
       : []),
     ...(a.measure && TAKEOFF_KINDS.includes(a.measure.kind)
       ? [{ label: a.measure.subject ? `Takeoff item: ${a.measure.subject}…` : "Add to takeoff item…", disabled: !a.editable, run: () => takeoff.assign([{ page: a.page, id: a.id }], a.measure!.kind as TakeoffKind) }]
@@ -582,6 +588,8 @@ installContextMenu(
   document.body,
   (target, x, y) => {
     if (target.closest("#snap-btn")) return snapMenu();
+    const spTag = target.closest<HTMLElement>(".space-tag");
+    if (spTag) return spaceMenu(Number(spTag.dataset.page), Number(spTag.dataset.index));
     const vpTag = target.closest<HTMLElement>(".viewport-tag");
     if (vpTag) return viewportMenu(Number(vpTag.dataset.page), Number(vpTag.dataset.index));
     const recent = target.closest<HTMLElement>(".recent-item");
@@ -851,6 +859,8 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "m-volume": "Click around the area · double-click or Enter, then give the depth",
   chest: "Click to place the tool · Esc when you're done",
   "m-fill": "Click inside a room or space to measure its area · draw lines across doorways to close them",
+  "m-space": "Click around a room or area · double-click or Enter to finish, then name it",
+  legend: "Click where the legend's top-left corner goes",
   "m-viewport": "Drag a box around a detail or plan drawn at a different scale",
   "m-cutout": "Click around a hole inside an area measurement · double-click or Enter to cut it out",
   "edit-text": "Click a line of text to change it · Enter to save · Esc to cancel",
@@ -2956,6 +2966,7 @@ const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
   },
   fileName: () => state.name,
   toast: (m) => toast(m),
+  spaces: (page) => state.info?.spaces?.[page] ?? [],
   currency: () => {
     try {
       return localStorage.getItem("scottpdf.currency") || "$";
@@ -3031,3 +3042,53 @@ async function runVisualSearch(page: number, rect: { x: number; y: number; width
   const onPages = new Set(matches.map((m) => m.page)).size;
   toast(`${stopped ? "Stopped early: " : ""}found ${matches.length} cop${matches.length === 1 ? "y" : "ies"}${pages.length > 1 ? ` on ${onPages} page${onPages === 1 ? "" : "s"}` : ""}${v.mark === "count" ? ", counted in the Takeoff tab" : ""}.`);
 }
+
+// ---- Spaces --------------------------------------------------------------------
+
+const SPACE_COLORS: [number, number, number][] = [[0.45, 0.3, 0.75], [0.1, 0.5, 0.75], [0.75, 0.45, 0.1], [0.15, 0.55, 0.35], [0.75, 0.2, 0.45], [0.35, 0.45, 0.55]];
+
+async function spaceDialog(title: string, name: string, color: [number, number, number]): Promise<{ name: string; color: [number, number, number] } | null> {
+  const v = await openForm({
+    title,
+    description: "Measurements and counts inside a space are totalled by space in the Takeoff tab and its Excel export.",
+    fields: [
+      { kind: "text", key: "name", label: "Name", value: name, placeholder: "e.g. Room 101, Kitchen, Level 2", required: true },
+      { kind: "color", key: "color", label: "Colour", value: "#" + color.map((c) => Math.round(c * 255).toString(16).padStart(2, "0")).join("") },
+    ],
+    submitLabel: "Save space",
+  });
+  if (!v) return null;
+  return { name: String(v.name).trim(), color: fromHex(String(v.color)) };
+}
+
+async function addSpace(page: number, points: Pt[]): Promise<void> {
+  if (!state.info) return;
+  const n = state.info.spaces?.[page]?.length ?? 0;
+  const r = await spaceDialog("New space", `Space ${n + 1}`, SPACE_COLORS[n % SPACE_COLORS.length]);
+  if (r) await edit({ op: "space-add", page, space: { points, ...r } });
+}
+
+function spaceMenu(page: number, index: number): MenuEntry[] | null {
+  const sp = state.info?.spaces?.[page]?.[index];
+  if (!sp) return null;
+  return [
+    {
+      label: "Rename…",
+      run: async () => {
+        const r = await spaceDialog("Space", sp.name, sp.color);
+        if (r) await edit({ op: "space-update", page, index, space: { ...sp, ...r } });
+      },
+    },
+    { label: "Delete space", danger: true, run: () => edit({ op: "space-delete", page, index }).then(() => undefined) },
+  ];
+}
+
+$("pages").addEventListener("click", (e) => {
+  const tag = (e.target as HTMLElement).closest<HTMLElement>(".space-tag");
+  if (!tag) return;
+  const page = Number(tag.dataset.page);
+  const index = Number(tag.dataset.index);
+  const sp = state.info?.spaces?.[page]?.[index];
+  if (!sp) return;
+  void spaceDialog("Space", sp.name, sp.color).then((r) => r && edit({ op: "space-update", page, index, space: { ...sp, ...r } }));
+});
