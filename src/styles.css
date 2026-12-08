@@ -3349,3 +3349,22 @@ body.split-open.sidebar-collapsed .workspace { grid-template-columns: 0 1fr 1fr;
 .ff-handle.ne { right: -5px; top: -5px; cursor: nesw-resize; }
 .ff-handle.sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
 .ff-handle.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+
+/* Tools menu: a filter box that stays at the top while the list scrolls */
+.menu-find {
+  position: sticky;
+  top: -6px;
+  z-index: 1;
+  width: 100%;
+  height: 34px;
+  margin: 0 0 4px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--field-bg);
+  color: var(--field-ink);
+  font-size: 13.5px;
+  box-shadow: 0 0 0 6px var(--chrome);
+}
+.menu-heading[hidden], .menu-item[hidden] { display: none; }
+.menu-empty { margin: 8px 10px; color: var(--ink-3); font-size: 13px; }

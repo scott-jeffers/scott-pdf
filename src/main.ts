@@ -1716,14 +1716,19 @@ function setMenu(open: boolean): void {
   }
   toolsMenu.hidden = !open;
   toolsBtn.setAttribute("aria-expanded", String(open));
-  if (open) toolsMenu.querySelector<HTMLElement>(".menu-item")?.focus();
+  if (open) {
+    toolsMenu.scrollTop = 0;
+    // Phones would pop the keyboard up; focus the filter only with a real keyboard around.
+    if (matchMedia("(hover: hover)").matches) toolsMenu.querySelector<HTMLElement>(".menu-find")?.focus();
+    else toolsMenu.querySelector<HTMLElement>(".menu-item")?.focus();
+  }
 }
 toolsBtn.addEventListener("click", () => setMenu(toolsMenu.hidden));
 document.addEventListener("pointerdown", (e) => {
   if (!toolsMenu.hidden && !(e.target as HTMLElement).closest(".menu-wrap")) setMenu(false);
 });
 toolsMenu.addEventListener("keydown", (e) => {
-  const items = Array.from(toolsMenu.querySelectorAll<HTMLElement>(".menu-item"));
+  const items = Array.from(toolsMenu.querySelectorAll<HTMLElement>(".menu-item:not([hidden])"));
   const i = items.indexOf(document.activeElement as HTMLElement);
   if (e.key === "Escape") {
     setMenu(false);

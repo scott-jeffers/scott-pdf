@@ -582,7 +582,7 @@ export const TOOLS: Tool[] = [
   {
     id: "sheets",
     label: "Sheets & links",
-    group: "Pages",
+    group: "Drawings & takeoff",
     icon: '<rect x="4" y="3" width="13" height="17" rx="1.5"/><path d="M11 15h6M14 12v8"/><path d="M8 7h6M8 10h3"/><path d="M17 8l3 0v13H8v-1" stroke-opacity=".5"/>',
     hint: "Name sheets from their title blocks and link sheet references",
     async run(ctx) {
@@ -643,7 +643,7 @@ export const TOOLS: Tool[] = [
   {
     id: "visual-search",
     label: "Visual search",
-    group: "Pages",
+    group: "Drawings & takeoff",
     icon: '<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L20 20"/><rect x="7.5" y="7.5" width="5" height="5" rx=".5" fill="currentColor" fill-opacity=".25"/>',
     hint: "Find every copy of a symbol and count it",
     async run(ctx) {
@@ -651,9 +651,9 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    id: "split",
+    id: "split-screen",
     label: "Split screen",
-    group: "Pages",
+    group: "Review & compare",
     icon: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M12 4v16"/><path d="M6 9h3M15 9h3M6 12h3M15 12h3" stroke-opacity=".5"/>',
     hint: "Two views side by side: another page, or another PDF",
     async run(ctx) {
@@ -663,7 +663,7 @@ export const TOOLS: Tool[] = [
   {
     id: "overlay",
     label: "Overlay a revision",
-    group: "Pages",
+    group: "Review & compare",
     icon: '<rect x="3" y="3" width="13" height="13" rx="1.5" stroke="#dc2626"/><rect x="8" y="8" width="13" height="13" rx="1.5" stroke="#2563eb"/>',
     hint: "See another version over this one: red and blue, aligned",
     async run(ctx) {
@@ -681,7 +681,7 @@ export const TOOLS: Tool[] = [
   {
     id: "slip-sheet",
     label: "Slip sheet",
-    group: "Pages",
+    group: "Drawings & takeoff",
     icon: '<rect x="4" y="5" width="12" height="15" rx="1.5"/><path d="M9 3h9.5A1.5 1.5 0 0 1 20 4.5V17"/><path d="M7 11l2 2 4-4" stroke-opacity=".6"/>',
     hint: "Swap in a new revision's sheets, keeping your markups",
     async run(ctx) {
@@ -746,7 +746,7 @@ export const TOOLS: Tool[] = [
   {
     id: "compare",
     label: "Compare with another version",
-    group: "Pages",
+    group: "Review & compare",
     icon: '<rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/><path d="M6 9h2M16 9h2M6 13h2M16 13h2"/>',
     hint: "Cloud every change between two PDFs",
     async run(ctx) {
@@ -793,7 +793,7 @@ export const TOOLS: Tool[] = [
   {
     id: "ocr",
     label: "Recognize text (OCR)",
-    group: "Pages",
+    group: "Text & conversion",
     icon: '<path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M8 9h8M8 12h8M8 15h5"/>',
     hint: "Make scanned pages searchable and selectable",
     async run(ctx) {
@@ -875,7 +875,7 @@ export const TOOLS: Tool[] = [
   {
     id: "measure-summary",
     label: "Measurement totals",
-    group: "Pages",
+    group: "Drawings & takeoff",
     icon: '<path d="M3 17l14-14 4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2"/>',
     hint: "Add up lengths, areas and counts",
     async run(ctx) {
@@ -905,7 +905,7 @@ export const TOOLS: Tool[] = [
   {
     id: "comment-summary",
     label: "Comment summary",
-    group: "Pages",
+    group: "Review & compare",
     icon: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
     hint: "A PDF report of every comment",
     async run(ctx) {
@@ -941,7 +941,7 @@ export const TOOLS: Tool[] = [
   {
     id: "check",
     label: "Check PDF/A & accessibility",
-    group: "Protect",
+    group: "Text & conversion",
     icon: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
     hint: "See what's missing for archiving and screen readers",
     async run(ctx) {
@@ -968,7 +968,7 @@ export const TOOLS: Tool[] = [
   {
     id: "redact-search",
     label: "Redact text & patterns",
-    group: "Protect",
+    group: "Protect & sign",
     icon: '<rect x="4" y="9" width="16" height="6" fill="currentColor"/><path d="M4 5h16M4 19h10"/>',
     hint: "Find names, emails, phone numbers… to remove",
     async run(ctx) {
@@ -1025,7 +1025,7 @@ export const TOOLS: Tool[] = [
   {
     id: "redact-apply",
     label: "Apply redactions",
-    group: "Protect",
+    group: "Protect & sign",
     icon: '<rect x="4" y="5" width="16" height="14" fill="currentColor"/>',
     hint: "Permanently remove everything marked",
     async run(ctx) {
@@ -1043,7 +1043,7 @@ export const TOOLS: Tool[] = [
   {
     id: "signatures",
     label: "Signatures",
-    group: "Protect",
+    group: "Protect & sign",
     icon: '<path d="M3 17c3-1 4-6 6-6s1 5 3 5 2-3 4-3 2 2 5 2"/><path d="M3 21h18"/>',
     hint: "Check digital signatures, or how to sign with a digital ID",
     async run(ctx) {
@@ -1054,7 +1054,7 @@ export const TOOLS: Tool[] = [
   {
     id: "sanitize",
     label: "Remove hidden information",
-    group: "Protect",
+    group: "Protect & sign",
     icon: '<path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/>',
     hint: "Metadata, scripts, attachments…",
     async run(ctx) {
@@ -1083,7 +1083,7 @@ export const TOOLS: Tool[] = [
   {
     id: "form-data",
     label: "Form data",
-    group: "Protect",
+    group: "Forms",
     icon: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
     hint: "Export, import or clear form answers",
     async run(ctx) {
@@ -1172,7 +1172,7 @@ export const TOOLS: Tool[] = [
   {
     id: "detect-fields",
     label: "Detect form fields",
-    group: "Protect",
+    group: "Forms",
     icon: '<rect x="3" y="7" width="18" height="10" rx="1"/><path d="M7 12h6M17 10v4"/>',
     hint: "Turn fill-in lines and boxes into fields",
     async run(ctx) {
@@ -1348,7 +1348,7 @@ export const TOOLS: Tool[] = [
   {
     id: "compress",
     label: "Compress",
-    group: "File",
+    group: "Text & conversion",
     icon: ICON.compress,
     hint: "Make the file smaller",
     async run(ctx) {
@@ -1388,7 +1388,7 @@ export const TOOLS: Tool[] = [
   {
     id: "protect",
     label: "Password protect",
-    group: "File",
+    group: "Protect & sign",
     icon: ICON.lock,
     hint: "Encrypt with a password",
     async run(ctx) {
@@ -1438,7 +1438,7 @@ export const TOOLS: Tool[] = [
   {
     id: "unprotect",
     label: "Remove password",
-    group: "File",
+    group: "Protect & sign",
     icon: ICON.unlock,
     hint: "Save an unencrypted copy",
     available: (ctx) => ctx.info().encrypted,
@@ -1475,7 +1475,7 @@ export const TOOLS: Tool[] = [
   {
     id: "convert",
     label: "Convert to Word, Excel…",
-    group: "File",
+    group: "Text & conversion",
     icon: '<path d="M4 4h10l4 4v12H4z"/><path d="M8 13l2 3 2-3M14 4v4h4"/>',
     hint: "Word, Excel, PowerPoint, HTML, Markdown, text",
     async run(ctx) {
@@ -1542,7 +1542,7 @@ export const TOOLS: Tool[] = [
   {
     id: "pdfa",
     label: "Save as PDF/A",
-    group: "File",
+    group: "Text & conversion",
     icon: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 14l2 2 4-4"/>',
     hint: "Archival PDF for long-term storage",
     async run(ctx) {
@@ -1571,7 +1571,7 @@ export const TOOLS: Tool[] = [
   {
     id: "export-images",
     label: "Export as images",
-    group: "File",
+    group: "Text & conversion",
     icon: ICON.image,
     hint: "Save pages as PNG or JPEG",
     async run(ctx) {
@@ -1627,17 +1627,29 @@ export interface Progress {
   close(): void;
 }
 
+/** The order groups appear in the Tools menu. */
+const GROUP_ORDER = ["Pages", "Add to pages", "Drawings & takeoff", "Review & compare", "Text & conversion", "Forms", "Protect & sign", "File"];
+
 export function buildToolsMenu(menu: HTMLElement, ctx: ToolContext, onPick: (tool: Tool) => void): void {
   menu.replaceChildren();
-  let group = "";
-  for (const tool of TOOLS) {
-    if (tool.available && !tool.available(ctx)) continue;
-    if (tool.group !== group) {
-      group = tool.group;
+  // A filter at the top: type a few letters to find a tool.
+  const find = document.createElement("input");
+  find.type = "search";
+  find.className = "menu-find";
+  find.placeholder = "Find a tool…";
+  find.setAttribute("aria-label", "Find a tool");
+  find.autocomplete = "off";
+  menu.append(find);
+  const sections: { head: HTMLElement; items: { el: HTMLElement; text: string }[] }[] = [];
+  const order = (g: string) => (GROUP_ORDER.indexOf(g) + 1 || 99);
+  const tools = TOOLS.filter((t) => !t.available || t.available(ctx)).map((t, i) => ({ t, i })).sort((a, b) => order(a.t.group) - order(b.t.group) || a.i - b.i);
+  for (const { t: tool } of tools) {
+    if (sections[sections.length - 1]?.head.textContent !== tool.group) {
       const h = document.createElement("div");
       h.className = "menu-heading";
-      h.textContent = group;
+      h.textContent = tool.group;
       menu.append(h);
+      sections.push({ head: h, items: [] });
     }
     const item = document.createElement("button");
     item.type = "button";
@@ -1648,7 +1660,39 @@ export function buildToolsMenu(menu: HTMLElement, ctx: ToolContext, onPick: (too
     item.querySelector("small")!.textContent = tool.hint;
     item.addEventListener("click", () => onPick(tool));
     menu.append(item);
+    sections[sections.length - 1].items.push({ el: item, text: `${tool.label} ${tool.hint} ${tool.group}`.toLowerCase() });
   }
+  const empty = document.createElement("p");
+  empty.className = "menu-empty";
+  empty.textContent = "No tool matches that.";
+  empty.hidden = true;
+  menu.append(empty);
+  find.addEventListener("input", () => {
+    const words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let any = false;
+    for (const s of sections) {
+      let shown = 0;
+      for (const it of s.items) {
+        const ok = words.every((w) => it.text.includes(w));
+        it.el.hidden = !ok;
+        if (ok) shown++;
+      }
+      s.head.hidden = !shown;
+      any ||= shown > 0;
+    }
+    empty.hidden = any;
+  });
+  find.addEventListener("keydown", (e) => {
+    const first = menu.querySelector<HTMLElement>(".menu-item:not([hidden])");
+    if (e.key === "Enter" && first) {
+      e.preventDefault();
+      first.click();
+    } else if (e.key === "ArrowDown" && first) {
+      e.preventDefault();
+      e.stopPropagation();
+      first.focus();
+    }
+  });
 }
 
 /** Read form answers from JSON ({name: value}), CSV (header row + value row) or XFDF. */
