@@ -7,6 +7,7 @@ import type {
   CallName,
   DocumentInfo,
   EngineCalls,
+  EditOp,
   History,
   OpenResult,
   OutlineEntry,
@@ -18,6 +19,7 @@ import type {
 } from "./protocol";
 import { readWidgets, formData } from "./forms";
 import { blockAt, fontFile } from "./textedit";
+import { withClock } from "./clock";
 import { hasSignatures, listSignatures, prepareSignature } from "./signatures";
 import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./reports";
 import { openPdf } from "./edit";
@@ -33,12 +35,29 @@ let doc: mupdf.PDFDocument | null = null;
 let source: Uint8Array | null = null;
 let encrypted = false;
 let encryption: EncryptionState = { mode: "none" };
-/** Journal position at the last save (or open); anything else means unsaved changes. */
-let savedPosition = 0;
 /** Changes that the journal can't see (e.g. building a PDF from images). */
 let forceDirty = false;
 /** Friendly names for journal steps, keyed by journal position after the step. */
 const stepLabels = new Map<number, string>();
+
+/*
+ * Edit log. MuPDF's undo history doesn't survive saving the document, so the
+ * engine keeps every edit since the file was opened. After a save it reopens
+ * the original ("base") and replays the log, which brings back the full undo
+ * history. Autosave stores the base and the log, so undo/redo survive closing
+ * the page too.
+ */
+let base: { bytes: Uint8Array; password?: string } | null = null;
+let baseVersion = 0;
+let log: LogEntry[] = [];
+/** How many log entries are applied (the rest can be redone). */
+let pos = 0;
+/** Log position at the last save to a file; null if never saved since the base. */
+let savedLog: number | null = 0;
+/** Lowest log index changed since autosave last read the log. */
+let logChangedFrom = 0;
+/** Replay to run once a password-protected base is unlocked. */
+let pendingReplay: { log: LogEntry[]; pos: number; savedLog: number | null } | null = null;
 
 function closeDocument(): void {
   doc?.destroy();
@@ -46,9 +65,12 @@ function closeDocument(): void {
   source = null;
   encrypted = false;
   encryption = { mode: "none" };
-  savedPosition = 0;
   forceDirty = false;
   stepLabels.clear();
+  base = null;
+  log = [];
+  pos = 0;
+  savedLog = 0;
 }
 
 function requireDoc(): mupdf.PDFDocument {
@@ -80,7 +102,7 @@ function history(d: mupdf.PDFDocument): History {
     canRedo: d.canRedo(),
     undoLabel: pos > 0 ? stepLabels.get(pos) ?? journal.steps[pos - 1] ?? null : null,
     redoLabel: d.canRedo() ? stepLabels.get(journal.position + 1) ?? journal.steps[journal.position] ?? null : null,
-    dirty: forceDirty || journal.position !== savedPosition,
+    dirty: forceDirty || pos !== savedLog,
   };
 }
 
@@ -128,18 +150,129 @@ function adopt(d: mupdf.PDFDocument): OpenResult {
   if (pendingDirty) forceDirty = true;
   pendingDirty = false;
   doc.enableJournal();
-  savedPosition = doc.getJournal().position;
+  if (pendingReplay) {
+    const r = pendingReplay;
+    pendingReplay = null;
+    replay(r.log, r.pos);
+    savedLog = r.savedLog;
+    // A restored session's state is exactly as it was; no extra "unsaved" flag needed.
+    forceDirty = forceDirty && r.log.length === 0;
+  }
   return { status: "ok", info: describe(doc) };
 }
 
-function open({ data, kind, dirty }: EngineCalls["open"]["args"]): OpenResult {
+/** Start the history from a document made here (images, converted files): its bytes become the base. */
+function adoptCreated(created: mupdf.PDFDocument): OpenResult {
+  const buf = created.saveToBuffer("garbage=3,compress=yes");
+  const bytes = buf.asUint8Array().slice();
+  buf.destroy();
+  created.destroy();
+  setBase(bytes);
+  return adopt(mupdf.Document.openDocument(bytes, "application/pdf").asPDF()!);
+}
+
+function setBase(bytes: Uint8Array, password?: string): void {
+  logChangedFrom = 0;
+  base = { bytes, password };
+  baseVersion++;
+  log = [];
+  pos = 0;
+  savedLog = 0;
+}
+
+interface LogEntry {
+  op: EditOp | { op: "subset-fonts" };
+  time: number;
+  label: string;
+}
+
+/** Apply one logged edit as a single undo step. */
+function applyEntry(d: mupdf.PDFDocument, e: LogEntry): string {
+  try {
+    d.beginOperation(e.op.op);
+  } catch {
+    // An implicit operation (e.g. from drawing an annotation's appearance)
+    // was left open; close it and start ours.
+    try {
+      d.endOperation();
+    } catch {
+      /* nothing open after all */
+    }
+    d.beginOperation(e.op.op);
+  }
+  let label: string;
+  try {
+    label = withClock(e.time, () => (e.op.op === "subset-fonts" ? (d.subsetFonts(), "Compress fonts") : applyEdit(d, e.op as EditOp)));
+    d.endOperation();
+    // Some engine functions open their own nested operation; close any left over.
+    for (let i = 0; i < 4; i++) {
+      try {
+        d.getJournal();
+        break;
+      } catch {
+        d.endOperation();
+      }
+    }
+  } catch (err) {
+    d.abandonOperation();
+    throw err;
+  }
+  // Name the journal step something a person understands.
+  stepLabels.set(d.getJournal().position, label);
+  return label;
+}
+
+/** Replay a log onto the current (freshly opened) document, then undo back to `to`. */
+function replay(entries: LogEntry[], to: number): void {
+  const d = requireDoc();
+  log = [];
+  pos = 0;
+  for (const e of entries) {
+    try {
+      applyEntry(d, e);
+    } catch (err) {
+      console.error("[engine] replay stopped", e.op.op, err);
+      break;
+    }
+    log.push(e);
+    pos++;
+  }
+  while (pos > to && d.canUndo()) undo();
+}
+
+/** Reopen the base and replay the log: brings back the undo history after a save. */
+function rebuild(): void {
+  if (!base) return;
+  const fresh = mupdf.Document.openDocument(base.bytes, "application/pdf").asPDF();
+  if (!fresh) return;
+  if (fresh.needsPassword() && !fresh.authenticatePassword(base.password ?? "")) {
+    fresh.destroy();
+    return;
+  }
+  const old = doc;
+  const entries = log;
+  const target = pos;
+  const saved = savedLog;
+  const forced = forceDirty;
+  doc = fresh;
+  stepLabels.clear();
+  fresh.enableJournal();
+  replay(entries, target);
+  savedLog = saved;
+  forceDirty = forced;
+  old?.destroy();
+}
+
+function open({ data, kind, dirty, replay: restore }: EngineCalls["open"]["args"]): OpenResult {
   closeDocument();
   if (dirty) pendingDirty = true;
+  pendingReplay = restore ? { log: restore.log as LogEntry[], pos: restore.pos, savedLog: restore.savedLog } : null;
   if (kind === "image") {
     forceDirty = true;
-    return adopt(imagesToPdf([data]));
+    return adoptCreated(imagesToPdf([data]));
   }
   const bytes = new Uint8Array(data);
+  setBase(bytes);
   const d = mupdf.Document.openDocument(bytes, "application/pdf");
   const pdf = d.asPDF();
   if (!pdf) {
@@ -161,66 +294,48 @@ function open({ data, kind, dirty }: EngineCalls["open"]["args"]): OpenResult {
 function openImages({ images }: EngineCalls["open-images"]["args"]): OpenResult {
   closeDocument();
   forceDirty = true;
-  return adopt(imagesToPdf(images));
+  return adoptCreated(imagesToPdf(images));
 }
 
 function unlock({ password }: EngineCalls["unlock"]["args"]): OpenResult {
   const d = requireDoc();
   if (!d.authenticatePassword(password)) return { status: "wrong-password" };
   encryption = { mode: "original" };
+  if (base) base.password = password;
   return adopt(d);
 }
 
 function edit(op: EngineCalls["edit"]["args"]): EngineCalls["edit"]["result"] {
   const d = requireDoc();
-  try {
-    d.beginOperation(op.op);
-  } catch {
-    // An implicit operation (e.g. from drawing an annotation's appearance)
-    // was left open; close it and start ours.
-    try {
-      d.endOperation();
-    } catch {
-      /* nothing open after all */
-    }
-    d.beginOperation(op.op);
-  }
-  try {
-    const label = applyEdit(d, op);
-    d.endOperation();
-    // Some engine functions open their own nested operation; close any left over.
-    for (let i = 0; i < 4; i++) {
-      try {
-        d.getJournal();
-        break;
-      } catch {
-        d.endOperation();
-      }
-    }
-    // Rename the journal step to something a person understands.
-    renameLastStep(label);
-  } catch (err) {
-    d.abandonOperation();
-    throw err;
-  }
+  const entry: LogEntry = { op, time: Date.now(), label: "" };
+  entry.label = applyEntry(d, entry);
+  // A new edit discards anything that could have been redone.
+  logChangedFrom = Math.min(logChangedFrom, pos);
+  log.length = pos;
+  log.push(entry);
+  pos++;
   return { ...describe(d), createdId: lastCreatedId, count: lastCount, report: lastReport };
-}
-
-function renameLastStep(label: string): void {
-  stepLabels.set(requireDoc().getJournal().position, label);
 }
 
 function undo(): DocumentInfo {
   const d = requireDoc();
   // Step back over any save steps, then undo one real change.
   while (d.canUndo() && isSaveStep(d.getJournal(), d.getJournal().position)) d.undo();
-  if (d.canUndo()) d.undo();
+  if (d.canUndo()) {
+    const ours = stepLabels.has(d.getJournal().position);
+    d.undo();
+    if (ours && pos > 0) pos--;
+  }
   return describe(d);
 }
 
 function redo(): DocumentInfo {
   const d = requireDoc();
-  if (d.canRedo()) d.redo();
+  if (d.canRedo()) {
+    const ours = stepLabels.has(d.getJournal().position + 1);
+    d.redo();
+    if (ours && pos < log.length) pos++;
+  }
   // Re-apply a save step that followed, so the "saved" state lines up again.
   while (d.canRedo() && isSaveStep(d.getJournal(), d.getJournal().position + 1)) d.redo();
   return describe(d);
@@ -229,13 +344,15 @@ function redo(): DocumentInfo {
 function save(opts: EngineCalls["save"]["args"]): EngineCalls["save"]["result"] {
   const d = requireDoc();
   if (opts.subsetFonts) {
-    d.beginOperation("subset-fonts");
+    const entry: LogEntry = { op: { op: "subset-fonts" }, time: Date.now(), label: "Compress fonts" };
     try {
-      d.subsetFonts();
-      d.endOperation();
-      renameLastStep("Compress fonts");
+      applyEntry(d, entry);
+      logChangedFrom = Math.min(logChangedFrom, pos);
+      log.length = pos;
+      log.push(entry);
+      pos++;
     } catch {
-      d.abandonOperation(); // some fonts can't be subset; saving still works
+      /* some fonts can't be subset; saving still works */
     }
   }
   const requested = opts.encryption ?? { mode: "keep" };
@@ -250,10 +367,12 @@ function save(opts: EngineCalls["save"]["args"]): EngineCalls["save"]["result"] 
   if (opts.markSaved !== false) {
     encryption = next;
     encrypted = next.mode !== "none";
-    savedPosition = d.getJournal().position;
+    savedLog = pos;
     forceDirty = false;
   }
-  return { data: bytes.buffer, info: describe(d) };
+  // Saving breaks MuPDF's undo history: rebuild it from the log.
+  rebuild();
+  return { data: bytes.buffer, info: describe(requireDoc()) };
 }
 
 function extract({ groups }: EngineCalls["extract"]["args"]): ArrayBuffer[] {
@@ -425,11 +544,17 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
       buf.destroy();
       return bytes.buffer;
     } finally {
-      // Leave the open document as it was; the caller reopens the signed file.
-      undo();
+      // Leave the open document as it was (saving disturbed its history, so rebuild it).
+      rebuild();
     }
   },
   signatures: () => listSignatures(requireDoc(), source),
+  "history-log": ({ since }) => {
+    const from = Math.min(since, logChangedFrom, log.length);
+    logChangedFrom = log.length;
+    return { from, entries: log.slice(from), length: log.length, pos, savedLog, baseVersion };
+  },
+  "base-bytes": () => (base ? { bytes: base.bytes.slice().buffer, version: baseVersion } : null),
   "compare-visual": ({ data, mode }) => {
     const other = openPdf(data);
     try {
@@ -476,7 +601,7 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   "open-reflow": ({ data, mime, width, height }) => {
     closeDocument();
     forceDirty = true;
-    return adopt(reflowToPdf(data, mime, width, height));
+    return adoptCreated(reflowToPdf(data, mime, width, height));
   },
   "page-has-text": ({ pages }) =>
     pages.map((i) => {

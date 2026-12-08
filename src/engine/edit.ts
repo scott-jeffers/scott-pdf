@@ -2,6 +2,7 @@
 // the worker wraps every call in a journal operation so it can be undone.
 
 import * as mupdf from "mupdf";
+import { now } from "./clock";
 import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
 import { addAnnot, deleteAnnots, reorderAnnot, importAnnot, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
@@ -469,7 +470,7 @@ function textWidth(font: mupdf.Font, text: string, size: number): number {
 
 export function expandStampText(spec: StampSpec, pageIndexInRun: number, total: number): string {
   const n = spec.startNumber + pageIndexInRun;
-  const date = new Date().toLocaleDateString();
+  const date = now().toLocaleDateString();
   return spec.text
     .replaceAll("{n}", String(n))
     .replaceAll("{total}", String(total + spec.startNumber - 1))
@@ -678,8 +679,8 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
   const abs = (p: [number, number]): mupdf.Point => [p[0] + ox, p[1] + oy];
   const stamp = (a: mupdf.PDFAnnotation) => {
     if (op.author) a.setAuthor(op.author);
-    a.setCreationDate(new Date());
-    a.setModificationDate(new Date());
+    a.setCreationDate(now());
+    a.setModificationDate(now());
     a.getObject().put("Subj", doc.newString("Measurement"));
   };
   let main: mupdf.PDFAnnotation;

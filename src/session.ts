@@ -1,6 +1,8 @@
 // Recent files and autosave, kept in this browser's own storage (IndexedDB).
 // Nothing here leaves the device.
 
+import type { HistoryEntry } from "./engine/protocol";
+
 export interface StoredDoc {
   id: string;
   name: string;
@@ -9,8 +11,16 @@ export interface StoredDoc {
   size: number;
   /** Small JPEG of the first page, as a data URL. */
   thumb: string;
-  /** The document as last autosaved, including unsaved edits. */
+  /**
+   * With `log`: the file as opened, and the edits are replayed onto it
+   * (which also brings back undo/redo). Without (older saves): the document
+   * with its edits.
+   */
   data: ArrayBuffer;
+  log?: HistoryEntry[];
+  /** How many logged edits are applied (the rest can be redone). */
+  pos?: number;
+  savedLog?: number | null;
   /** Unsaved changes at the time of the autosave. */
   dirty: boolean;
   /** Where Save writes (Chrome/Edge), if known. */

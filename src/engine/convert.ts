@@ -1,6 +1,7 @@
 // Editing existing text, conversion to and from other formats, and PDF/A.
 
 import * as mupdf from "mupdf";
+import { now } from "./clock";
 import type { PageStructure, PdfaReport, TextRun } from "./protocol";
 
 // ---- Reading text with styles ------------------------------------------------
@@ -423,9 +424,9 @@ export function makePdfa(doc: mupdf.PDFDocument): PdfaReport {
 
   // 5. XMP metadata declaring PDF/A-2B, matching the document info.
   const info = (k: string) => doc.getMetaData("info:" + k) ?? "";
-  const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  const nowIso = now().toISOString().replace(/\.\d+Z$/, "Z");
   doc.setMetaData("info:Producer", "ScottPDF (MuPDF)");
-  doc.setMetaData("info:ModDate", "D:" + now.replace(/[-:TZ]/g, "") + "Z");
+  doc.setMetaData("info:ModDate", "D:" + nowIso.replace(/[-:TZ]/g, "") + "Z");
   const title = info("Title");
   const author = info("Author");
   const xmp = `<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
@@ -436,8 +437,8 @@ export function makePdfa(doc: mupdf.PDFDocument): PdfaReport {
 <pdfaid:conformance>B</pdfaid:conformance>
 ${title ? `<dc:title><rdf:Alt><rdf:li xml:lang="x-default">${xmlEscape(title)}</rdf:li></rdf:Alt></dc:title>` : ""}
 ${author ? `<dc:creator><rdf:Seq><rdf:li>${xmlEscape(author)}</rdf:li></rdf:Seq></dc:creator>` : ""}
-<xmp:ModifyDate>${now}</xmp:ModifyDate>
-<xmp:MetadataDate>${now}</xmp:MetadataDate>
+<xmp:ModifyDate>${nowIso}</xmp:ModifyDate>
+<xmp:MetadataDate>${nowIso}</xmp:MetadataDate>
 <pdf:Producer>ScottPDF (MuPDF)</pdf:Producer>
 </rdf:Description>
 </rdf:RDF>

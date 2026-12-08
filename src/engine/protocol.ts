@@ -470,8 +470,19 @@ export interface SignatureInfo {
   fileLength: number;
 }
 
+/** One logged edit (opaque to the page; stored by autosave). */
+export interface HistoryEntry {
+  op: EditOp | { op: "subset-fonts" };
+  time: number;
+  label: string;
+}
+
 export interface EngineCalls {
-  open: { args: { data: ArrayBuffer; kind: FileKind; dirty?: boolean }; result: OpenResult };
+  open: { args: { data: ArrayBuffer; kind: FileKind; dirty?: boolean; replay?: { log: HistoryEntry[]; pos: number; savedLog: number | null } }; result: OpenResult };
+  /** Edits since the file was opened, from index `since`, for autosave. */
+  "history-log": { args: { since: number }; result: { from: number; entries: HistoryEntry[]; length: number; pos: number; savedLog: number | null; baseVersion: number } };
+  /** The file the edit log starts from. */
+  "base-bytes": { args: Record<string, never>; result: { bytes: ArrayBuffer; version: number } | null };
   /** Build a new PDF from one or more images. */
   "open-images": { args: { images: ArrayBuffer[] }; result: OpenResult };
   unlock: { args: { password: string }; result: OpenResult };

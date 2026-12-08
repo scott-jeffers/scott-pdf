@@ -1,6 +1,7 @@
 // Links, attachments, layers, page images, image watermarks and form-field detection.
 
 import * as mupdf from "mupdf";
+import { now } from "./clock";
 import type { ImageInfo, LayerInfo, StampPosition } from "./protocol";
 
 type R = { x: number; y: number; width: number; height: number };
@@ -54,8 +55,8 @@ export function getAttachment(doc: mupdf.PDFDocument, name: string): ArrayBuffer
 }
 
 export function addAttachment(doc: mupdf.PDFDocument, name: string, mime: string, data: ArrayBuffer): void {
-  const now = new Date();
-  const spec = doc.addEmbeddedFile(name, mime || "application/octet-stream", new Uint8Array(data), now, now, false);
+  const today = now();
+  const spec = doc.addEmbeddedFile(name, mime || "application/octet-stream", new Uint8Array(data), today, today, false);
   doc.insertEmbeddedFile(name, spec);
 }
 

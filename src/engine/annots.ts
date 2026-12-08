@@ -3,6 +3,7 @@
 // the engine hands to the interface.
 
 import * as mupdf from "mupdf";
+import { now } from "./clock";
 import type { AnnotData, AnnotSpec, Pt, XfdfAnnot } from "./protocol";
 
 /** Annotation types ScottPDF can draw and edit. Others are listed but left alone. */
@@ -133,14 +134,14 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
     a.getObject().put("State", doc.newString(spec.state));
     a.getObject().put("StateModel", doc.newString("Review"));
   }
-  a.setModificationDate(new Date());
+  a.setModificationDate(now());
   a.update();
 }
 
 export function addAnnot(doc: mupdf.PDFDocument, index: number, spec: AnnotSpec): number {
   const page = doc.loadPage(index);
   const a = page.createAnnotation(spec.type as mupdf.PDFAnnotationType);
-  a.setCreationDate(new Date());
+  a.setCreationDate(now());
   if (spec.type === "Stamp" && spec.image) {
     a.setStampImage(new mupdf.Image(new Uint8Array(spec.image)));
   }

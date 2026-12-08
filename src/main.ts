@@ -11,7 +11,7 @@ import { prepareForPdf, sourceKind } from "./convert";
 import * as session from "./session";
 import { printPages } from "./print";
 import { openForm } from "./dialog";
-import type { AnnotData, LinkData, OutlineEntry, OutlineInput, Pt, WidgetData } from "./engine/protocol";
+import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, OutlineInput, Pt, WidgetData } from "./engine/protocol";
 import { parseRanges } from "./util";
 import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength } from "./measure";
 import { Engine } from "./engine/client";
@@ -1363,6 +1363,9 @@ function scheduleAutosave(delay = 1500): void {
   autosaveTimer = window.setTimeout(() => void autosaveNow(), delay);
 }
 
+/** What autosave last stored for the open document: its base file and edit log. */
+let autosaveCache: { id: string; baseVersion: number; base: ArrayBuffer; log: HistoryEntry[] } | null = null;
+
 async function autosaveNow(): Promise<void> {
   clearTimeout(autosaveTimer);
   if (!session.enabled() || !state.info || !state.id) return;
@@ -1370,7 +1373,16 @@ async function autosaveNow(): Promise<void> {
   const name = state.name;
   const handle = state.handle;
   try {
-    const { data, info } = await engine.call("save", { markSaved: false, garbage: false, objectStreams: false });
+    // Store the original file once and the edits as a log: cheap, and undo/redo survive a reload.
+    let h = await engine.call("history-log", { since: autosaveCache?.id === id ? autosaveCache.log.length : 0 });
+    if (!autosaveCache || autosaveCache.id !== id || autosaveCache.baseVersion !== h.baseVersion) {
+      const b = await engine.call("base-bytes", {});
+      if (!b) return;
+      autosaveCache = { id, baseVersion: b.version, base: b.bytes, log: [] };
+      if (h.from !== 0) h = await engine.call("history-log", { since: 0 });
+    }
+    autosaveCache.log = autosaveCache.log.slice(0, h.from).concat(h.entries);
+    const info = state.info;
     const first = info.pages[0];
     const scale = 160 / Math.max(first.width, first.height);
     const r = await engine.call("render", { page: 0, scale });
@@ -1378,7 +1390,20 @@ async function autosaveNow(): Promise<void> {
     c.width = r.width;
     c.height = r.height;
     c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(r.pixels), r.width, r.height), 0, 0);
-    await session.put({ id, name, updated: Date.now(), pages: info.pageCount, size: data.byteLength, thumb: c.toDataURL("image/jpeg", 0.7), data, dirty: info.history.dirty, handle: handle ?? undefined });
+    await session.put({
+      id,
+      name,
+      updated: Date.now(),
+      pages: info.pageCount,
+      size: autosaveCache.base.byteLength,
+      thumb: c.toDataURL("image/jpeg", 0.7),
+      data: autosaveCache.base,
+      log: autosaveCache.log,
+      pos: h.pos,
+      savedLog: h.savedLog,
+      dirty: info.history.dirty,
+      handle: handle ?? undefined,
+    });
   } catch (err) {
     console.warn("Autosave failed", err);
   }
@@ -1400,7 +1425,11 @@ async function openStored(id: string): Promise<void> {
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     const data = doc.data.slice(0);
-    let result = await engine.call("open", { data, kind: "pdf", dirty: doc.dirty }, [data]);
+    let result = await engine.call(
+      "open",
+      doc.log ? { data, kind: "pdf", replay: { log: doc.log, pos: doc.pos ?? doc.log.length, savedLog: doc.savedLog ?? null } } : { data, kind: "pdf", dirty: doc.dirty },
+      [data],
+    );
     while (result.status !== "ok") {
       setLoading(null);
       const password = await askPassword(result);
