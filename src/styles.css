@@ -216,13 +216,93 @@ body:not(.has-doc) .doc-only {
 
 
 .title-wrap {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 280px;
   overflow: hidden;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 8px;
+  padding-left: 4px;
+}
+.title-wrap:empty,
+body:not(.has-doc) .title-wrap {
+  display: none;
+}
+.toolbar > .group.lead {
+  border-right: 0;
+  padding-right: 0;
+}
+body.has-doc .title-wrap {
+  border-right: 1px solid var(--line);
+  padding-right: 10px;
+  height: 28px;
+}
+.toolbar > .group {
+  flex: none;
+}
+.toolbar-spacer {
+  flex: 1;
+}
+/* Mid-size windows: Markup, Organize and Tools become icons (their names stay as tooltips). */
+@media (max-width: 1280px) {
+  .toolbar .btn-label {
+    display: none;
+  }
+  .toolbar {
+    gap: 4px;
+  }
+  .toolbar .btn {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}
+/* Narrower still: Open and Save become icons too, and the file name gives way. */
+@media (max-width: 1100px) {
+  .toolbar #open-btn,
+  .toolbar #save-btn {
+    font-size: 0;
+    gap: 0;
+  }
+  body:not(.has-doc) .toolbar #open-btn {
+    font-size: inherit;
+    gap: 6px;
+  }
+  .toolbar .group {
+    padding-right: 4px;
+  }
+  #zoom-select {
+    width: 92px;
+  }
+  .title-wrap,
+  body.has-doc .title-wrap {
+    display: none;
+  }
+  .toolbar > .group.lead {
+    border-right: 1px solid var(--line);
+    padding-right: 8px;
+  }
+}
+/* Save with a ▾ for Save as / Save a copy. */
+.split {
+  display: flex;
+  align-items: center;
+}
+.split #save-btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-right: 6px;
+}
+.split .split-more {
+  width: 20px;
+  min-width: 20px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.split .split-more svg {
+  width: 14px;
+  height: 14px;
 }
 
 .doc-title {
@@ -233,7 +313,7 @@ body:not(.has-doc) .doc-only {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: center;
+  text-align: left;
   font-weight: 550;
   color: var(--ink-2);
 }
@@ -242,9 +322,22 @@ body:not(.has-doc) .doc-only {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 2px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
   font-weight: 700;
   letter-spacing: -0.01em;
-  margin-left: auto;
+  cursor: pointer;
+}
+.brand:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+body.has-doc .brand-name {
+  display: none;
 }
 
 .brand-mark,
@@ -2192,10 +2285,9 @@ body.presenting .tabbar {
 }
 
 @media (max-width: 720px) {
-  body.has-doc .brand {
+  .toolbar-spacer {
     display: none;
   }
-  #save-as-btn,
   #present-btn,
   #spread-btn,
   #zoom-select {
@@ -2422,7 +2514,8 @@ body.presenting .tabbar {
 #open-btn svg,
 #save-btn svg,
 #print-btn svg,
-#save-as-btn svg { color: var(--c-file); }
+#save-more svg,
+.save-menu .menu-item svg { color: var(--c-file); }
 #spread-btn svg,
 #rotate-view-btn svg,
 #present-btn svg { color: var(--c-view); }
@@ -2487,13 +2580,10 @@ body.presenting .tabbar {
   .save-status span { display: none; }
   .save-status { padding: 0 6px; }
 }
-#home-btn { color: var(--c-file); }
 
 #page-count { white-space: nowrap; }
 /* Tight toolbars: the file name gives way to the save status (the browser tab still shows it). */
-@media (max-width: 1440px) {
-  .title-wrap > * { display: none; }
-}
+
 .save-status[hidden] { display: none; }
 
 /* Match font: pick text on the page. */
@@ -2564,8 +2654,16 @@ body.picking-font #pages * {
   #help-btn {
     order: 60;
   }
+  body.has-doc #search-toggle {
+    order: 60;
+  }
   body.has-doc #help-btn {
     order: 61;
+  }
+  .toolbar .split .split-more {
+    min-width: 22px;
+    width: 22px;
+    padding: 0;
   }
   .title-wrap {
     display: none;
@@ -2637,4 +2735,14 @@ body.picking-font #pages * {
     order: 1;
     font-size: 0;
   }
+}
+/* Too narrow for two pages side by side anyway. */
+@media (max-width: 960px) {
+  #spread-btn {
+    display: none;
+  }
+}
+body:not(.has-doc) .toolbar .group.files,
+body.organizing .toolbar .group.modes {
+  border-right: 0;
 }

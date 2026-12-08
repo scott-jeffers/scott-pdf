@@ -1312,7 +1312,40 @@ async function saveCopy(opts: SaveOptions, name: string, markSaved: boolean): Pr
 }
 
 $("save-btn").addEventListener("click", () => void save());
-$("save-as-btn").addEventListener("click", () => void saveAs());
+const saveMore = $("save-more");
+const saveMenu = $("save-menu");
+function setSaveMenu(open: boolean): void {
+  saveMenu.hidden = !open;
+  saveMore.setAttribute("aria-expanded", String(open));
+  if (open) saveMenu.querySelector<HTMLElement>(".menu-item")?.focus();
+}
+saveMore.addEventListener("click", () => setSaveMenu(saveMenu.hidden));
+document.addEventListener("pointerdown", (e) => {
+  if (!saveMenu.hidden && !(e.target as HTMLElement).closest(".split")) setSaveMenu(false);
+});
+saveMenu.addEventListener("keydown", (e) => {
+  const items = Array.from(saveMenu.querySelectorAll<HTMLElement>(".menu-item"));
+  const i = items.indexOf(document.activeElement as HTMLElement);
+  if (e.key === "Escape") {
+    setSaveMenu(false);
+    saveMore.focus();
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+  }
+});
+$("save-as-btn").addEventListener("click", () => {
+  setSaveMenu(false);
+  void saveAs();
+});
+$("save-copy-btn").addEventListener("click", () => {
+  setSaveMenu(false);
+  if (!state.info) return;
+  void saveCopy({}, `${state.name.replace(/\.pdf$/i, "")} copy.pdf`, false).catch((err) => {
+    console.error(err);
+    toast("Couldn't save the copy.");
+  });
+});
 $("undo-btn").addEventListener("click", () => void undo());
 $("redo-btn").addEventListener("click", () => void redo());
 
@@ -2038,7 +2071,7 @@ function renderOutlineEditor(entries: OutlineEntry[], container: HTMLElement): v
 
 const SHORTCUTS: [string, string][] = [
   ["Ctrl+O", "Open"],
-  ["Ctrl+S / Ctrl+Shift+S", "Save / Save a copy"],
+  ["Ctrl+S / Ctrl+Shift+S", "Save / Save as"],
   ["Ctrl+P", "Print"],
   ["Ctrl+Z / Ctrl+Shift+Z", "Undo / Redo"],
   ["Ctrl+F, F3", "Find, next match"],
