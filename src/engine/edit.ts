@@ -3,8 +3,8 @@
 
 import * as mupdf from "mupdf";
 import { now } from "./clock";
-import type { EditOp, Metadata, PageScale, Permission, Pt, SaveOptions, StampSpec } from "./protocol";
-import { DEFAULT_SCALE, measureOf, type MeasureExtras, type MeasureKind } from "./measurefmt";
+import type { EditOp, Metadata, PageScale, Permission, Viewport, Pt, SaveOptions, StampSpec } from "./protocol";
+import { DEFAULT_SCALE, measureOf, scaleAt, type MeasureExtras, type MeasureKind } from "./measurefmt";
 import { addAnnot, cutoutsOf, deleteAnnots, finishAppearance, reorderAnnot, importAnnot, rotateAnnots, setCutouts, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
@@ -235,6 +235,19 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       }
       refreshMeasurements(doc, op.pages);
       return op.scale ? "Set scale" : "Remove scale";
+    case "viewport-add":
+    case "viewport-update":
+    case "viewport-delete": {
+      const page = pageObject(doc, op.page);
+      const list = readViewports(page);
+      if (op.op === "viewport-add") list.push(op.viewport);
+      else if (!list[op.index]) throw new Error("That viewport no longer exists.");
+      else if (op.op === "viewport-update") list[op.index] = op.viewport;
+      else list.splice(op.index, 1);
+      writeViewports(doc, page, list);
+      refreshMeasurements(doc, [op.page]);
+      return op.op === "viewport-add" ? "Add viewport" : op.op === "viewport-update" ? "Change viewport" : "Delete viewport";
+    }
     case "measure-props": {
       const page = doc.loadPage(op.page);
       const a = page.getAnnotations().find((x) => x.getObject().isIndirect() && x.getObject().asIndirect() === op.id);
@@ -768,6 +781,41 @@ function pageScale(doc: mupdf.PDFDocument, index: number): PageScale {
   return sc.isArray() && sc.length >= 3 ? { unitsPerPoint: sc.get(0).asNumber(), unit: sc.get(1).asString(), label: sc.get(2).asString() } : DEFAULT_SCALE;
 }
 
+/** Viewports stored on a page: [[x y w h] upp unit label name] … */
+export function readViewports(page: mupdf.PDFObject): Viewport[] {
+  const arr = page.get("SPDFViewports");
+  const out: Viewport[] = [];
+  if (!arr.isArray()) return out;
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr.get(i);
+    if (!v.isArray() || v.length < 5) continue;
+    const r = v.get(0);
+    out.push({
+      rect: { x: r.get(0).asNumber(), y: r.get(1).asNumber(), width: r.get(2).asNumber(), height: r.get(3).asNumber() },
+      scale: { unitsPerPoint: v.get(1).asNumber(), unit: v.get(2).asString(), label: v.get(3).asString() },
+      name: v.get(4).asString(),
+    });
+  }
+  return out;
+}
+
+function writeViewports(doc: mupdf.PDFDocument, page: mupdf.PDFObject, list: Viewport[]): void {
+  if (!list.length) return void page.delete("SPDFViewports");
+  const arr = doc.newArray();
+  for (const v of list) {
+    const e = doc.newArray();
+    const r = doc.newArray();
+    for (const n of [v.rect.x, v.rect.y, v.rect.width, v.rect.height]) r.push(n);
+    e.push(r);
+    e.push(v.scale.unitsPerPoint);
+    e.push(doc.newString(v.scale.unit));
+    e.push(doc.newString(v.scale.label));
+    e.push(doc.newString(v.name));
+    arr.push(e);
+  }
+  page.put("SPDFViewports", arr);
+}
+
 /** A measurement's shape, from its markup. */
 function measurePoints(a: mupdf.PDFAnnotation, kind: string): Pt[] | null {
   if (kind === "distance" && a.hasLine()) return a.getLine() as Pt[];
@@ -798,7 +846,8 @@ function labelTemplate(o: mupdf.PDFObject): string {
 export function refreshMeasurements(doc: mupdf.PDFDocument, pages: number[], only?: number): void {
   for (const index of pages) {
     const page = doc.loadPage(index);
-    const scale = pageScale(doc, index);
+    const base = pageScale(doc, index);
+    const viewports = readViewports(doc.findPage(index));
     const annots = page.getAnnotations();
     for (const a of annots) {
       const o = a.getObject();
@@ -809,6 +858,7 @@ export function refreshMeasurements(doc: mupdf.PDFDocument, pages: number[], onl
       const pts = measurePoints(a, kind);
       if (!pts) continue;
       if (kind === "count") continue;
+      const scale = scaleAt(base, viewports, pts[0]);
       const m2 = measureOf(kind as MeasureKind, pts, scale, extrasOf(page, a));
       const v = doc.newArray();
       v.push(m2.value);

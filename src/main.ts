@@ -11,12 +11,12 @@ import { prepareForPdf, sourceKind } from "./convert";
 import * as session from "./session";
 import { preparePrint, printRoute } from "./print";
 import { openForm, type FormValues } from "./dialog";
-import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, OutlineInput, Pt, WidgetData } from "./engine/protocol";
+import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, OutlineInput, PageScale, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
 import { groupTools } from "./toolgroups";
 import type { SnapSettings } from "./snap";
 import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme";
-import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength, measureText, measureOf, parseLength, parseSlope, type MeasureKind, type MeasureExtras } from "./measure";
+import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength, measureText, measureOf, parseLength, parseSlope, scaleAt, type MeasureKind, type MeasureExtras } from "./measure";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
 import { Organizer } from "./organizer";
@@ -90,29 +90,38 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   snapshot: (page, rect) => void snapshot(page, rect),
   pickImage: (page, x, y) => void pickImage(page, x, y),
   measureLabel(page, kind, pts, full) {
-    const scale = state.info?.scales[page] ?? DEFAULT_SCALE;
+    const scale = scaleFor(page, pts[0]);
     if (full) return measureText(kind, pts, scale);
     if (kind === "area") return `${formatArea(polyArea(pts), scale)}`;
     if (kind === "distance" || kind === "perimeter") return formatLength(polyLength(pts), scale);
     return measureOf(kind as MeasureKind, pts, scale).text;
   },
   notify: (text) => toast(text),
-  parseLength: (page, text) => parseLength(text, state.info?.scales[page] ?? DEFAULT_SCALE),
+  parseLength: (page, text, at) => parseLength(text, scaleFor(page, at)),
+  viewports: (page) => state.info?.viewports?.[page] ?? [],
+  addViewport: (page, rect) => void addViewport(page, rect),
   async measure(page, kind, pts, style) {
     if (!state.info) return;
     if (kind === "calibrate") {
+      const vi = viewportIndexAt(page, pts[0]);
+      if (vi >= 0) {
+        const v = state.info.viewports[page][vi];
+        const res = await chooseScale(v.scale, polyLength(pts), { name: v.name, title: `Calibrate ${v.name}` });
+        if (res?.scale) await edit({ op: "viewport-update", page, index: vi, viewport: { ...v, name: res.name || v.name, scale: res.scale } });
+        return;
+      }
       const res = await chooseScale(state.info.scales[page], polyLength(pts));
       if (res) await setScale(page, res);
       return;
     }
-    const scale = state.info.scales[page] ?? DEFAULT_SCALE;
-    if (!state.info.scales[page] && !scaleHintShown && kind !== "angle") {
+    const scale = scaleFor(page, pts[0]);
+    if (!state.info.scales[page] && viewportIndexAt(page, pts[0]) < 0 && !scaleHintShown && kind !== "angle") {
       scaleHintShown = true;
       toast("No scale set for this page, so measuring at full size. Set one with the Scale tool.");
     }
     let extras: MeasureExtras = {};
     if (kind === "volume") {
-      const props = await measurePropsDialog(page, { kind, depth: undefined }, true);
+      const props = await measurePropsDialog(page, { kind, depth: undefined }, true, pts[0]);
       if (!props) return;
       extras = { depth: props.depth ?? undefined, slope: props.slope ?? undefined, slopeText: props.slopeText ?? undefined };
     }
@@ -468,6 +477,8 @@ installContextMenu(
   document.body,
   (target, x, y) => {
     if (target.closest("#snap-btn")) return snapMenu();
+    const vpTag = target.closest<HTMLElement>(".viewport-tag");
+    if (vpTag) return viewportMenu(Number(vpTag.dataset.page), Number(vpTag.dataset.index));
     const recent = target.closest<HTMLElement>(".recent-item");
     const doc = recent ? recentItems.get(recent.dataset.id ?? "") : undefined;
     if (doc) return recentMenu(doc);
@@ -733,6 +744,7 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "m-diameter": "Drag from the centre to the edge",
   "m-arc": "Click the start, a point on the arc, then the end",
   "m-volume": "Click around the area · double-click or Enter, then give the depth",
+  "m-viewport": "Drag a box around a detail or plan drawn at a different scale",
   "m-cutout": "Click around a hole inside an area measurement · double-click or Enter to cut it out",
   "edit-text": "Click a line of text to change it · Enter to save · Esc to cancel",
   "add-text": "Click where the new text goes · it becomes part of the page, not a comment",
@@ -2674,8 +2686,9 @@ async function measurePropsDialog(
   page: number,
   m: { kind: string; depth?: number; slopeText?: string },
   creating = false,
+  at?: Pt,
 ): Promise<{ depth: number | null; slope: number | null; slopeText: string | null } | null> {
-  const scale = state.info?.scales[page] ?? DEFAULT_SCALE;
+  const scale = scaleFor(page, at);
   const areaLike = m.kind === "area" || m.kind === "volume";
   const depthNow = m.depth ? formatLength(m.depth / scale.unitsPerPoint, scale) : "";
   const v = await openForm({
@@ -2705,7 +2718,55 @@ async function measurePropsDialog(
 
 async function editMeasureProps(a: AnnotData): Promise<void> {
   if (!a.measure) return;
-  const props = await measurePropsDialog(a.page, a.measure);
+  const props = await measurePropsDialog(a.page, a.measure, false, a.vertices?.[0] ?? a.line?.[0] ?? [a.rect.x + a.rect.width / 2, a.rect.y + a.rect.height / 2]);
   if (!props) return;
   if (await edit({ op: "measure-props", page: a.page, id: a.id, ...props })) await annotator.reload([a.page]);
 }
+
+// ---- Viewports: regions of a sheet at their own scale ----------------------------
+
+function viewportIndexAt(page: number, pt: Pt | undefined): number {
+  const list = state.info?.viewports?.[page] ?? [];
+  if (!pt) return -1;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const r = list[i].rect;
+    if (pt[0] >= r.x && pt[0] <= r.x + r.width && pt[1] >= r.y && pt[1] <= r.y + r.height) return i;
+  }
+  return -1;
+}
+
+/** The scale measurements use at a point: its viewport's, else the page's. */
+function scaleFor(page: number, pt?: Pt): PageScale {
+  return scaleAt(state.info?.scales[page] ?? DEFAULT_SCALE, state.info?.viewports?.[page], pt);
+}
+
+async function addViewport(page: number, rect: { x: number; y: number; width: number; height: number }): Promise<void> {
+  if (!state.info) return;
+  const n = (state.info.viewports?.[page]?.length ?? 0) + 1;
+  const res = await chooseScale(state.info.scales[page], null, { name: `Viewport ${n}`, title: "New viewport" });
+  if (!res?.scale) return;
+  const ok = await edit({ op: "viewport-add", page, viewport: { name: res.name || `Viewport ${n}`, rect, scale: res.scale } });
+  if (ok) toast(`${res.name || "Viewport"} set to ${res.scale.label}. Measurements that start inside it use that scale.`);
+}
+
+async function editViewport(page: number, index: number): Promise<void> {
+  const v = state.info?.viewports?.[page]?.[index];
+  if (!v) return;
+  const res = await chooseScale(v.scale, null, { name: v.name, title: "Viewport" });
+  if (!res?.scale) return;
+  await edit({ op: "viewport-update", page, index, viewport: { ...v, name: res.name || v.name, scale: res.scale } });
+}
+
+function viewportMenu(page: number, index: number): MenuEntry[] | null {
+  const v = state.info?.viewports?.[page]?.[index];
+  if (!v) return null;
+  return [
+    { label: "Name and scale…", run: () => editViewport(page, index) },
+    { label: "Delete viewport", danger: true, run: () => edit({ op: "viewport-delete", page, index }).then(() => undefined) },
+  ];
+}
+
+$("pages").addEventListener("click", (e) => {
+  const tag = (e.target as HTMLElement).closest<HTMLElement>(".viewport-tag");
+  if (tag) void editViewport(Number(tag.dataset.page), Number(tag.dataset.index));
+});

@@ -25,6 +25,7 @@ export const RELEASES: Release[] = [
       "Type an exact length while drawing a perimeter or area: start typing (10', 10' 6\", 3.5 m) and press Enter to place the next point toward the pointer.",
       "Cutouts: draw a hole inside an area or volume and it's subtracted. Right-click a measurement for Measurement properties to set a depth or a slope (6:12, 8% or 30°) for true lengths and areas.",
       "Measurements keep their value: change the page scale and every label updates. Edit label lets you add your own words around {value}, or switch back to the calculated value.",
+      "Viewports: drag a box around a detail or inset plan and give it its own scale. Measurements that start inside it use that scale; click its tag to rename it, change its scale, or calibrate inside it.",
       "Measurements stay live: changing the scale (or reshaping a measurement) recalculates every value and label. Labels can mix words with the value (“North wall: {value}”), and Edit label has a switch to show the calculated value again.",
       "Rotate markups from the right-click menu: 90° either way or any angle (lines, arrows, shapes, drawings, measurements, stamps and signatures); text boxes turn in quarter turns. Several selected turn together.",
       "PowerPoint files keep their slides: layout, pictures, shapes, tables, charts (bar, column, line, area, pie, doughnut) and SmartArt, with real searchable text.",

@@ -67,11 +67,21 @@ export interface PageScale {
   label: string;
 }
 
+/** A region of a page drawn at its own scale (a detail, a section, an inset plan). */
+export interface Viewport {
+  name: string;
+  /** In page coordinates, like markups. */
+  rect: { x: number; y: number; width: number; height: number };
+  scale: PageScale;
+}
+
 export interface DocumentInfo {
   pageCount: number;
   pages: PageSize[];
   /** Measurement scale per page (null = not calibrated). */
   scales: (PageScale | null)[];
+  /** Viewports on each page (empty when none). */
+  viewports: Viewport[][];
   title: string | null;
   author: string | null;
   metadata: Metadata;
@@ -339,6 +349,10 @@ export type EditOp =
   | { op: "ocr-text"; pages: { page: number; words: { text: string; x: number; y: number; width: number; height: number }[] }[] }
   | { op: "compare"; data: ArrayBuffer; password?: string; color: RGB }
   | { op: "set-scale"; pages: number[]; scale: PageScale | null }
+  /** Add a viewport, or change or remove one (by its index on the page). */
+  | { op: "viewport-add"; page: number; viewport: Viewport }
+  | { op: "viewport-update"; page: number; index: number; viewport: Viewport }
+  | { op: "viewport-delete"; page: number; index: number }
   /** A measurement's label: {value} stands for the calculated value. */
   | { op: "measure-label"; page: number; id: number; template: string }
   | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "volume" | "count" | "angle" | "radius" | "diameter" | "arc"; points: Pt[]; label: string; color: RGB; width: number; author?: string; value?: number; unit?: string; depth?: number; slope?: number; slopeText?: string }

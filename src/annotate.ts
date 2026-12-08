@@ -2,7 +2,7 @@
 // Everything is saved as standard PDF annotations, so other PDF apps show it.
 
 import type { Engine } from "./engine/client";
-import type { AnnotData, AnnotSpec, ButtonAction, DocumentInfo, EditOp, FieldKind, Pt, RGB } from "./engine/protocol";
+import type { AnnotData, AnnotSpec, ButtonAction, DocumentInfo, EditOp, FieldKind, Pt, RGB, Viewport } from "./engine/protocol";
 import { imageSize } from "./sign";
 import { openForm, showField } from "./dialog";
 import { Snapper, snapMarker, type SnapKind } from "./snap";
@@ -13,7 +13,7 @@ export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig" | "field-button"
-  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "edit-text" | "add-text"
+  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "edit-text" | "add-text"
   | "callout" | "link" | "edit-image" | "field-date" | "field-list" | "snapshot";
 
 export interface Style {
@@ -58,7 +58,11 @@ export interface AnnotatorHost {
   /** Finish a measurement drawn on a page. */
   measure(page: number, kind: MeasureKind | "calibrate", points: Pt[], style: Style): Promise<void>;
   /** A length typed while drawing, in points, or null if it doesn't read as one. */
-  parseLength(page: number, text: string): number | null;
+  parseLength(page: number, text: string, at?: Pt): number | null;
+  /** Viewports on a page, drawn as labelled frames while marking up. */
+  viewports(page: number): Viewport[];
+  /** A viewport was drawn: ask for its name and scale. */
+  addViewport(page: number, rect: { x: number; y: number; width: number; height: number }): void;
   /** A short message to the user. */
   notify(text: string): void;
   /** Edit the existing line of text at a point, or add new page text there. */
@@ -80,7 +84,7 @@ export interface AnnotatorHost {
 }
 
 /** Tools that snap to the page's line work. */
-const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout"]);
+const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-viewport"]);
 
 /** Tools drawn by clicking points one at a time. */
 const POLY_TOOLS = new Set<ToolId>(["polygon", "polyline", "cloud", "m-perimeter", "m-area", "m-volume", "m-cutout", "m-angle", "m-arc"]);
@@ -93,7 +97,7 @@ const MARKUP_TYPES = new Set(["Highlight", "Underline", "StrikeOut", "Squiggly"]
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
-const ONE_SHOT = new Set<ToolId>(["field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig", "field-button"]);
+const ONE_SHOT = new Set<ToolId>(["m-viewport", "field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig", "field-button"]);
 const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
   "field-text": "text",
   "field-check": "checkbox",
@@ -145,6 +149,7 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "m-arc": s({ color: [0.85, 0.1, 0.1], width: 1 }),
     "m-volume": s({ color: [0.55, 0.35, 0.1], width: 1.5 }),
     "m-cutout": s({ color: [0.4, 0.4, 0.4], width: 1 }),
+    "m-viewport": s({ color: [0.1, 0.45, 0.9], width: 1 }),
     "edit-text": s({}),
     "add-text": s({ color: [0, 0, 0], fontSize: 11 }),
     callout: s({ color: [0.86, 0.15, 0.15], fontSize: 12 }),
@@ -427,6 +432,23 @@ export class Annotator {
     const layer = this.layers.get(page);
     if (!layer) return;
     const frag = document.createDocumentFragment();
+    this.host.viewports(page).forEach((v, i) => {
+      const el = document.createElement("div");
+      el.className = "viewport-box";
+      el.style.left = `${v.rect.x}px`;
+      el.style.top = `${v.rect.y}px`;
+      el.style.width = `${v.rect.width}px`;
+      el.style.height = `${v.rect.height}px`;
+      const tag = document.createElement("button");
+      tag.type = "button";
+      tag.className = "viewport-tag";
+      tag.dataset.page = String(page);
+      tag.dataset.index = String(i);
+      tag.textContent = `${v.name} · ${v.scale.label}`;
+      tag.title = "Viewport: measurements that start here use this scale. Click to change.";
+      el.append(tag);
+      frag.append(el);
+    });
     for (const a of this.annots.get(page) ?? []) {
       if (a.replyTo !== null || !a.editable) continue;
       const box = document.createElement("div");
@@ -968,6 +990,10 @@ export class Annotator {
         if (moved && box.width > 4 && box.height > 4) this.host.addLink(g.page, box);
         this.setTool("select");
         break;
+      case "m-viewport":
+        if (moved && box.width > 8 && box.height > 8) this.host.addViewport(g.page, box);
+        this.setTool("select");
+        break;
       case "m-radius":
       case "m-diameter":
         if (moved) await this.host.measure(g.page, this.tool === "m-radius" ? "radius" : "diameter", [g.start, [ex, ey]], st);
@@ -1198,7 +1224,7 @@ export class Annotator {
       } else if (e.key === "Enter") {
         e.preventDefault();
         const p = this.poly;
-        const len = p ? this.host.parseLength(p.page, input.value) : null;
+        const len = p ? this.host.parseLength(p.page, input.value, p.pts[p.pts.length - 1]) : null;
         if (!p || len === null) {
           input.classList.add("bad");
           return;

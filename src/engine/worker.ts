@@ -29,7 +29,7 @@ import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./rep
 import { openPdf } from "./edit";
 import { getAttachment, imagePng, listAttachments, listImages, listLayers } from "./extras";
 import { pageStructure, reflowToPdf, searchPage, searchRegex, textAt } from "./convert";
-import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, saveOptionString, type EncryptionState } from "./edit";
+import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, readViewports, saveOptionString, type EncryptionState } from "./edit";
 import { exportAnnots, readAnnots, textQuads } from "./annots";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -133,10 +133,13 @@ function describe(d: mupdf.PDFDocument): DocumentInfo {
       sc.isArray() && sc.length >= 3 ? { unitsPerPoint: sc.get(0).asNumber(), unit: sc.get(1).asString(), label: sc.get(2).asString() } : null,
     );
   }
+  const viewports = [];
+  for (let i = 0; i < pageCount; i++) viewports.push(readViewports(d.findPage(i)));
   return {
     pageCount,
     pages,
     scales,
+    viewports,
     title: metadata.title || null,
     author: metadata.author || null,
     metadata,

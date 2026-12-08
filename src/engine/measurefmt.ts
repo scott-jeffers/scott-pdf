@@ -177,3 +177,13 @@ export function parseSlope(text: string): { factor: number; text: string } | nul
   if (ratio === null || !isFinite(ratio) || ratio < 0) return null;
   return { factor: Math.sqrt(1 + ratio * ratio), text: rr ? `${rr[1]}:${rr[2]}` : pc ? `${pc[1]}%` : `${dg![1]}°` };
 }
+
+/** The scale at a point: the viewport it falls in, else the page's own. */
+export function scaleAt<S>(pageScale: S, viewports: { rect: { x: number; y: number; width: number; height: number }; scale: S }[] | undefined, pt: Pt | undefined): S {
+  if (!pt || !viewports) return pageScale;
+  for (let i = viewports.length - 1; i >= 0; i--) {
+    const r = viewports[i].rect;
+    if (pt[0] >= r.x && pt[0] <= r.x + r.width && pt[1] >= r.y && pt[1] <= r.y + r.height) return viewports[i].scale;
+  }
+  return pageScale;
+}

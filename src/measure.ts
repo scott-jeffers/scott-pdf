@@ -1,7 +1,7 @@
 // Measurement: drawing scales, and lengths and areas in real-world units.
 
 import type { PageScale } from "./engine/protocol";
-import { openForm, showField } from "./dialog";
+import { openForm, showField, type Field } from "./dialog";
 
 /** Scale presets: [label, real units per paper inch, unit]. */
 const PRESETS: [string, number, string][] = [
@@ -50,28 +50,38 @@ function customLabel(paper: number, paperUnit: string, real: number, realUnit: s
 /** Paper with no scale set measures in inches at full size. */
 export { DEFAULT_SCALE } from "./engine/measurefmt";
 
-export { area, formatArea, formatLength, length, measureText, measureOf, parseLength, parseSlope, type MeasureKind, type MeasureExtras } from "./engine/measurefmt";
+export { area, formatArea, formatLength, length, measureText, measureOf, parseLength, parseSlope, scaleAt, type MeasureKind, type MeasureExtras } from "./engine/measurefmt";
 
 /** Choose a scale from presets or by a known length. Returns null if cancelled. */
 export async function chooseScale(
   current: PageScale | null,
   measuredPoints: number | null,
-): Promise<{ scale: PageScale | null; allPages: boolean } | null> {
+  /** Choosing a viewport's scale: ask for its name too, and only this region changes. */
+  viewport?: { name: string; title?: string },
+): Promise<{ scale: PageScale | null; allPages: boolean; name?: string } | null> {
   const known = measuredPoints !== null;
+  const vp = viewport ? [{ kind: "text" as const, key: "name", label: "Viewport name", value: viewport.name, placeholder: "e.g. Detail 3, Section A", required: true }] : [];
+  const all: Field[] = viewport ? [] : [{ kind: "checkbox", key: "all", label: "Use for all pages", value: true }];
   const v = await openForm({
-    title: known ? "Calibrate from a known length" : "Set drawing scale",
-    description: known
+    title: viewport?.title ?? (known ? "Calibrate from a known length" : "Set drawing scale"),
+    description: viewport
+      ? known
+        ? "Enter the real length of the line you drew. Measurements inside this viewport will use it."
+        : "Measurements that start inside this viewport use its scale instead of the page's."
+      : known
       ? "Enter the real length of the line you drew. Measurements on these pages will use it."
       : `Current: ${current?.label ?? "none (measures in inches at full size)"}. Tip: for drawings without a printed scale, choose “Calibrate” in the Markup tools and draw over a known dimension.`,
     fields: known
       ? [
+          ...vp,
           { kind: "row", fields: [
             { kind: "number", key: "len", label: "Real length", value: 10, min: 0.0001, step: 0.01 },
             { kind: "select", key: "unit", label: "Units", value: "ft", options: Object.entries(UNIT_LABEL) },
           ] },
-          { kind: "checkbox", key: "all", label: "Use for all pages", value: true },
+          ...all,
         ]
       : [
+          ...vp,
           { kind: "select", key: "preset", label: "Scale", value: current ? "keep" : "1/4\" = 1'-0\"", options: [...(current ? [["keep", current.label] as [string, string]] : []), ["custom", "Custom scale…"], ...PRESETS.map(([l]) => [l, l] as [string, string]), ["none", "No scale (full size)"]] },
           { kind: "note", text: "Custom: how much real distance one length on the paper stands for, e.g. 1 in = 20 ft, or 1 mm = 75 mm for 1:75." },
           { kind: "row", fields: [
@@ -82,11 +92,13 @@ export async function chooseScale(
             { kind: "number", key: "real", label: "Equals in reality", value: 20, min: 0.0001, step: 0.01 },
             { kind: "select", key: "realUnit", label: "Real units", value: "ft", options: Object.entries(UNIT_LABEL) },
           ] },
-          { kind: "checkbox", key: "all", label: "Use for all pages", value: true },
+          ...all,
         ],
-    submitLabel: "Set scale",
+    submitLabel: viewport ? "Save viewport" : "Set scale",
     onChange: (v, form) => {
       if (known) return showField(form, "unit", true);
+      const noneOpt = form.querySelector<HTMLOptionElement>('option[value="none"]');
+      if (noneOpt && viewport) noneOpt.remove();
       const custom = v.preset === "custom";
       for (const k of ["paper", "paperUnit", "real", "realUnit"]) showField(form, k, custom);
       form.querySelector<HTMLElement>(".form-note")!.hidden = !custom;
@@ -98,17 +110,17 @@ export async function chooseScale(
     const unit = String(v.unit);
     const len = Number(v.len);
     const scale: PageScale = { unitsPerPoint: len / measuredPoints!, unit, label: `Calibrated: ${measuredPoints!.toFixed(1)} pt = ${len} ${unit}` };
-    return { scale, allPages: !!v.all };
+    return { scale, allPages: !!v.all, name: v.name !== undefined ? String(v.name).trim() : undefined };
   }
-  if (v.preset === "keep") return { scale: current, allPages: !!v.all };
+  if (v.preset === "keep") return { scale: current, allPages: !!v.all, name: v.name !== undefined ? String(v.name).trim() : undefined };
   if (v.preset === "custom") {
     const paper = Number(v.paper);
     const real = Number(v.real);
     const pu = String(v.paperUnit);
     const ru = String(v.realUnit);
-    return { scale: { unitsPerPoint: real / (paper * PAPER[pu]), unit: ru, label: customLabel(paper, pu, real, ru) }, allPages: !!v.all };
+    return { scale: { unitsPerPoint: real / (paper * PAPER[pu]), unit: ru, label: customLabel(paper, pu, real, ru) }, allPages: !!v.all, name: v.name !== undefined ? String(v.name).trim() : undefined };
   }
-  if (v.preset === "none") return { scale: null, allPages: !!v.all };
+  if (v.preset === "none") return { scale: null, allPages: !!v.all, name: v.name !== undefined ? String(v.name).trim() : undefined };
   const p = PRESETS.find(([l]) => l === v.preset)!;
-  return { scale: { unitsPerPoint: p[1] / 72, unit: p[2], label: p[0] }, allPages: !!v.all };
+  return { scale: { unitsPerPoint: p[1] / 72, unit: p[2], label: p[0] }, allPages: !!v.all, name: v.name !== undefined ? String(v.name).trim() : undefined };
 }
