@@ -39,14 +39,22 @@ jobs:
         with:
           path: dist
 
-  # Firefox and WebKit (Safari's engine) are checked too, but don't block a deploy.
+  # Firefox, WebKit (Safari's engine) and phones are checked too, but don't block a deploy.
   other-browsers:
     runs-on: ubuntu-latest
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        browser: [firefox, webkit]
+        include:
+          - browser: firefox
+          - browser: webkit
+          # Phones: Android Chrome and iPhone Safari (emulated screen, touch and user agent).
+          - browser: chromium
+            device: Pixel 7
+          - browser: webkit
+            device: iPhone 14
+    name: ${{ matrix.device || matrix.browser }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,7 +68,7 @@ jobs:
           npx playwright install --with-deps ${{ matrix.browser }}
           npx vite preview --port 4173 --strictPort &
           sleep 3
-          BROWSER=${{ matrix.browser }} npm run test:e2e
+          BROWSER=${{ matrix.browser }} DEVICE="${{ matrix.device }}" npm run test:e2e
 
   deploy:
     if: github.ref == 'refs/heads/main'

@@ -19,8 +19,13 @@ const check = (ok, what) => {
 };
 
 const browser = await browserType.launch();
+// DEVICE="Pixel 7" or "iPhone 14" emulates a phone: its screen size, touch and user agent.
+const device = process.env.DEVICE ? pw.devices[process.env.DEVICE] : null;
+if (process.env.DEVICE && !device) throw new Error(`Unknown device ${process.env.DEVICE}`);
+const pageOptions = device ? { ...device } : { viewport: { width: 1360, height: 900 } };
+if (device) console.log(`Device: ${process.env.DEVICE}`);
 console.log(`Browser: ${process.env.BROWSER ?? "chromium"}`);
-const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+const page = await browser.newPage(pageOptions);
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 await page.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
@@ -54,7 +59,7 @@ await page.waitForTimeout(800);
 check((await page.getAttribute("#undo-btn", "title")).includes("form field"), "fills a form field");
 
 // Form calculations: Total = Qty × Unit Price, shown as currency.
-const calcPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+const calcPage = await browser.newPage(pageOptions);
 calcPage.on("pageerror", (e) => errors.push(e.message));
 await calcPage.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
 await calcPage.goto(base);
@@ -81,7 +86,7 @@ if (!calculated) {
 check(calculated, "calculates form fields");
 
 // A digitally signed PDF (two signatures, the second added as an update) is checked on open.
-const signedPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+const signedPage = await browser.newPage(pageOptions);
 signedPage.on("pageerror", (e) => errors.push(e.message));
 await signedPage.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
 await signedPage.goto(base);

@@ -2504,3 +2504,80 @@ body.picking-font #pages * {
   background: color-mix(in srgb, var(--c-note) 18%, transparent);
   color: var(--c-note);
 }
+
+/* Keep visually hidden labels inside the toolbar from widening the page. */
+.toolbar {
+  position: relative;
+}
+
+/* ---- Phones: a two-row toolbar --------------------------------------------------
+   Row 1: the main actions. Row 2: page and view controls. Nothing scrolls out of
+   sight, and buttons are big enough to tap. */
+@media (max-width: 720px) {
+  body,
+  body.has-tabs {
+    grid-template-rows: auto auto auto 1fr;
+  }
+  .toolbar {
+    flex-wrap: wrap;
+    overflow: visible;
+    justify-content: space-between;
+    row-gap: 0;
+    column-gap: 0;
+    padding: 2px 4px;
+  }
+  body:not(.has-doc) .toolbar {
+    flex-wrap: nowrap;
+  }
+  .toolbar > .group {
+    display: contents;
+  }
+  .toolbar .btn {
+    font-size: 0;
+    gap: 0;
+    padding: 0 8px;
+  }
+  .toolbar .btn .btn-label {
+    display: none;
+  }
+  body:not(.has-doc) #open-btn {
+    font-size: 14px;
+    gap: 6px;
+  }
+  .toolbar::after {
+    content: "";
+    order: 50;
+    flex-basis: 100%;
+    height: 0;
+  }
+  body:not(.has-doc) .toolbar::after {
+    display: none;
+  }
+  #prev-page,
+  .page-nav,
+  #next-page,
+  #zoom-out,
+  #zoom-in,
+  #rotate-view-btn,
+  #print-btn,
+  #help-btn {
+    order: 60;
+  }
+  body.has-doc #help-btn {
+    order: 61;
+  }
+  .title-wrap {
+    display: none;
+  }
+  .toolbar .icon-btn,
+  .toolbar .btn {
+    min-width: 38px;
+    min-height: 40px;
+  }
+  /* Scrolling bars get a fade on the right so it's clear there's more. */
+  .markup-bar {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    padding-right: 28px;
+  }
+}
