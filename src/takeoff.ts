@@ -108,6 +108,11 @@ export class TakeoffPanel {
     this.renderItems();
   }
 
+  /** Items of one kind (for picking one elsewhere). */
+  itemsOf(kind: TakeoffKind): TakeoffItem[] {
+    return this.items.filter((i) => i.kind === kind);
+  }
+
   /** The item measurements are being taken with, if any. */
   get current(): TakeoffItem | null {
     return this.items.find((i) => i.id === this.active) ?? null;

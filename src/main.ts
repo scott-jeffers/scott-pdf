@@ -7,6 +7,7 @@ import { CommentsPanel } from "./comments";
 import { dynamicFill, invalidateFill } from "./dynfill";
 import { Overlay } from "./overlay";
 import { ToolChest } from "./chest";
+import { visualSearch } from "./vsearch";
 import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
 import { FormLayer, type FormHost } from "./formfields";
@@ -103,6 +104,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   notify: (text) => toast(text),
   parseLength: (page, text, at) => parseLength(text, scaleFor(page, at)),
   viewports: (page) => state.info?.viewports?.[page] ?? [],
+  visualSearch: (page, rect) => void runVisualSearch(page, rect),
   async placeChest(page, at) {
     const tool = chest.current;
     if (!tool) return;
@@ -1645,6 +1647,13 @@ const toolContext: ToolContext = {
   toast,
   goTo: (page) => viewer.goTo(page),
   overlay: (file) => overlay.open(file),
+  visualSearch: () => {
+    setMarkup(true);
+    annotator.select(null);
+    annotator.setTool("vsearch");
+    $("markup-hint").textContent = "Visual search: drag a box around the symbol to find · Esc to cancel";
+    toast("Drag a box around the symbol you want to find.");
+  },
 };
 
 const overlay = new Overlay(viewer, { toast: (m) => toast(m), info: () => state.info });
@@ -2955,3 +2964,70 @@ const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
     }
   },
 });
+
+// ---- Visual search -----------------------------------------------------------------
+
+async function runVisualSearch(page: number, rect: { x: number; y: number; width: number; height: number }): Promise<void> {
+  const info = state.info;
+  if (!info) return;
+  const items = takeoff.itemsOf("count");
+  const v = await openForm({
+    title: "Visual search",
+    description: "Find every copy of the symbol you boxed. Matches can be counted (they total in the Takeoff tab) or boxed so you can review them.",
+    fields: [
+      { kind: "select", key: "where", label: "Search", value: info.pageCount > 1 ? "all" : "this", options: [["this", `This page (${page + 1})`], ...(info.pageCount > 1 ? ([["all", `All ${info.pageCount} pages`]] as [string, string][]) : [])] },
+      { kind: "select", key: "match", label: "How alike", value: "0.8", options: [["0.88", "Very close"], ["0.8", "Close (recommended)"], ["0.7", "Loose (more matches, some wrong)"]] },
+      { kind: "checkbox", key: "turned", label: "Include copies turned 90°, 180° or 270°", value: true },
+      { kind: "select", key: "mark", label: "Mark matches with", value: "count", options: [["count", "Count markers"], ["box", "Boxes to review"]] },
+      ...(items.length ? [{ kind: "select" as const, key: "item", label: "Takeoff item", value: items[0].id, options: [["", "None"] as [string, string], ...items.map((i) => [i.id, i.name] as [string, string])] }] : []),
+    ],
+    submitLabel: "Search",
+    onChange: (vals, form) => {
+      const f = form.querySelector<HTMLElement>('[data-field="item"]');
+      if (f) f.hidden = vals.mark !== "count";
+    },
+  });
+  if (!v) return;
+  const pages = v.where === "all" ? Array.from({ length: info.pageCount }, (_, i) => i) : [page];
+  const prog = progress("Searching for the symbol…");
+  let matches;
+  try {
+    matches = await visualSearch(engine, info, { page, rect }, {
+      pages,
+      rotations: !!v.turned,
+      threshold: Number(v.match),
+      signal: prog.signal,
+      progress: (done, total) => prog.update(done, total, `${done} of ${total} page${total === 1 ? "" : "s"}`),
+    });
+  } catch (e) {
+    prog.close();
+    toast(e instanceof Error ? e.message : String(e));
+    return;
+  }
+  const stopped = prog.signal.aborted;
+  prog.close();
+  if (!matches.length) {
+    toast(stopped ? "Stopped before finding any matches." : "No copies found. Try “Loose”, or box the symbol more tightly.");
+    return;
+  }
+  const item = v.mark === "count" ? items.find((i) => i.id === v.item) ?? null : null;
+  const color: [number, number, number] = item?.color ?? [0.9, 0.3, 0.1];
+  const author = authorName() || undefined;
+  const label = `Visual search (${matches.length})`;
+  if (v.mark === "count") {
+    await edit({
+      op: "measure-batch",
+      label,
+      items: matches.map((m) => ({ page: m.page, kind: "count", points: [[m.rect.x + m.rect.width / 2, m.rect.y + m.rect.height / 2]], label: item?.name ?? "Count", color, width: 1, author, value: 1, unit: "items", subject: item?.name, cost: item?.cost })),
+    });
+  } else {
+    const pad = 2;
+    await edit({
+      op: "annot-add-batch",
+      label,
+      items: matches.map((m) => ({ page: m.page, spec: { type: "Square", rect: { x: m.rect.x - pad, y: m.rect.y - pad, width: m.rect.width + pad * 2, height: m.rect.height + pad * 2 }, color: [0.1, 0.45, 0.9], borderWidth: 1.5, opacity: 1, contents: "Visual search match", author } })),
+    });
+  }
+  const onPages = new Set(matches.map((m) => m.page)).size;
+  toast(`${stopped ? "Stopped early: " : ""}found ${matches.length} cop${matches.length === 1 ? "y" : "ies"}${pages.length > 1 ? ` on ${onPages} page${onPages === 1 ? "" : "s"}` : ""}${v.mark === "count" ? ", counted in the Takeoff tab" : ""}.`);
+}

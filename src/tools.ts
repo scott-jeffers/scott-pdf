@@ -23,6 +23,8 @@ export interface ToolContext {
   progress(label: string): Progress;
   toast(message: string): void;
   goTo(page: number): void;
+  /** Start Visual Search: box a symbol on the page. */
+  visualSearch(): void;
   /** Lay another PDF over this one in the viewer. */
   overlay(file: File): Promise<void>;
 }
@@ -634,6 +636,16 @@ export const TOOLS: Tool[] = [
           if (r?.count) ctx.toast(`Named ${sheets.length} sheets and linked ${r.count} reference${r.count === 1 ? "" : "s"} between them.`);
         }
       }
+    },
+  },
+  {
+    id: "visual-search",
+    label: "Visual search",
+    group: "Pages",
+    icon: '<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L20 20"/><rect x="7.5" y="7.5" width="5" height="5" rx=".5" fill="currentColor" fill-opacity=".25"/>',
+    hint: "Find every copy of a symbol and count it",
+    async run(ctx) {
+      ctx.visualSearch();
     },
   },
   {

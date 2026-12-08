@@ -315,6 +315,10 @@ export type EditOp =
   | { op: "annot-add"; page: number; spec: AnnotSpec }
   /** Several markups at once (one undo step), e.g. a Tool Chest tool. */
   | { op: "annot-add-many"; page: number; specs: AnnotSpec[]; label?: string }
+  /** Markups on any pages, one undo step. */
+  | { op: "annot-add-batch"; items: { page: number; spec: AnnotSpec }[]; label: string }
+  /** Several measurements at once (e.g. counts from Visual Search), one undo step. */
+  | { op: "measure-batch"; items: Omit<Extract<EditOp, { op: "measure" }>, "op">[]; label: string }
   | { op: "annot-update"; page: number; id: number; spec: Partial<AnnotSpec>; move?: { dx: number; dy: number } }
   | { op: "annot-order"; page: number; id: number; to: "front" | "back" }
   | { op: "annot-update-many"; items: { page: number; id: number; spec: Partial<AnnotSpec>; move?: { dx: number; dy: number } }[] }
