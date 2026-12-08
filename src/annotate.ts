@@ -213,20 +213,32 @@ export class Annotator {
     pagesEl.addEventListener("pointermove", (e) => this.onHover(e));
     pagesEl.addEventListener("pointerleave", () => this.clearHover());
     // Fingers on the page: one draws; a second one means pan or pinch, so drawing stops.
-    const fingers = new Set<number>();
+    // Touch on a markup: a selected one drags straight away; any other drags after a
+    // short hold. Otherwise the finger scrolls the page as usual.
+    let grab: { t: number; selected: boolean } | null = null;
+    pagesEl.addEventListener(
+      "touchstart",
+      (e) => {
+        const box = (e.target as HTMLElement).closest(".annot-box");
+        grab = e.touches.length === 1 && box ? { t: e.timeStamp, selected: box.classList.contains("selected") } : null;
+      },
+      { passive: true },
+    );
+    pagesEl.addEventListener(
+      "touchmove",
+      (e) => {
+        if (grab && e.touches.length === 1 && (grab.selected || e.timeStamp - grab.t > 300)) e.preventDefault();
+      },
+      { passive: false },
+    );
+    // (The first finger down is the "primary" pointer; any other is a second finger.)
     pagesEl.addEventListener("pointerdown", (e) => {
-      if (e.pointerType === "touch") {
-        fingers.add(e.pointerId);
-        if (fingers.size > 1) {
-          this.cancelGesture?.();
-          return;
-        }
+      if (e.pointerType === "touch" && !e.isPrimary) {
+        this.cancelGesture?.();
+        return;
       }
       this.onPointerDown(e);
     });
-    const lift = (e: PointerEvent) => fingers.delete(e.pointerId);
-    window.addEventListener("pointerup", lift, true);
-    window.addEventListener("pointercancel", lift, true);
     pagesEl.addEventListener("click", (e) => this.onClick(e));
     pagesEl.addEventListener("dblclick", (e) => this.onDoubleClick(e));
     window.addEventListener("keydown", (e) => this.onKey(e), true);

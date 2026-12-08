@@ -166,6 +166,8 @@ export class Viewer {
     let tapStart = { t: 0, x: 0, y: 0, multi: false };
     els.scroller.addEventListener("pointerdown", (e) => {
       if (e.pointerType !== "touch") return;
+      // A first finger starts afresh (in case a lift was never reported).
+      if (e.isPrimary) touches.clear();
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.size === 1) tapStart = { t: e.timeStamp, x: e.clientX, y: e.clientY, multi: false };
       if (touches.size === 2) {
