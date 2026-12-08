@@ -159,7 +159,7 @@
       </div>
       <span class="markup-hint" id="markup-hint"></span>
     </section>
-    <nav class="tabbar" id="tabbar" aria-label="Open documents" hidden></nav>
+    <nav class="tabbar" id="tabbar" role="tablist" aria-label="Open documents" hidden></nav>
     <main class="workspace" id="workspace">
       <aside class="sidebar" id="sidebar" aria-label="Document navigation">
         <div class="tabs" role="tablist">
@@ -243,6 +243,10 @@
         </div>
       </section>
 
+      <button class="present-exit" id="present-exit" type="button" aria-label="Exit presentation">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        Exit
+      </button>
       <div class="progress-wrap" id="progress" hidden>
         <div class="progress-card" role="status" aria-live="polite">
           <div class="progress-head">

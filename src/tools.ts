@@ -360,8 +360,10 @@ export const TOOLS: Tool[] = [
       }
       for (const [key, ps] of groups) {
         [w, h] = key.split("x").map(Number);
-        await ctx.edit({ op: "resize", pages: ps, width: w, height: h });
+        if (!(await ctx.edit({ op: "resize", pages: ps, width: w, height: h }))) return;
       }
+      const n = [...groups.values()].reduce((k, ps) => k + ps.length, 0);
+      ctx.toast(`Resized ${n} page${n === 1 ? "" : "s"}.`);
     },
   },
 
@@ -463,7 +465,7 @@ export const TOOLS: Tool[] = [
         ["br", "bottom-right"],
       ];
       const stamps = map.filter(([k]) => String(v[k]).trim()).map(([k, position]) => stamp({ ...base, text: String(v[k]), position }));
-      await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps, label: "Add header & footer" });
+      if (!(await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps, label: "Add header & footer" }))) return;
     },
   },
   {
@@ -502,7 +504,7 @@ export const TOOLS: Tool[] = [
         size: Number(v.size),
         font: v.font as StampSpec["font"],
       });
-      await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps: [s], label: "Add Bates numbers" });
+      if (!(await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps: [s], label: "Add Bates numbers" }))) return;
     },
   },
   {
@@ -542,7 +544,7 @@ export const TOOLS: Tool[] = [
         font: v.font as StampSpec["font"],
         margin: 36,
       });
-      await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps: [s], label: "Add watermark" });
+      if (!(await ctx.edit({ op: "stamp", pages: pagesFrom(v, ctx), stamps: [s], label: "Add watermark" }))) return;
     },
   },
 
@@ -563,7 +565,8 @@ export const TOOLS: Tool[] = [
         submitLabel: "Flatten",
         validate: (v) => (v.annots || v.forms ? null : "Choose something to flatten."),
       });
-      if (v) await ctx.edit({ op: "flatten", annotations: !!v.annots, forms: !!v.forms });
+      if (v && (await ctx.edit({ op: "flatten", annotations: !!v.annots, forms: !!v.forms })))
+        ctx.toast(`${v.annots && v.forms ? "Markup and form fields are" : v.annots ? "Markup is" : "Form fields are"} now part of the page. Undo with Ctrl+Z.`);
     },
   },
 
@@ -686,7 +689,7 @@ export const TOOLS: Tool[] = [
         ctx.toast(stopped ? "Stopped. No pages were changed." : "No text was found on those pages.");
         return;
       }
-      await ctx.edit({ op: "ocr-text", pages: results });
+      if (!(await ctx.edit({ op: "ocr-text", pages: results }))) return;
       const withText = results.filter((r) => r.words.length).length;
       ctx.toast(
         stopped
@@ -784,7 +787,7 @@ export const TOOLS: Tool[] = [
           : [],
         submitLabel: needsBasics ? "Set title & language" : "OK",
       });
-      if (v && needsBasics) await ctx.edit({ op: "a11y-basics", lang: String(v.lang), title: String(v.title) });
+      if (v && needsBasics && (await ctx.edit({ op: "a11y-basics", lang: String(v.lang), title: String(v.title) }))) ctx.toast("Title and language set.");
     },
   },
 
@@ -831,7 +834,7 @@ export const TOOLS: Tool[] = [
       const patterns = Object.keys(v).filter((k) => k.startsWith("p_") && v[k]).map((k) => k.slice(2));
       const before = ctx.info();
       void before;
-      await ctx.edit({
+      const done = await ctx.edit({
         op: "redact-mark",
         search: {
           terms: String(v.terms).split("\n"),
@@ -842,6 +845,7 @@ export const TOOLS: Tool[] = [
           pages: String(v.pages).trim() ? pagesFrom(v, ctx) : undefined,
         },
       });
+      if (!done) return;
       ctx.toast("Matches are outlined in red. Review them, then use Tools → Apply redactions.");
     },
   },
@@ -859,7 +863,7 @@ export const TOOLS: Tool[] = [
         submitLabel: "Remove permanently",
       });
       if (!v) return;
-      await ctx.edit({ op: "redact-apply", blackBoxes: !!v.black });
+      if (!(await ctx.edit({ op: "redact-apply", blackBoxes: !!v.black }))) return;
       ctx.toast("Redactions applied. Save the file to keep them.");
     },
   },
@@ -895,10 +899,11 @@ export const TOOLS: Tool[] = [
         submitLabel: "Remove",
       });
       if (!v) return;
-      await ctx.edit({
+      const done = await ctx.edit({
         op: "sanitize",
         options: { metadata: !!v.metadata, javascript: !!v.javascript, attachments: !!v.attachments, comments: !!v.comments, hiddenLayers: !!v.hiddenLayers, thumbnails: !!v.thumbnails },
       });
+      if (!done) return;
       ctx.toast("Hidden information removed. Save to keep the change.");
     },
   },
@@ -934,13 +939,13 @@ export const TOOLS: Tool[] = [
       if (!v) return;
       const base = baseName(ctx.fileName());
       if (v.action === "reset") {
-        await ctx.edit({ op: "form-reset" });
+        if (!(await ctx.edit({ op: "form-reset" }))) return;
         return;
       }
       if (v.action === "import") {
         const file = (v.file as File[])[0];
         const values = parseFormData(await file.text(), file.name);
-        await ctx.edit({ op: "form-fill", values });
+        if (!(await ctx.edit({ op: "form-fill", values }))) return;
         ctx.toast(`Filled ${Object.keys(values).length} field value${Object.keys(values).length === 1 ? "" : "s"}.`);
         return;
       }
@@ -988,7 +993,7 @@ export const TOOLS: Tool[] = [
       if (!v) return;
       const file = (v.file as File[])[0];
       const bmp = await createImageBitmap(file);
-      await ctx.edit({ op: "image-stamp", pages: pagesFrom(v, ctx), data: await file.arrayBuffer(), imgWidth: bmp.width, imgHeight: bmp.height, scale: Number(v.scale), position: v.position as StampPosition, opacity: Number(v.opacity) });
+      if (!(await ctx.edit({ op: "image-stamp", pages: pagesFrom(v, ctx), data: await file.arrayBuffer(), imgWidth: bmp.width, imgHeight: bmp.height, scale: Number(v.scale), position: v.position as StampPosition, opacity: Number(v.opacity) }))) return;
     },
   },
   {
@@ -1032,7 +1037,7 @@ export const TOOLS: Tool[] = [
             },
             { kind: "file", key: "file", label: "File to attach", accept: "*/*" },
           ],
-          submitLabel: "Do it",
+          submitLabel: "Apply",
           onChange: (v, form) => showField(form, "file", v.action === "add"),
           validate: (v) => (v.action === "add" && !(v.file as File[]).length ? "Choose a file to attach." : null),
         });
@@ -1040,7 +1045,7 @@ export const TOOLS: Tool[] = [
         const action = String(v.action);
         if (action === "add") {
           const f = (v.file as File[])[0];
-          await ctx.edit({ op: "attachment-add", name: f.name, mime: f.type, data: await f.arrayBuffer() });
+          if (!(await ctx.edit({ op: "attachment-add", name: f.name, mime: f.type, data: await f.arrayBuffer() }))) return;
         } else if (action.startsWith("save:")) {
           const name = action.slice(5);
           const data = await ctx.engine.call("attachment", { name });
@@ -1073,12 +1078,13 @@ export const TOOLS: Tool[] = [
         submitLabel: "Apply",
       });
       if (!v) return;
-      await ctx.edit({ op: "layers", visible: Object.fromEntries(layers.map((l) => [l.index, !!v[`l${l.index}`]])) });
+      if (!(await ctx.edit({ op: "layers", visible: Object.fromEntries(layers.map((l) => [l.index, !!v[`l${l.index}`]])) }))) return;
       if (v.flatten) {
         const info = (await ctx.edit({ op: "layers-flatten" })) as { count?: number } | null;
         const removed = info?.count ?? 0;
-        ctx.toast(removed ? `Layers flattened. Removed ${removed} hidden ${removed === 1 ? "layer" : "layers"}.` : "Layers flattened. Everything shown is now ordinary page content.");
+        return ctx.toast(removed ? `Layers flattened. Removed ${removed} hidden ${removed === 1 ? "layer" : "layers"}.` : "Layers flattened. Everything shown is now ordinary page content.");
       }
+      ctx.toast("Layer visibility updated.");
     },
   },
   {
@@ -1289,7 +1295,8 @@ export const TOOLS: Tool[] = [
         submitLabel: "Save properties",
       });
       if (!v) return;
-      await ctx.edit({ op: "metadata", metadata: { title: String(v.title), author: String(v.author), subject: String(v.subject), keywords: String(v.keywords) } });
+      if (!(await ctx.edit({ op: "metadata", metadata: { title: String(v.title), author: String(v.author), subject: String(v.subject), keywords: String(v.keywords) } }))) return;
+      ctx.toast("Properties updated. Save to keep them.");
     },
   },
   {

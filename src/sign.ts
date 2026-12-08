@@ -193,7 +193,19 @@ export function getSignature(kind: "signature" | "initials"): Promise<ArrayBuffe
         c.font = `${kind === "signature" ? 120 : 140}px ${FONTS[fontIndex]}`;
         c.fillText(nameInput.value.trim(), 20, 160);
       }
-      if (!source) return;
+      if (!source) {
+        // Say what's missing rather than doing nothing.
+        let msg = dialog.querySelector<HTMLElement>(".sign-missing");
+        if (!msg) {
+          msg = document.createElement("p");
+          msg.className = "form-error sign-missing";
+          msg.setAttribute("role", "alert");
+          dialog.querySelector(".dialog-actions")!.before(msg);
+        }
+        msg.textContent = tab === "draw" ? `Draw your ${label} in the box first.` : tab === "type" ? "Type your name first." : "Choose a picture first.";
+        return;
+      }
+      dialog.querySelector(".sign-missing")?.remove();
       const trimmed = trim(source);
       if (!trimmed) return;
       const url = trimmed.toDataURL("image/png");

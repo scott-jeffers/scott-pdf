@@ -241,7 +241,7 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       return "Sanitize document";
     case "annot-add": {
       lastCreatedId = addAnnot(doc, op.page, op.spec);
-      return op.spec.replyTo ? "Add reply" : `Add ${ANNOT_NAMES[op.spec.type] ?? "markup"}`;
+      return op.spec.replyTo ? "Add reply" : `Add ${op.spec.kindLabel ?? ANNOT_NAMES[op.spec.type] ?? "markup"}`;
     }
     case "annot-update": {
       updateAnnot(doc, op.page, op.id, op.spec, op.move);

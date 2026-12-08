@@ -2316,7 +2316,7 @@ body.presenting .tabbar {
   }
   .menu {
     position: fixed;
-    top: 56px;
+    top: calc(var(--toolbar-bottom, 50px) + 6px);
     left: 8px;
     right: 8px;
     width: auto;
@@ -2784,4 +2784,41 @@ body.picking-font #pages * {
 body:not(.has-doc) .toolbar .group.files,
 body.organizing .toolbar .group.modes {
   border-right: 0;
+}
+
+/* Presenting: a way out that works even where full screen isn't allowed (iPhone). */
+.present-exit {
+  display: none;
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 50;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px 0 10px;
+  border: 0;
+  border-radius: 18px;
+  background: rgba(20, 20, 20, 0.72);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.4s;
+}
+.present-exit svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  fill: none;
+}
+body.presenting .present-exit {
+  display: inline-flex;
+}
+body.presenting.present-idle .present-exit {
+  opacity: 0;
+}
+body.presenting.present-idle {
+  cursor: none;
 }

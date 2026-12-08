@@ -58,7 +58,7 @@ const search = new Search(engine, viewer, {
   replaceInput: $<HTMLInputElement>("replace-input"),
   replaceAll: $("replace-all"),
 }, async (find, replace, matchCase, wholeWord) => {
-  const info = await edit({ op: "find-replace", find, replace, matchCase, wholeWord });
+  const info = await edit({ op: "find-replace", find, replace, matchCase, wholeWord }, `Replacing “${find}”…`);
   if (info?.count) toast(`Replaced ${info.count} match${info.count === 1 ? "" : "es"}. Replacement text uses a standard font matched to the original's style.`);
 });
 
@@ -350,6 +350,7 @@ function orgMenu(): MenuEntry[] {
     "-",
     { label: "Move to start", disabled: n === total, run: () => organizer.run("move-start") },
     { label: "Move to end", disabled: n === total, run: () => organizer.run("move-end") },
+    { label: "Move to…", disabled: n === total, run: () => movePagesTo(organizer.selection) },
     ...(n > 1 ? [{ label: "Reverse order", run: () => organizer.run("reverse") }] : []),
     "-",
     { label: "Insert blank page after", run: () => organizer.run("insert-blank") },
@@ -368,6 +369,40 @@ function orgMenu(): MenuEntry[] {
   ];
 }
 
+/** Move pages (kept in order) so the first lands at a page number the person types. */
+async function movePagesTo(pages: number[]): Promise<void> {
+  const info = state.info;
+  if (!info || !pages.length) return;
+  const n = info.pageCount;
+  const v = await openForm({
+    title: pages.length === 1 ? `Move page ${pages[0] + 1}` : `Move ${pages.length} pages`,
+    fields: [{ kind: "number", key: "to", label: "New position (page number)", value: pages[0] + 1, min: 1, max: n - pages.length + 1, step: 1 }],
+    submitLabel: "Move",
+  });
+  if (!v) return;
+  const set = new Set(pages);
+  const rest = [...Array(n).keys()].filter((p) => !set.has(p));
+  const at = Math.max(0, Math.min(rest.length, Math.round(Number(v.to)) - 1));
+  const order = [...rest.slice(0, at), ...[...pages].sort((a, b) => a - b), ...rest.slice(at)];
+  await edit({ op: "rearrange", order, label: pages.length === 1 ? "Move page" : "Move pages" });
+  if (organizer.isOpen) organizer.select(order.map((p, i) => (set.has(p) ? i : -1)).filter((i) => i >= 0));
+}
+
+/** Right-click on a page, away from text and markup. */
+function pageMenu(page: number, x: number, y: number): MenuEntry[] {
+  return [
+    { label: "Add note here", run: () => annotator.addNote(page, x, y) },
+    { label: "Add text here", run: () => openTextEditor(page, x, y, "add", annotator.style) },
+    { label: "Edit text here", run: () => openTextEditor(page, x, y, "edit", annotator.style) },
+    "-",
+    { label: "Rotate this page right", run: () => edit({ op: "rotate", pages: [page], degrees: 90 }).then(() => undefined) },
+    { label: "Move this page to…", disabled: (state.info?.pageCount ?? 1) < 2, run: () => movePagesTo([page]) },
+    "-",
+    { label: "Find…", hint: "Ctrl+F", run: () => search.open() },
+    { label: "Print…", hint: "Ctrl+P", run: () => printDoc() },
+  ];
+}
+
 function thumbMenu(i: number): MenuEntry[] {
   const info = state.info;
   if (!info) return [];
@@ -379,6 +414,7 @@ function thumbMenu(i: number): MenuEntry[] {
     "-",
     { label: "Insert blank page after", run: () => edit({ op: "insert-blank", at: i + 1, width: info.pages[i].width, height: info.pages[i].height, count: 1 }).then(() => undefined) },
     { label: "Duplicate page", run: () => edit({ op: "rearrange", order: order((o) => [...o.slice(0, i + 1), i, ...o.slice(i + 1)]), label: "Duplicate page" }).then(() => undefined) },
+    { label: "Move to…", disabled: n < 2, run: () => movePagesTo([i]) },
     { label: "Extract page…", run: () => extractPages(toolContext, [i]) },
     "-",
     { label: "Delete page", danger: true, disabled: n < 2, run: () => edit({ op: "rearrange", order: order((o) => o.filter((p) => p !== i)), label: "Delete page" }).then(() => undefined) },
@@ -427,6 +463,7 @@ installContextMenu(
       const items = annotator.selectedItems;
       return items.length > 1 ? multiMenu(items) : annotMenu(tm);
     }
+    if (hit) return pageMenu(hit.page, hit.x, hit.y);
     return null;
   },
   (target) => (target.closest(".thumb, .org-card") ? "Page actions" : target.closest(".annot-box") ? "Markup actions" : "Actions"),
@@ -1070,8 +1107,10 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): 
       void annotator.reload(pages);
       void formLayer.reload(pages);
       if (organizer.isOpen) organizer.load(info, organizer.selection);
+      // A whole-document change (undo, replace, a tool) can change the text: search again.
+      if (!pages) search.refresh();
     } else {
-      search.reset();
+      search.refresh();
       annotator.reset();
       formLayer.reset();
       viewer.load(info, { page: viewer.currentPage });
@@ -1159,11 +1198,11 @@ async function busy<T>(label: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function edit(op: EditOp): Promise<(DocumentInfo & { createdId?: number; count?: number; report?: unknown }) | null> {
+async function edit(op: EditOp, label = "Working…"): Promise<(DocumentInfo & { createdId?: number; count?: number; report?: unknown }) | null> {
   if (!state.info) return null;
   try {
     const transfer = op.op === "insert-file" ? [op.data] : [];
-    const info = await busy("Working…", () => engine.call("edit", op, transfer));
+    const info = await busy(label, () => engine.call("edit", op, transfer));
     const pages =
       // Filling a field can recalculate fields on other pages, so those reload everything.
       op.op === "annot-add" || op.op === "annot-update" || (op.op.startsWith("field-") && op.op !== "field-set" && op.op !== "field-update")
@@ -1393,6 +1432,11 @@ const toolContext: ToolContext = {
   toast,
   goTo: (page) => viewer.goTo(page),
 };
+
+// Menus on small screens open just below the toolbar, however many rows it has.
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--toolbar-bottom", `${document.querySelector(".toolbar")!.getBoundingClientRect().bottom}px`);
+}).observe(document.querySelector(".toolbar")!);
 
 const toolsBtn = $("tools-btn");
 const toolsMenu = $("tools-menu");
@@ -1906,6 +1950,15 @@ function renderTabs(): void {
     ...openTabs.map((t) => {
       const el = document.createElement("div");
       el.className = "doc-tab" + (t.id === state.id ? " active" : "");
+      el.setAttribute("role", "tab");
+      el.setAttribute("aria-selected", String(t.id === state.id));
+      el.tabIndex = 0;
+      el.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target === el) {
+          e.preventDefault();
+          el.click();
+        }
+      });
       el.title = t.id === state.id ? t.name : `${t.name} — switch to it (your work and undo history are kept)`;
       el.innerHTML = `<span></span><button aria-label="Close tab" title="Close">×</button>`;
       el.querySelector("span")!.textContent = (t.id === state.id && state.info?.history.dirty ? "• " : "") + t.name;
@@ -2033,30 +2086,63 @@ $("spread-btn").addEventListener("click", () => {
   $("spread-btn").setAttribute("aria-pressed", String(on));
 });
 
+let endPresenting: (() => void) | null = null;
+
 async function present(): Promise<void> {
-  if (!state.info) return;
+  if (!state.info || endPresenting) return;
   const page = viewer.currentPage;
   const prevMode = viewer.mode;
   const prevZoom = viewer.zoom;
+  const hadSidebarCollapsed = document.body.classList.contains("sidebar-collapsed");
   document.body.classList.add("presenting", "sidebar-collapsed");
   try {
     await document.documentElement.requestFullscreen?.();
   } catch {
-    /* fullscreen not allowed; still present in the window */
+    /* full screen not allowed (iPhone): present in the window, with the Exit button */
   }
   setTimeout(() => {
     viewer.setMode("fit-page");
     viewer.goTo(page);
   }, 150);
-  const exit = () => {
-    if (document.fullscreenElement) return;
-    document.body.classList.remove("presenting", "sidebar-collapsed");
-    document.removeEventListener("fullscreenchange", exit);
+  // The Exit button fades when the pointer rests, and comes back when it moves.
+  let idleTimer = 0;
+  const wake = () => {
+    document.body.classList.remove("present-idle");
+    clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(() => document.body.classList.add("present-idle"), 2500);
+  };
+  wake();
+  // Tap or click the right part of the page for the next page, the left part for the previous one.
+  const tap = (e: MouseEvent) => {
+    if ((e.target as HTMLElement).closest("button, a, input, select, textarea, .form-layer > *")) return;
+    if (e.clientX > innerWidth / 3) viewer.goTo(Math.min(viewer.currentPage + 1, state.info!.pageCount - 1));
+    else viewer.goTo(Math.max(viewer.currentPage - 1, 0));
+  };
+  const cleanup = () => {
+    endPresenting = null;
+    clearTimeout(idleTimer);
+    document.body.classList.remove("presenting", "present-idle");
+    if (!hadSidebarCollapsed) document.body.classList.remove("sidebar-collapsed");
+    document.removeEventListener("fullscreenchange", onFullscreen);
+    document.removeEventListener("pointermove", wake);
+    document.removeEventListener("pointerdown", wake);
+    $("scroller").removeEventListener("click", tap);
     if (prevMode === "custom") viewer.setZoom(prevZoom);
     else viewer.setMode(prevMode);
   };
-  document.addEventListener("fullscreenchange", exit);
+  const onFullscreen = () => {
+    if (!document.fullscreenElement) cleanup();
+  };
+  document.addEventListener("fullscreenchange", onFullscreen);
+  document.addEventListener("pointermove", wake);
+  document.addEventListener("pointerdown", wake);
+  $("scroller").addEventListener("click", tap);
+  endPresenting = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else cleanup();
+  };
 }
+$("present-exit").addEventListener("click", () => endPresenting?.());
 $("present-btn").addEventListener("click", () => void present());
 
 // ---- Bookmarks editor ------------------------------------------------------------------
@@ -2217,6 +2303,8 @@ window.addEventListener("keydown", (e) => {
   } else if (e.key === "?" && !typing) {
     e.preventDefault();
     void showHelp();
+  } else if (e.key === "Escape" && endPresenting) {
+    endPresenting();
   } else if (document.body.classList.contains("presenting") && !typing && (e.key === " " || e.key === "PageDown")) {
     e.preventDefault();
     viewer.next();

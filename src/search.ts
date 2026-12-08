@@ -46,6 +46,13 @@ export class Search {
         el.setAttribute("aria-pressed", String(el.getAttribute("aria-pressed") !== "true"));
         after();
       });
+    // Esc closes the bar from any of its controls.
+    els.bar.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && e.target !== els.input && e.target !== els.replaceInput) {
+        e.stopPropagation();
+        this.close();
+      }
+    });
     toggle(els.matchCase, () => void this.start(els.input.value));
     toggle(els.wholeWord, () => void this.start(els.input.value));
     toggle(els.replaceToggle, () => {
@@ -132,6 +139,12 @@ export class Search {
     this.els.toggle.setAttribute("aria-pressed", "false");
     this.reset();
     document.getElementById("scroller")?.focus({ preventScroll: true });
+  }
+
+  /** Search again after the document changed (an edit, undo or redo). */
+  refresh(): void {
+    if (this.isOpen && this.els.input.value.trim()) void this.start(this.els.input.value);
+    else this.reset();
   }
 
   /** Forget results, e.g. when a new document opens. */

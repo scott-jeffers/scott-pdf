@@ -822,10 +822,20 @@ export class Annotator {
     if (fieldKind) {
       const small = fieldKind === "checkbox" || fieldKind === "radio";
       const def = small ? { width: 14, height: 14 } : fieldKind === "signature" ? { width: 180, height: 40 } : fieldKind === "button" ? { width: 90, height: 24 } : { width: 160, height: 22 };
-      const r = moved && box.width > 6 ? box : { x: sx, y: sy - def.height / 2, ...def };
+      let r = moved && box.width > 6 ? box : { x: sx, y: sy - def.height / 2, ...def };
+      // Checkboxes and option buttons are square, however the box was dragged.
+      if (small && moved) {
+        const side = Math.max(10, Math.min(box.width, box.height));
+        r = { x: box.x, y: box.y + (box.height - side) / 2, width: side, height: side };
+      }
       let options: string[] | undefined;
       if (fieldKind === "combo" || fieldKind === "list") {
-        const v = await openForm({ title: "Dropdown choices", fields: [{ kind: "textarea", key: "o", label: "Choices (one per line)", value: "Option 1\nOption 2\nOption 3", rows: 5 }], submitLabel: "Add dropdown" });
+        const list = fieldKind === "list";
+        const v = await openForm({
+          title: list ? "List choices" : "Dropdown choices",
+          fields: [{ kind: "textarea", key: "o", label: "Choices (one per line)", value: "Option 1\nOption 2\nOption 3", rows: 5 }],
+          submitLabel: list ? "Add list" : "Add dropdown",
+        });
         if (!v) return;
         options = String(v.o).split("\n").map((x) => x.trim()).filter(Boolean);
         if (fieldKind === "list" && r.height < 40) r.height = Math.min(120, options.length * 14 + 4);
@@ -875,7 +885,7 @@ export class Annotator {
       const k = Math.min(target.width / width, target.height / height);
       const r = { x: target.x, y: target.y, width: width * k, height: height * k };
       if (!(moved && box.width > 10)) r.y = sy - r.height / 2; // centre on the click
-      await this.create(g.page, { type: "Stamp", rect: r, image: png });
+      await this.create(g.page, { type: "Stamp", rect: r, image: png, kindLabel: this.tool === "sign" ? "signature" : "initials" });
       return;
     }
     switch (this.tool) {

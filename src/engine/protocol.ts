@@ -155,6 +155,8 @@ export interface AnnotSpec {
   callout?: Pt[];
   replyTo?: number | null;
   state?: string | null;
+  /** What to call it in Undo ("signature"), when its type alone would mislead. */
+  kindLabel?: string;
   /** Image bytes for a custom stamp. */
   image?: ArrayBuffer;
 }

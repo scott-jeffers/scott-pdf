@@ -384,7 +384,7 @@ function save(opts: EngineCalls["save"]["args"]): EngineCalls["save"]["result"] 
  */
 function wholeCopy(): Uint8Array {
   const d = requireDoc();
-  const buf = d.saveToBuffer("decrypt");
+  const buf = d.saveToBuffer("encrypt=none");
   const bytes = buf.asUint8Array().slice();
   buf.destroy();
   rebuild();
