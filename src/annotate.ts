@@ -65,7 +65,8 @@ export interface AnnotatorHost {
   /** Select an image on the page for moving, resizing, replacing or deleting. */
   pickImage(page: number, x: number, y: number): void;
   /** Live reading while drawing a measurement. */
-  measureLabel(page: number, kind: "distance" | "perimeter" | "area", points: Pt[]): string;
+  /** The calculated label; `full` gives what a finished measurement shows (areas add their perimeter). */
+  measureLabel(page: number, kind: "distance" | "perimeter" | "area", points: Pt[], full?: boolean): string;
   author(): string;
   onChange(): void;
   onToolChange(tool: ToolId, style: Style): void;
@@ -521,6 +522,31 @@ export class Annotator {
   }
 
   async editContents(a: AnnotData): Promise<void> {
+    // A measurement's label on the page edits the measurement itself.
+    if (a.type === "FreeText" && a.replyTo !== null) {
+      const parent = (this.annots.get(a.page) ?? []).find((x) => x.id === a.replyTo);
+      if (parent?.measure) return this.editContents(parent);
+    }
+    if (a.measure && a.measure.kind !== "count") {
+      const pts: Pt[] = a.line ? [...a.line] : a.vertices ?? [];
+      const calculated = this.host.measureLabel(a.page, a.measure.kind === "area" ? "area" : a.measure.kind === "perimeter" ? "perimeter" : "distance", pts, true);
+      const auto = a.measure.template === "{value}";
+      const v = await openForm({
+        title: "Edit label",
+        fields: [
+          { kind: "checkbox", key: "auto", label: "Show the calculated value", value: auto, hint: `Now: ${calculated}. Updates when the scale or shape changes.` },
+          { kind: "textarea", key: "contents", label: "Label", value: auto ? calculated : a.measure.template, rows: 3, hint: "Type {value} where the measurement should go, e.g. North wall: {value}. It stays up to date." },
+        ],
+        submitLabel: "Save",
+        onChange: (values, form) => showField(form, "contents", !values.auto),
+      });
+      if (!v) return;
+      const text = String(v.contents);
+      // Text that's just today's number becomes the live value again.
+      const template = v.auto || text.trim() === calculated ? "{value}" : text;
+      await this.host.edit({ op: "measure-label", page: a.page, id: a.id, template });
+      return;
+    }
     const label = this.labelOf(a);
     if (label) {
       // Measurements: the label on the page and the markup's text change together.

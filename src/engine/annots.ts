@@ -65,6 +65,7 @@ export function readAnnots(doc: mupdf.PDFDocument, index: number): AnnotData[] {
       modified: safe(() => a.getModificationDate().toISOString(), ""),
       replyTo: irt && irt.isIndirect() ? irt.asIndirect() : null,
       rotatable: canRotate(a),
+      ...measureInfo(a),
       state: obj.get("State").isString() ? obj.get("State").asString() : null,
     };
     if (a.hasQuadPoints()) data.quads = a.getQuadPoints().map((q) => q.map((v, i) => v - (i % 2 ? oy : ox)));
@@ -235,6 +236,14 @@ const turnPoint = ([x, y]: Pt, [cx, cy]: Pt, deg: number): Pt => {
   const dy = y - cy;
   return [cx + dx * Math.cos(r) - dy * Math.sin(r), cy + dx * Math.sin(r) + dy * Math.cos(r)];
 };
+
+function measureInfo(a: mupdf.PDFAnnotation): { measure?: AnnotData["measure"] } {
+  const o = a.getObject();
+  const m = o.get("SPDFMeasure");
+  if (!m.isArray() || m.length < 3) return {};
+  const t = o.get("SPDFLabel");
+  return { measure: { kind: m.get(2).asString(), template: t.isString() ? t.asString() : "{value}", value: m.get(0).asNumber(), unit: m.get(1).asString() } };
+}
 
 export function canRotate(a: mupdf.PDFAnnotation): boolean {
   const t = a.getType();

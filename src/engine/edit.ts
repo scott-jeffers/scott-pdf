@@ -3,7 +3,8 @@
 
 import * as mupdf from "mupdf";
 import { now } from "./clock";
-import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
+import type { EditOp, Metadata, PageScale, Permission, Pt, SaveOptions, StampSpec } from "./protocol";
+import { DEFAULT_SCALE, measureText, measureValue, unitOf } from "./measurefmt";
 import { addAnnot, deleteAnnots, reorderAnnot, importAnnot, rotateAnnots, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
@@ -232,7 +233,17 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
           page.put("SPDFScale", arr);
         }
       }
+      refreshMeasurements(doc, op.pages);
       return op.scale ? "Set scale" : "Remove scale";
+    case "measure-label": {
+      const page = doc.loadPage(op.page);
+      const a = page.getAnnotations().find((x) => x.getObject().isIndirect() && x.getObject().asIndirect() === op.id);
+      page.destroy();
+      if (!a) throw new Error("That measurement no longer exists.");
+      a.getObject().put("SPDFLabel", doc.newString(op.template));
+      refreshMeasurements(doc, [op.page], op.id);
+      return "Edit label";
+    }
     case "measure":
       lastCreatedId = addMeasurement(doc, op);
       return op.kind === "count" ? "Count" : `Measure ${op.kind}`;
@@ -245,10 +256,15 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
     }
     case "annot-update": {
       updateAnnot(doc, op.page, op.id, op.spec, op.move);
+      // A reshaped measurement measures again.
+      if (op.spec.line || op.spec.vertices || op.spec.rect) refreshMeasurements(doc, [op.page], op.id);
       return op.move ? "Move markup" : "Edit markup";
     }
     case "annot-update-many": {
-      for (const it of op.items) updateAnnot(doc, it.page, it.id, it.spec, it.move);
+      for (const it of op.items) {
+        updateAnnot(doc, it.page, it.id, it.spec, it.move);
+        if (it.spec.line || it.spec.vertices || it.spec.rect) refreshMeasurements(doc, [it.page], it.id);
+      }
       const n = op.items.length;
       return op.items.every((it) => it.move) ? `Move ${n} markups` : `Edit ${n} markups`;
     }
@@ -717,6 +733,81 @@ function escapeOpt(s: string): string {
 
 // ---- Measurements -------------------------------------------------------------
 
+function pageScale(doc: mupdf.PDFDocument, index: number): PageScale {
+  const sc = doc.findPage(index).get("SPDFScale");
+  return sc.isArray() && sc.length >= 3 ? { unitsPerPoint: sc.get(0).asNumber(), unit: sc.get(1).asString(), label: sc.get(2).asString() } : DEFAULT_SCALE;
+}
+
+/** A measurement's shape, from its markup. */
+function measurePoints(a: mupdf.PDFAnnotation, kind: string): Pt[] | null {
+  if (kind === "distance" && a.hasLine()) return a.getLine() as Pt[];
+  if ((kind === "area" || kind === "perimeter") && a.hasVertices()) return a.getVertices() as Pt[];
+  return null;
+}
+
+/** The label template: {value} stands for the calculated measurement. */
+function labelTemplate(o: mupdf.PDFObject): string {
+  const t = o.get("SPDFLabel");
+  return t.isString() ? t.asString() : "{value}";
+}
+
+/**
+ * Recalculate measurements from their shapes and their page's scale: the stored
+ * value and every label made from a template (custom words around {value} stay).
+ */
+export function refreshMeasurements(doc: mupdf.PDFDocument, pages: number[], only?: number): void {
+  for (const index of pages) {
+    const page = doc.loadPage(index);
+    const scale = pageScale(doc, index);
+    const annots = page.getAnnotations();
+    for (const a of annots) {
+      const o = a.getObject();
+      const m = o.get("SPDFMeasure");
+      if (!m.isArray() || m.length < 3) continue;
+      if (only !== undefined && (!o.isIndirect() || o.asIndirect() !== only)) continue;
+      const kind = m.get(2).asString();
+      const pts = measurePoints(a, kind);
+      if (!pts) continue;
+      const value = measureValue(kind, pts, scale);
+      const v = doc.newArray();
+      v.push(value);
+      v.push(doc.newString(unitOf(kind, scale)));
+      v.push(doc.newString(kind));
+      o.put("SPDFMeasure", v);
+      const text = labelTemplate(o).replaceAll("{value}", measureText(kind, pts, scale));
+      if (a.getContents() !== text) {
+        a.setContents(text);
+        a.update();
+      }
+      // The label on the page (areas and perimeters) shows the same text.
+      for (const l of annots) {
+        const irt = l.getObject().get("IRT");
+        if (l.getType() !== "FreeText" || !irt.isIndirect() || !o.isIndirect() || irt.asIndirect() !== o.asIndirect()) continue;
+        if (l.getContents() === text) continue;
+        const size = safeSize(l);
+        const longest = Math.max(...text.split("\n").map((x) => x.length), 1);
+        const w = Math.max(40, longest * size * 0.55 + 8);
+        const lines = text.split("\n").length;
+        const [x0, y0, x1] = l.getRect();
+        const cx = (x0 + x1) / 2;
+        l.setRect([cx - w / 2, y0, cx + w / 2, y0 + Math.max(size * 1.6, lines * size * 1.25 + 4)]);
+        l.setContents(text);
+        l.update();
+      }
+    }
+    page.update();
+    page.destroy();
+  }
+}
+
+function safeSize(l: mupdf.PDFAnnotation): number {
+  try {
+    return l.getDefaultAppearance().size || 10;
+  } catch {
+    return 10;
+  }
+}
+
 function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measure" }>): number {
   const page = doc.loadPage(op.page);
   const [ox, oy] = page.getBounds();
@@ -758,6 +849,7 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
     v.push(doc.newString(op.unit ?? ""));
     v.push(doc.newString(op.kind));
     main.getObject().put("SPDFMeasure", v);
+    main.getObject().put("SPDFLabel", doc.newString("{value}"));
   }
   stamp(main);
   main.update();
@@ -775,6 +867,7 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
     label.setContents(op.label);
     label.setDefaultAppearance("Helv", size, op.color);
     label.setBorderWidth(0);
+    label.setQuadding(1); // centred on the shape
     label.getObject().put("IRT", mainRef);
     label.getObject().put("Subj", doc.newString("Measurement label"));
     stamp(label);

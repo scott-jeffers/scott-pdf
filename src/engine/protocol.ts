@@ -120,6 +120,8 @@ export interface AnnotData {
   state: string | null;
   /** Can be turned (lines, shapes, drawings, stamps, text boxes). */
   rotatable?: boolean;
+  /** A measurement: its kind and label template ({value} = the calculated value). */
+  measure?: { kind: string; template: string; value: number; unit: string };
   quads?: number[][];
   vertices?: Pt[];
   ink?: Pt[][];
@@ -337,6 +339,8 @@ export type EditOp =
   | { op: "ocr-text"; pages: { page: number; words: { text: string; x: number; y: number; width: number; height: number }[] }[] }
   | { op: "compare"; data: ArrayBuffer; password?: string; color: RGB }
   | { op: "set-scale"; pages: number[]; scale: PageScale | null }
+  /** A measurement's label: {value} stands for the calculated value. */
+  | { op: "measure-label"; page: number; id: number; template: string }
   | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "count"; points: Pt[]; label: string; color: RGB; width: number; author?: string; value?: number; unit?: string };
 
 /** A line of existing text, with the style needed to rewrite it. */

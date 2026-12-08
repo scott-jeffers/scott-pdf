@@ -14,7 +14,7 @@ import { openForm, type FormValues } from "./dialog";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, OutlineInput, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
 import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme";
-import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength } from "./measure";
+import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength, measureText } from "./measure";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
 import { Organizer } from "./organizer";
@@ -87,8 +87,9 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   addLink: (page, rect) => void addLinkDialog(page, rect),
   snapshot: (page, rect) => void snapshot(page, rect),
   pickImage: (page, x, y) => void pickImage(page, x, y),
-  measureLabel(page, kind, pts) {
+  measureLabel(page, kind, pts, full) {
     const scale = state.info?.scales[page] ?? DEFAULT_SCALE;
+    if (full) return measureText(kind, pts, scale);
     if (kind === "area") return `${formatArea(polyArea(pts), scale)}`;
     return formatLength(polyLength(pts), scale);
   },
@@ -108,8 +109,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     if (kind === "count") {
       countIndex++;
       label = `Count ${countIndex}`;
-    } else if (kind === "area") label = `${formatArea(polyArea(pts), scale)} (perimeter ${formatLength(polyLength(pts, true), scale)})`;
-    else label = formatLength(polyLength(pts), scale);
+    } else label = measureText(kind, pts, scale);
     const upp = scale.unitsPerPoint;
     const value = kind === "count" ? 1 : kind === "area" ? polyArea(pts) * upp * upp : polyLength(pts) * upp;
     const unit = kind === "count" ? "items" : kind === "area" ? `sq ${scale.unit}` : scale.unit;
@@ -270,7 +270,7 @@ function annotMenu(a: AnnotData): MenuEntry[] {
   const kind = a.type === "Text" ? "note" : isText ? "text" : "markup";
   const copyable = (a.contents ?? "").trim();
   return [
-    { label: annotator.labelOf(a) ? "Edit label" : isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
+    { label: annotator.labelOf(a) || (a.measure && a.measure.kind !== "count") ? "Edit label" : isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
     { label: "Copy text", disabled: !copyable, run: () => copyText(copyable) },
     { label: "Duplicate", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
     ...(a.rotatable ? (["-", ...rotateEntries([{ page: a.page, id: a.id }], a.editable)] as MenuEntry[]) : []),
