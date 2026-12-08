@@ -108,6 +108,16 @@ export class Search {
     this.els.input.select();
   }
 
+  /** Open the bar with this text and the Replace row showing. */
+  openReplace(text: string): void {
+    this.openWith(text);
+    this.els.replaceToggle.setAttribute("aria-pressed", "true");
+    this.els.replaceRow.hidden = false;
+    this.els.replaceInput.value = text;
+    this.els.replaceInput.focus();
+    this.els.replaceInput.select();
+  }
+
   /** Open the bar and search for this text. */
   openWith(text: string): void {
     this.els.bar.hidden = false;

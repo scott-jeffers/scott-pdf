@@ -121,17 +121,18 @@ export function showMenu(x: number, y: number, entries: MenuEntry[], label = "Ac
  * Shift + right-click always shows the browser's menu.
  */
 export function installContextMenu(root: HTMLElement, build: (target: HTMLElement, x: number, y: number) => MenuEntry[] | null, label?: (target: HTMLElement) => string): void {
-  let lastOpened = 0;
-  const open = (target: HTMLElement, x: number, y: number): boolean => {
+  /** When a long press last opened a menu (its contextmenu event follows on Android). */
+  let lastLongPress = 0;
+  const open = (target: HTMLElement, x: number, y: number, longPress = false): boolean => {
     const entries = build(target, x, y);
     if (!entries) return false;
-    lastOpened = performance.now();
+    if (longPress) lastLongPress = performance.now();
     showMenu(x, y, entries, label?.(target));
     return true;
   };
   root.addEventListener("contextmenu", (e) => {
     if (e.shiftKey) return;
-    if (performance.now() - lastOpened < 700) {
+    if (performance.now() - lastLongPress < 700) {
       e.preventDefault();
       return;
     }
@@ -156,7 +157,7 @@ export function installContextMenu(root: HTMLElement, build: (target: HTMLElemen
         press = null;
         // Leave long-presses on page text to the browser's text selection.
         if (target.closest(".text-layer") && !target.closest(".annot-box")) return;
-        open(target, x, y);
+        open(target, x, y, true);
       }, 550),
     };
   });

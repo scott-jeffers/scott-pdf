@@ -279,21 +279,48 @@ function linkMenu(l: LinkData, page: number, index: number): MenuEntry[] {
 }
 
 function textMenu(s: NonNullable<ReturnType<typeof selectionOnPage>>, x: number, y: number): MenuEntry[] {
-  const mark = (kind: "highlight" | "underline" | "strikeout" | "redact") => async () => {
-    if (await annotator.markText(s.page, s.from, s.to, kind)) window.getSelection()?.removeAllRanges();
+  const mark = (kind: "highlight" | "underline" | "strikeout" | "squiggly" | "redact", comment = false) => async () => {
+    if (await annotator.markText(s.page, s.from, s.to, kind, comment)) window.getSelection()?.removeAllRanges();
   };
   const at = viewer.pageFromPoint(x, y);
   const oneLine = s.text.trim().replace(/\s+/g, " ");
+  const short = oneLine.length > 24 ? oneLine.slice(0, 24) + "…" : oneLine;
+  const findable = !!oneLine && oneLine.length <= 100;
   return [
     { label: "Copy", hint: /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘C" : "Ctrl+C", run: () => copyText(s.text) },
     "-",
+    {
+      label: "Edit text",
+      run: () => {
+        window.getSelection()?.removeAllRanges();
+        void openTextEditor(s.page, s.from[0] + 1, s.from[1], "edit", annotator.style);
+      },
+    },
+    { label: "Replace…", disabled: !findable, run: () => search.openReplace(oneLine) },
+    "-",
     { label: "Highlight", run: mark("highlight") },
     { label: "Underline", run: mark("underline") },
+    { label: "Squiggly underline", run: mark("squiggly") },
     { label: "Strike out", run: mark("strikeout") },
-    { label: "Mark for redaction", run: mark("redact") },
-    { label: "Add note", run: () => annotator.addNote(s.page, at?.page === s.page ? at.x : s.to[0], at?.page === s.page ? at.y : s.to[1]) },
     "-",
-    { label: `Search for “${oneLine.length > 24 ? oneLine.slice(0, 24) + "…" : oneLine}”`, disabled: !oneLine || oneLine.length > 100, run: () => search.openWith(oneLine) },
+    { label: "Comment on this", run: mark("highlight", true) },
+    { label: "Add note", run: () => annotator.addNote(s.page, at?.page === s.page ? at.x : s.to[0], at?.page === s.page ? at.y : s.to[1]) },
+    {
+      label: "Add link…",
+      run: async () => {
+        const quads = await engine.call("text-quads", { page: s.page, from: s.from, to: s.to });
+        if (!quads.length) return;
+        const xs = quads.flatMap((q) => [q[0], q[2], q[4], q[6]]);
+        const ys = quads.flatMap((q) => [q[1], q[3], q[5], q[7]]);
+        const x0 = Math.min(...xs);
+        const y0 = Math.min(...ys);
+        window.getSelection()?.removeAllRanges();
+        await addLinkDialog(s.page, { x: x0, y: y0, width: Math.max(...xs) - x0, height: Math.max(...ys) - y0 });
+      },
+    },
+    { label: `Search for “${short}”`, disabled: !findable, run: () => search.openWith(oneLine) },
+    "-",
+    { label: "Mark for redaction", danger: true, run: mark("redact") },
   ];
 }
 
@@ -342,6 +369,14 @@ installContextMenu(
     if (thumb) return thumbMenu(Number(thumb.dataset.index));
     const s = selectionOnPage();
     if (s && target.closest("#pages")) return textMenu(s, x, y);
+    // A highlight or underline under the pointer (they let clicks through to the text).
+    const hit = target.closest("#pages") ? viewer.pageFromPoint(x, y) : null;
+    const tm = hit ? annotator.textMarkupAt(hit.page, hit.x, hit.y) : null;
+    if (tm) {
+      if (!annotator.isSelected(tm.page, tm.id)) annotator.select({ page: tm.page, id: tm.id });
+      const items = annotator.selectedItems;
+      return items.length > 1 ? multiMenu(items) : annotMenu(tm);
+    }
     return null;
   },
   (target) => (target.closest(".thumb") ? "Page actions" : target.closest(".annot-box") ? "Markup actions" : "Actions"),

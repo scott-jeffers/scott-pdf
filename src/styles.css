@@ -1297,6 +1297,11 @@ body.organizing .view-only {
   border-radius: 2px;
 }
 
+/* Highlights and underlines let drags through so the text under them can be selected. */
+.annot-box.text-markup {
+  pointer-events: none;
+}
+
 .annot-box:hover {
   outline: 1px dashed color-mix(in srgb, var(--focus) 70%, transparent);
 }

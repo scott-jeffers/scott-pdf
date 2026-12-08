@@ -50,6 +50,9 @@ export interface AnnotatorHost {
 /** Tools that snap to the page's line work. */
 const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count"]);
 
+/** Markups that sit on text: drags pass through to select the text; a click selects them. */
+const MARKUP_TYPES = new Set(["Highlight", "Underline", "StrikeOut", "Squiggly"]);
+
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
@@ -137,6 +140,7 @@ export class Annotator {
     pagesEl.addEventListener("pointermove", (e) => this.onHover(e));
     pagesEl.addEventListener("pointerleave", () => this.clearHover());
     pagesEl.addEventListener("pointerdown", (e) => this.onPointerDown(e));
+    pagesEl.addEventListener("click", (e) => this.onClick(e));
     pagesEl.addEventListener("dblclick", (e) => this.onDoubleClick(e));
     window.addEventListener("keydown", (e) => this.onKey(e), true);
   }
@@ -186,6 +190,34 @@ export class Annotator {
   private clearHover(): void {
     this.hover?.svg.remove();
     this.hover = null;
+  }
+
+  /** The text markup (highlight, underline…) under a point, if any. */
+  textMarkupAt(page: number, x: number, y: number): AnnotData | null {
+    const list = this.annots.get(page) ?? [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const a = list[i];
+      if (!MARKUP_TYPES.has(a.type) || a.replyTo !== null || !a.editable) continue;
+      const hit = (a.quads ?? []).some((q) => {
+        const xs = [q[0], q[2], q[4], q[6]];
+        const ys = [q[1], q[3], q[5], q[7]];
+        return x >= Math.min(...xs) && x <= Math.max(...xs) && y >= Math.min(...ys) && y <= Math.max(...ys);
+      });
+      if (hit) return a;
+    }
+    return null;
+  }
+
+  /** A plain click (no text dragged) on a highlight or underline selects it. */
+  private onClick(e: MouseEvent): void {
+    if (this.tool !== "select" || (e.target as HTMLElement).closest(".annot-box:not(.text-markup), .form-layer > *, .text-editor-box")) return;
+    if (window.getSelection()?.toString()) return;
+    const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
+    if (!hit) return;
+    const a = this.textMarkupAt(hit.page, hit.x, hit.y);
+    if (!a) return;
+    if (e.shiftKey || e.ctrlKey || e.metaKey) this.toggle({ page: a.page, id: a.id });
+    else this.select({ page: a.page, id: a.id });
   }
 
   /** Every selected markup (the primary one last). */
@@ -350,7 +382,7 @@ export class Annotator {
     for (const a of this.annots.get(page) ?? []) {
       if (a.replyTo !== null || !a.editable) continue;
       const box = document.createElement("div");
-      box.className = "annot-box";
+      box.className = MARKUP_TYPES.has(a.type) ? "annot-box text-markup" : "annot-box";
       box.dataset.id = String(a.id);
       box.dataset.page = String(page);
       const pad = 2;
@@ -400,14 +432,15 @@ export class Annotator {
   }
 
   /** Highlight, underline, strike out or redact the text between two points (from the right-click menu). */
-  async markText(page: number, from: Pt, to: Pt, kind: "highlight" | "underline" | "strikeout" | "squiggly" | "redact"): Promise<boolean> {
+  async markText(page: number, from: Pt, to: Pt, kind: "highlight" | "underline" | "strikeout" | "squiggly" | "redact", comment = false): Promise<boolean> {
     const quads = await this.engine.call("text-quads", { page, from, to });
     if (!quads.length) return false;
     if (kind === "redact") {
       await this.create(page, { type: "Redact", quads });
     } else {
       const st = this.styles[kind];
-      await this.create(page, { type: MARKUP[kind], quads, color: st.color, opacity: st.opacity });
+      // With `comment`, the comment box opens straight away.
+      await this.create(page, { type: MARKUP[kind], quads, color: st.color, opacity: st.opacity }, comment);
     }
     return true;
   }
