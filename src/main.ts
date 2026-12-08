@@ -230,7 +230,7 @@ function annotMenu(a: AnnotData): MenuEntry[] {
   const kind = a.type === "Text" ? "note" : isText ? "text" : "markup";
   const copyable = (a.contents ?? "").trim();
   return [
-    { label: isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
+    { label: annotator.labelOf(a) ? "Edit label" : isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
     { label: "Copy text", disabled: !copyable, run: () => copyText(copyable) },
     { label: "Duplicate", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
     "-",
@@ -839,8 +839,64 @@ function showWelcome(): void {
   document.body.classList.remove("has-doc");
   $("welcome").hidden = false;
   $("doc-title").textContent = "";
+  showSaveStatus(false);
   document.title = "ScottPDF — free PDF editor, nothing uploaded";
 }
+
+let savedFlashTimer = 0;
+let wasDirty = false;
+
+/** The chip next to the title: "Unsaved changes" (click to save), or a brief "Saved". */
+function showSaveStatus(dirty: boolean): void {
+  const chip = $<HTMLButtonElement>("save-status");
+  clearTimeout(savedFlashTimer);
+  if (dirty) {
+    chip.hidden = false;
+    chip.className = "save-status unsaved";
+    chip.innerHTML = "<span>Unsaved</span>";
+    chip.title = session.enabled()
+      ? "Your changes are kept in this browser, but aren't in the file until you save. Click to save (Ctrl+S)."
+      : "Your changes aren't saved yet. Click to save (Ctrl+S).";
+    chip.setAttribute("aria-label", "Unsaved changes. Save now.");
+    $("save-btn").title = "Unsaved changes. Save (Ctrl+S)";
+  } else if (wasDirty) {
+    // Brief "Saved" on the Save button too, for narrow toolbars.
+    const btn = $("save-btn");
+    btn.classList.add("just-saved");
+    btn.title = "Saved";
+    setTimeout(() => {
+      btn.classList.remove("just-saved");
+      btn.title = "Save (Ctrl+S)";
+    }, 3000);
+    chip.hidden = false;
+    chip.className = "save-status saved";
+    chip.innerHTML = "<span>Saved</span>";
+    chip.title = "All changes are saved.";
+    chip.setAttribute("aria-label", "All changes saved");
+    savedFlashTimer = window.setTimeout(() => (chip.hidden = true), 3000);
+  } else chip.hidden = true;
+  wasDirty = dirty;
+}
+
+$("save-status").addEventListener("click", () => {
+  if (state.info?.history.dirty) void save();
+});
+
+/** Back to the start screen (recent files). With autosave on, the document's work is kept. */
+async function goHome(): Promise<void> {
+  if (!state.info) {
+    showWelcome();
+    return;
+  }
+  if (session.enabled()) await autosaveNow();
+  else if (state.info.history.dirty && !(await confirmDialog("Leave without saving?", "Your changes to this document aren't saved. Turn on “Remember recent files” on the start screen to keep work between visits.", "Leave"))) return;
+  await engine.call("close", {});
+  viewer.clear();
+  showWelcome();
+  renderTabs();
+}
+
+$("home-btn").addEventListener("click", () => void goHome());
 
 /** Bring the interface up to date with the document. */
 function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): void {
@@ -875,7 +931,8 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): 
   redo.title = h.redoLabel ? `Redo ${h.redoLabel.toLowerCase()} (Ctrl+Shift+Z)` : "Redo (Ctrl+Shift+Z)";
   const meaningful = info.title && info.title.length < 120 && !/^(untitled|document\d*|microsoft word - .*|\s*)$/i.test(info.title);
   const title = meaningful ? info.title! : state.name;
-  $("doc-title").textContent = (h.dirty ? "• " : "") + title;
+  $("doc-title").textContent = title;
+  showSaveStatus(h.dirty);
   $("doc-title").title = state.name + (h.dirty ? " — unsaved changes" : "");
   document.title = `${h.dirty ? "• " : ""}${title} — ScottPDF`;
   $("save-btn").classList.toggle("attention", h.dirty);
@@ -1584,7 +1641,7 @@ function renderTabs(): void {
     ...openTabs.map((t) => {
       const el = document.createElement("div");
       el.className = "doc-tab" + (t.id === state.id ? " active" : "");
-      el.title = t.id === state.id ? t.name : `${t.name} — switching keeps your work, but undo history starts fresh`;
+      el.title = t.id === state.id ? t.name : `${t.name} — switch to it (your work and undo history are kept)`;
       el.innerHTML = `<span></span><button aria-label="Close tab" title="Close">×</button>`;
       el.querySelector("span")!.textContent = (t.id === state.id && state.info?.history.dirty ? "• " : "") + t.name;
       el.addEventListener("click", async () => {

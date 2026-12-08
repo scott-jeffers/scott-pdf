@@ -214,10 +214,20 @@ body:not(.has-doc) .doc-only {
 }
 
 
+.title-wrap {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
 .doc-title {
   margin: 0;
   font-size: inherit;
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -827,8 +837,20 @@ body:not(.has-doc) .toolbar .group:first-child {
 
 /* ---- Editing chrome --------------------------------------------------- */
 
+/* Unsaved work: the Save button itself stands out (amber), at any width. */
 #save-btn.attention {
-  color: var(--accent-text);
+  color: #92400e;
+  background: color-mix(in srgb, #f59e0b 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #f59e0b 55%, transparent);
+}
+#save-btn.attention svg { color: inherit; }
+#save-btn.just-saved {
+  color: #15803d;
+}
+#save-btn.just-saved svg { color: inherit; }
+@media (prefers-color-scheme: dark) {
+  #save-btn.attention { color: #fbbf24; }
+  #save-btn.just-saved { color: #4ade80; }
 }
 
 #save-btn.attention::after {
@@ -836,7 +858,7 @@ body:not(.has-doc) .toolbar .group:first-child {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent);
+  background: #f59e0b;
   margin-left: 2px;
 }
 
@@ -2411,3 +2433,64 @@ body.presenting .tabbar {
   background: color-mix(in srgb, var(--c-measure) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-measure) 45%, transparent);
 }
+
+/* ---- Save status ---------------------------------------------------------------- */
+
+.save-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: none;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: default;
+}
+.save-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.save-status.unsaved {
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  border-color: color-mix(in srgb, #f59e0b 45%, transparent);
+  cursor: pointer;
+}
+.save-status.unsaved:hover {
+  background: color-mix(in srgb, #f59e0b 26%, transparent);
+}
+.save-status.saved {
+  color: #15803d;
+  background: color-mix(in srgb, #22c55e 14%, transparent);
+}
+.save-status.saved::before {
+  content: "✓";
+  width: auto;
+  height: auto;
+  background: none;
+  font-size: 11px;
+}
+@media (prefers-color-scheme: dark) {
+  .save-status.unsaved { color: #fbbf24; }
+  .save-status.saved { color: #4ade80; }
+}
+@media (max-width: 760px) {
+  .save-status span { display: none; }
+  .save-status { padding: 0 6px; }
+}
+#home-btn { color: var(--c-file); }
+
+#page-count { white-space: nowrap; }
+/* Tight toolbars: the file name gives way to the save status (the browser tab still shows it). */
+@media (max-width: 1440px) {
+  .title-wrap > * { display: none; }
+}
+.save-status[hidden] { display: none; }

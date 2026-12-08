@@ -488,7 +488,37 @@ export class Annotator {
     await this.host.edit({ op: "annot-delete", items });
   }
 
+  /** The text label drawn for an area or perimeter measurement, if this markup has one. */
+  labelOf(a: AnnotData): AnnotData | null {
+    return (this.annots.get(a.page) ?? []).find((x) => x.type === "FreeText" && x.replyTo === a.id) ?? null;
+  }
+
   async editContents(a: AnnotData): Promise<void> {
+    const label = this.labelOf(a);
+    if (label) {
+      // Measurements: the label on the page and the markup's text change together.
+      const v = await openForm({
+        title: "Edit label",
+        fields: [{ kind: "textarea", key: "contents", label: "Label", value: label.contents, rows: 3 }],
+        submitLabel: "Save",
+      });
+      if (!v) return;
+      const text = String(v.contents);
+      const size = label.fontSize || 10;
+      const longest = Math.max(...text.split("\n").map((l) => l.length), 1);
+      const width = Math.max(40, longest * size * 0.55 + 8);
+      const lines = text.split("\n").length;
+      const cx = label.rect.x + label.rect.width / 2;
+      const rect = { x: cx - width / 2, y: label.rect.y, width, height: Math.max(label.rect.height, lines * size * 1.25 + 4) };
+      await this.host.edit({
+        op: "annot-update-many",
+        items: [
+          { page: a.page, id: label.id, spec: { contents: text, rect } },
+          { page: a.page, id: a.id, spec: { contents: text } },
+        ],
+      });
+      return;
+    }
     const v = await openForm({
       title: a.type === "FreeText" ? "Edit text" : "Comment",
       fields: [{ kind: "textarea", key: "contents", label: a.type === "FreeText" ? "Text" : "Comment", value: a.contents, rows: 5 }],
