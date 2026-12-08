@@ -361,9 +361,34 @@ export function updateAnnot(doc: mupdf.PDFDocument, index: number, id: number, s
       }
     }
   }
+  // Reshaping (points moved, added or removed): attached labels keep their place
+  // relative to the shape's middle, so a centred label stays centred.
+  const reshaped = !move && (spec.vertices || spec.line);
+  const before = reshaped ? middleOf(a) : null;
   applySpec(doc, a, page, { type: a.getType(), ...spec } as AnnotSpec);
+  const after = reshaped ? middleOf(a) : null;
+  if (before && after && (Math.abs(after[0] - before[0]) > 0.01 || Math.abs(after[1] - before[1]) > 0.01)) {
+    for (const other of page.getAnnotations()) {
+      const irt = other.getObject().get("IRT");
+      if (other.getType() === "FreeText" && irt.isIndirect() && irt.asIndirect() === id) {
+        moveAnnot(other, after[0] - before[0], after[1] - before[1]);
+        other.update();
+      }
+    }
+  }
   page.update();
   page.destroy();
+}
+
+/** The middle of a shape made of points (their average), in page space. */
+function middleOf(a: mupdf.PDFAnnotation): [number, number] | null {
+  try {
+    const pts = (a.hasVertices() ? a.getVertices() : a.hasLine() ? a.getLine() : []) as [number, number][];
+    if (!pts.length) return null;
+    return [pts.reduce((t, p) => t + p[0], 0) / pts.length, pts.reduce((t, p) => t + p[1], 0) / pts.length];
+  } catch {
+    return null;
+  }
 }
 
 // ---- Rotating markups -------------------------------------------------------------------
