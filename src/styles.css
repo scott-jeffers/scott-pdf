@@ -3163,3 +3163,30 @@ body.marking .viewport-box { display: block; }
   cursor: pointer;
 }
 #pages.drawing .viewport-tag { pointer-events: none; }
+
+/* ---- Takeoff panel ------------------------------------------------------ */
+.takeoff .to-section { padding: 8px 8px 4px; border-bottom: 1px solid var(--line); }
+.takeoff .to-grow { flex: 1; overflow-y: auto; border-bottom: 0; }
+.to-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 6px; font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
+.to-title .btn { text-transform: none; letter-spacing: 0; }
+.to-total { font-size: 13px; color: var(--ink); text-transform: none; letter-spacing: 0; }
+.to-items { display: grid; gap: 2px; max-height: 40vh; overflow-y: auto; }
+.to-item { display: flex; align-items: center; border-radius: 6px; }
+.to-item.active { background: var(--accent-soft, rgb(194 65 12 / 0.12)); box-shadow: inset 0 0 0 1px var(--accent, #c2410c); }
+.to-pick, .to-sum, .to-mark { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 6px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.to-pick:hover, .to-sum:hover, .to-mark:hover { background: var(--hover, rgb(127 127 127 / 0.12)); }
+.to-swatch { flex: none; width: 12px; height: 12px; border-radius: 3px; }
+.to-kind { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; color: var(--ink-3); }
+.to-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.to-name small { color: var(--ink-3); font-size: 11px; }
+.to-cost { flex: none; font-size: 11px; color: var(--ink-3); }
+.to-more { flex: none; width: 28px; height: 28px; }
+.to-row { border-bottom: 1px solid var(--line); }
+.to-qty { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
+.to-money { flex: none; min-width: 4.5em; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2, var(--ink)); }
+.to-marks { display: grid; padding: 0 0 6px 20px; }
+.to-mark { padding: 3px 6px; font-size: 12px; color: var(--ink-2, var(--ink)); }
+.to-mark span:first-child { flex: none; width: 2.6em; color: var(--ink-3); }
+.to-mark span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.to-sum { width: 100%; }
+.to-row.open > .to-sum { background: var(--hover, rgb(127 127 127 / 0.1)); }

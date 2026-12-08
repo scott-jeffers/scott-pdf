@@ -131,7 +131,7 @@ export interface AnnotData {
   /** Can be turned (lines, shapes, drawings, stamps, text boxes). */
   rotatable?: boolean;
   /** A measurement: its kind and label template ({value} = the calculated value). */
-  measure?: { kind: string; template: string; value: number; unit: string; depth?: number; slope?: number; slopeText?: string; cutouts?: number };
+  measure?: { kind: string; template: string; value: number; unit: string; depth?: number; slope?: number; slopeText?: string; cutouts?: number; subject?: string; cost?: number };
   quads?: number[][];
   vertices?: Pt[];
   ink?: Pt[][];
@@ -355,11 +355,13 @@ export type EditOp =
   | { op: "viewport-delete"; page: number; index: number }
   /** A measurement's label: {value} stands for the calculated value. */
   | { op: "measure-label"; page: number; id: number; template: string }
-  | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "volume" | "count" | "angle" | "radius" | "diameter" | "arc"; points: Pt[]; label: string; color: RGB; width: number; author?: string; value?: number; unit?: string; depth?: number; slope?: number; slopeText?: string }
+  | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "volume" | "count" | "angle" | "radius" | "diameter" | "arc"; points: Pt[]; label: string; color: RGB; width: number; author?: string; value?: number; unit?: string; depth?: number; slope?: number; slopeText?: string; subject?: string; cost?: number }
   /** Depth (area → volume) and slope of a measurement; null removes. */
   | { op: "measure-props"; page: number; id: number; depth: number | null; slope: number | null; slopeText: string | null }
   /** Cut a hole out of an area measurement. */
   | { op: "measure-cutout"; page: number; id: number; points: Pt[] }
+  /** Put measurements in a takeoff item (their subject) and set its unit cost; null clears. */
+  | { op: "measure-meta"; items: { page: number; id: number }[]; subject?: string | null; cost?: number | null; color?: RGB }
 
 /** A line of existing text, with the style needed to rewrite it. */
 export interface TextRun {

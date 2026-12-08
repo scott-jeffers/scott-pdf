@@ -4,6 +4,7 @@ import "./styles.css";
 import { afterStart, install, updateIfIdle, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
 import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId } from "./annotate";
 import { CommentsPanel } from "./comments";
+import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
 import { FormLayer, type FormHost } from "./formfields";
 import { getSignature, imageSize } from "./sign";
@@ -120,7 +121,10 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
       toast("No scale set for this page, so measuring at full size. Set one with the Scale tool.");
     }
     let extras: MeasureExtras = {};
-    if (kind === "volume") {
+    const item = takeoff.current && takeoff.current.kind === kind ? takeoff.current : null;
+    const presetDepth = item?.depth ? parseLength(item.depth, scale) : null;
+    if (kind === "volume" && presetDepth) extras = { depth: presetDepth * scale.unitsPerPoint };
+    else if (kind === "volume") {
       const props = await measurePropsDialog(page, { kind, depth: undefined }, true, pts[0]);
       if (!props) return;
       extras = { depth: props.depth ?? undefined, slope: props.slope ?? undefined, slopeText: props.slopeText ?? undefined };
@@ -131,11 +135,17 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
       countIndex++;
       label = `Count ${countIndex}`;
     }
-    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras });
+    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras, subject: item?.name, cost: item?.cost });
   },
   author: authorName,
-  onChange: () => comments.refresh(),
-  onToolChange: (tool, style) => showToolState(tool, style),
+  onChange: () => {
+    comments.refresh();
+    takeoff.refresh();
+  },
+  onToolChange: (tool, style) => {
+    showToolState(tool, style);
+    takeoff.toolChanged(tool);
+  },
   onSelect: (a, count = a ? 1 : 0) => {
     if (a)
       showStyle(
@@ -292,6 +302,9 @@ function annotMenu(a: AnnotData): MenuEntry[] {
     ...(a.measure && ["area", "volume", "distance", "perimeter", "arc"].includes(a.measure.kind)
       ? [{ label: "Measurement properties…", disabled: !a.editable, run: () => editMeasureProps(a) }]
       : []),
+    ...(a.measure && TAKEOFF_KINDS.includes(a.measure.kind)
+      ? [{ label: a.measure.subject ? `Takeoff item: ${a.measure.subject}…` : "Add to takeoff item…", disabled: !a.editable, run: () => takeoff.assign([{ page: a.page, id: a.id }], a.measure!.kind as TakeoffKind) }]
+      : []),
     { label: "Copy text", disabled: !copyable, run: () => copyText(copyable) },
     { label: "Duplicate", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
     ...(a.rotatable ? (["-", ...rotateEntries([{ page: a.page, id: a.id }], a.editable)] as MenuEntry[]) : []),
@@ -306,8 +319,10 @@ function annotMenu(a: AnnotData): MenuEntry[] {
 function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
   const n = items.length;
   const pages = [...new Set(items.map((t) => t.page))];
+  const measured = items.every((t) => annotator.find(t.page, t.id)?.measure);
   return [
     ...rotateEntries(items, true),
+    ...(measured ? (["-", { label: `Add ${n} to takeoff item…`, run: () => takeoff.assign(items) }] as MenuEntry[]) : []),
     "-",
     { label: "Bring to front", run: () => edit({ op: "annot-order-many", items, to: "front" }).then(() => annotator.reload(pages)) },
     { label: "Send to back", run: () => edit({ op: "annot-order-many", items, to: "back" }).then(() => annotator.reload(pages)) },
@@ -988,6 +1003,7 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
     annotator.reset();
     formLayer.reset();
     comments.clear();
+    takeoff.clear();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     let result: OpenResult;
@@ -1037,6 +1053,7 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
     annotator.reset();
     formLayer.reset();
     comments.clear();
+    takeoff.clear();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     let result: OpenResult;
@@ -1107,6 +1124,7 @@ function showWelcome(): void {
   setMarkup(false);
   annotator.reset();
   comments.clear();
+    takeoff.clear();
   $<HTMLButtonElement>("toggle-sidebar").disabled = true;
   document.body.classList.remove("has-doc");
   $("welcome").hidden = false;
@@ -1197,6 +1215,7 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): 
       if (organizer.isOpen) organizer.load(info, organizer.selection);
     }
     comments.refresh();
+    takeoff.refresh();
   }
   const h = info.history;
   const undo = $<HTMLButtonElement>("undo-btn");
@@ -1671,6 +1690,7 @@ const tabs = [
   { tab: $("tab-pages"), panel: $("thumbs") },
   { tab: $("tab-outline"), panel: $("outline") },
   { tab: $("tab-comments"), panel: $("comments") },
+  { tab: $("tab-takeoff"), panel: $("takeoff") },
 ];
 for (const { tab, panel } of tabs) {
   tab.addEventListener("click", () => {
@@ -1678,8 +1698,9 @@ for (const { tab, panel } of tabs) {
       t.tab.setAttribute("aria-selected", String(t.tab === tab));
       t.panel.hidden = t.panel !== panel;
     }
-    document.body.classList.toggle("wide-sidebar", panel.id === "comments");
+    document.body.classList.toggle("wide-sidebar", panel.id === "comments" || panel.id === "takeoff");
     if (panel.id === "comments") comments.refresh();
+    if (panel.id === "takeoff") takeoff.refresh();
   });
 }
 
@@ -1924,6 +1945,7 @@ async function openStored(id: string): Promise<void> {
     annotator.reset();
     formLayer.reset();
     comments.clear();
+    takeoff.clear();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     if ((doc.format ?? 1) > session.FORMAT) toast("This work was saved by a newer ScottPDF. Press Update (or reload) to get the newest version.");
@@ -2769,4 +2791,44 @@ function viewportMenu(page: number, index: number): MenuEntry[] | null {
 $("pages").addEventListener("click", (e) => {
   const tag = (e.target as HTMLElement).closest<HTMLElement>(".viewport-tag");
   if (tag) void editViewport(Number(tag.dataset.page), Number(tag.dataset.index));
+});
+
+// ---- Takeoff panel ---------------------------------------------------------------
+
+const TAKEOFF_KINDS = ["distance", "perimeter", "area", "volume", "count"];
+
+const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
+  edit: async (op) => {
+    const r = await edit(op);
+    if (r) await annotator.reload();
+    return r;
+  },
+  reveal: (page, id) => {
+    if (!document.body.classList.contains("marking")) setMarkup(true);
+    void annotator.reveal(page, id);
+  },
+  start: (item: TakeoffItem | null) => {
+    if (!item) {
+      if (annotator.tool.startsWith("m-")) annotator.setTool("select");
+      return;
+    }
+    if (!document.body.classList.contains("marking")) setMarkup(true);
+    annotator.select(null);
+    annotator.setTool(`m-${item.kind}` as ToolId);
+    void annotator.setStyle({ color: item.color });
+    $("markup-hint").textContent = `Takeoff: ${item.name} · ${TOOL_HINTS[annotator.tool] ?? ""}`;
+    if (window.matchMedia("(max-width: 720px)").matches) {
+      $("sidebar").classList.remove("open-mobile");
+      $("toggle-sidebar").setAttribute("aria-pressed", "false");
+    }
+  },
+  fileName: () => state.name,
+  toast: (m) => toast(m),
+  currency: () => {
+    try {
+      return localStorage.getItem("scottpdf.currency") || "$";
+    } catch {
+      return "$";
+    }
+  },
 });

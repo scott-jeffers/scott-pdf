@@ -324,6 +324,11 @@ export class Annotator {
   }
 
   /** Select every markup on a page. */
+  /** A markup on a page that's been loaded. */
+  find(page: number, id: number): AnnotData | undefined {
+    return this.annots.get(page)?.find((a) => a.id === id);
+  }
+
   selectAllOnPage(page: number): void {
     this.selectMany((this.annots.get(page) ?? []).filter((a) => a.replyTo === null && a.editable).map((a) => ({ page, id: a.id })));
   }

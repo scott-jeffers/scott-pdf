@@ -332,6 +332,8 @@ function measureInfo(a: mupdf.PDFAnnotation): { measure?: AnnotData["measure"] }
       slope: num("SPDFSlope"),
       slopeText: o.get("SPDFSlopeText").isString() ? o.get("SPDFSlopeText").asString() : undefined,
       cutouts: cut.isArray() ? cut.length : undefined,
+      subject: o.get("Subj").isString() && o.get("Subj").asString() !== "Measurement" ? o.get("Subj").asString() : undefined,
+      cost: num("SPDFCost"),
     },
   };
 }

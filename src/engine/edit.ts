@@ -248,6 +248,32 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       refreshMeasurements(doc, [op.page]);
       return op.op === "viewport-add" ? "Add viewport" : op.op === "viewport-update" ? "Change viewport" : "Delete viewport";
     }
+    case "measure-meta": {
+      const byPage = new Map<number, number[]>();
+      for (const it of op.items) byPage.set(it.page, [...(byPage.get(it.page) ?? []), it.id]);
+      let n = 0;
+      for (const [index, ids] of byPage) {
+        const page = doc.loadPage(index);
+        for (const a of page.getAnnotations()) {
+          const o = a.getObject();
+          if (!o.isIndirect() || !ids.includes(o.asIndirect())) continue;
+          if (op.subject !== undefined) o.put("Subj", doc.newString(op.subject || "Measurement"));
+          if (op.cost !== undefined) {
+            if (op.cost && op.cost > 0) o.put("SPDFCost", op.cost);
+            else o.delete("SPDFCost");
+          }
+          if (op.color) {
+            a.setColor(op.color);
+            if (a.hasInteriorColor() && a.getInteriorColor().length) a.setInteriorColor(op.color);
+            a.update();
+            finishAppearance(doc, page, a);
+          }
+          n++;
+        }
+      }
+      lastCount = n;
+      return op.subject !== undefined ? "Change takeoff item" : "Set unit cost";
+    }
     case "measure-props": {
       const page = doc.loadPage(op.page);
       const a = page.getAnnotations().find((x) => x.getObject().isIndirect() && x.getObject().asIndirect() === op.id);
@@ -908,7 +934,8 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
     if (op.author) a.setAuthor(op.author);
     a.setCreationDate(now());
     a.setModificationDate(now());
-    a.getObject().put("Subj", doc.newString("Measurement"));
+    a.getObject().put("Subj", doc.newString(op.subject || "Measurement"));
+    if (op.cost !== undefined && op.cost > 0) a.getObject().put("SPDFCost", op.cost);
   };
   const kind = op.kind;
   let main: mupdf.PDFAnnotation;
