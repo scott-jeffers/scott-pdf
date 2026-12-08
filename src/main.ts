@@ -383,6 +383,10 @@ async function openTextEditor(page: number, x: number, y: number, mode: "edit" |
   bar.textContent = `${block.displayFont} · ${block.size} pt${block.mixedStyles ? " · mixed styles become the main style" : ""} · Ctrl+Enter to save · Esc to cancel`;
   box.append(bar, ed);
   layer.append(box);
+  // Show the paragraph in the PDF's own font where the browser can load it.
+  void loadPdfFont(page, block.fontName).then((family) => {
+    if (family) ed.style.fontFamily = `"${family}", ${FONT_CSS[block.family]}`;
+  });
   ed.focus();
   window.getSelection()?.selectAllChildren(ed);
   let done = false;
@@ -409,6 +413,31 @@ async function openTextEditor(page: number, x: number, y: number, mode: "edit" |
   });
   box.addEventListener("pointerdown", (e) => e.stopPropagation());
   ed.addEventListener("blur", () => void finish(true));
+}
+
+const pdfFonts = new Map<string, Promise<string | null>>();
+
+/** Load an embedded PDF font into the browser for the text editor; resolves to its CSS family name. */
+function loadPdfFont(page: number, name: string): Promise<string | null> {
+  const key = `${state.id}|${name}`;
+  let p = pdfFonts.get(key);
+  if (!p) {
+    p = (async () => {
+      try {
+        const data = await engine.call("font-file", { page, name });
+        if (!data) return null;
+        const family = `spdf-${pdfFonts.size}-${name.replace(/[^A-Za-z0-9]/g, "")}`;
+        const face = new FontFace(family, data);
+        await face.load();
+        document.fonts.add(face);
+        return family;
+      } catch {
+        return null;
+      }
+    })();
+    pdfFonts.set(key, p);
+  }
+  return p;
 }
 
 /** Type new text onto the page in a standard font. */

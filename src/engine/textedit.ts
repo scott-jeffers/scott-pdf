@@ -392,3 +392,24 @@ export function replaceLine(doc: mupdf.PDFDocument, index: number, run: TextRun,
   if (!text.trim()) return;
   writeParagraph(doc, index, text, { x: run.x, width: Infinity, firstBaseline: run.baseline, lineGap: run.size * 1.2, align: "left", wrap: false }, run, w);
 }
+
+/** The font program (TrueType/OpenType) of an embedded font on a page, for showing it in the browser. */
+export function fontFile(doc: mupdf.PDFDocument, index: number, name: string): ArrayBuffer | null {
+  const res = doc.findPage(index).getInheritable("Resources");
+  const fonts = res.isDictionary() ? res.get("Font") : null;
+  let found: ArrayBuffer | null = null;
+  fonts?.forEach((f) => {
+    if (found || !f.isDictionary()) return;
+    const base = f.get("BaseFont");
+    if (!base.isName() || base.asName() !== name) return;
+    const desc = f.get("DescendantFonts").isArray() ? f.get("DescendantFonts").get(0) : f;
+    const fd = desc.get("FontDescriptor");
+    if (!fd.isDictionary()) return;
+    const file = fd.get("FontFile2").isStream() ? fd.get("FontFile2") : fd.get("FontFile3");
+    if (!file.isStream()) return;
+    const sub = file.get("Subtype");
+    if (sub.isName() && sub.asName() !== "OpenType") return; // bare CFF isn't loadable by browsers
+    found = file.readStream().asUint8Array().slice().buffer;
+  });
+  return found;
+}

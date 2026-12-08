@@ -505,6 +505,7 @@ export interface EngineCalls {
   "export-annots": { args: Record<string, never>; result: XfdfAnnot[] };
   widgets: { args: { page: number }; result: WidgetData[] };
   "text-block-at": { args: { page: number; x: number; y: number }; result: TextBlock | null };
+  "font-file": { args: { page: number; name: string }; result: ArrayBuffer | null };
   "text-at": { args: { page: number; x: number; y: number }; result: TextRun | null };
   structure: { args: { pages: number[]; images: boolean }; result: PageStructure[] };
   "plain-text": { args: { pages: number[]; format: "text" | "html" }; result: string[] };

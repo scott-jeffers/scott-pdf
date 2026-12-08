@@ -17,7 +17,7 @@ import type {
   TextLine,
 } from "./protocol";
 import { readWidgets, formData } from "./forms";
-import { blockAt } from "./textedit";
+import { blockAt, fontFile } from "./textedit";
 import { hasSignatures, listSignatures, prepareSignature } from "./signatures";
 import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./reports";
 import { openPdf } from "./edit";
@@ -402,6 +402,7 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   widgets: ({ page }) => readWidgets(requireDoc(), page),
   "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),
   "text-block-at": ({ page, x, y }) => blockAt(requireDoc(), page, x, y),
+  "font-file": ({ page, name }) => fontFile(requireDoc(), page, name),
   check: () => checkDocument(requireDoc()),
   measurements: () => listMeasurements(requireDoc()),
   "html-to-pdf": ({ html }) => htmlToPdf(html),
@@ -502,7 +503,7 @@ self.onmessage = (event: MessageEvent<Request>) => {
     if (call === "render") transfer.push((result as RenderResult).pixels);
     if (call === "save") transfer.push((result as EngineCalls["save"]["result"]).data);
     if (call === "extract" || call === "export-images") transfer.push(...(result as ArrayBuffer[]));
-    if (call === "html-to-pdf" || call === "compare-visual" || call === "sign-prepare") transfer.push(result as ArrayBuffer);
+    if (call === "html-to-pdf" || call === "compare-visual" || call === "sign-prepare" || (call === "font-file" && result)) transfer.push(result as ArrayBuffer);
     reply = { id, ok: true, result };
   } catch (err) {
     reply = { id, ok: false, error: err instanceof Error ? err.message : String(err) };
