@@ -1,14 +1,44 @@
-// Snapping while drawing and measuring: to corners and ends of the page's
-// line work, to points along its lines, to existing markup points, and (with
-// Shift) to 15° angle steps from the previous point.
+// Snapping while drawing and measuring, to the page's own line work and to
+// existing markups: ends and corners, midpoints, intersections, centres of
+// circles, perpendicular from the last point, and points along lines. Ortho
+// keeps lines horizontal or vertical; Shift locks to 15° steps; Alt turns
+// snapping off for a moment.
 
 import type { Engine } from "./engine/client";
 import type { Pt } from "./engine/protocol";
 
-export type SnapKind = "point" | "line" | "angle" | "none";
+export type SnapKind = "point" | "mid" | "intersection" | "center" | "perpendicular" | "line" | "angle" | "none";
+
+/** What snapping looks for; each can be switched off. */
+export interface SnapSettings {
+  ends: boolean;
+  mids: boolean;
+  intersections: boolean;
+  centers: boolean;
+  perpendicular: boolean;
+  lines: boolean;
+  ortho: boolean;
+}
+const DEFAULTS: SnapSettings = { ends: true, mids: true, intersections: true, centers: true, perpendicular: true, lines: true, ortho: false };
+const SETTINGS_KEY = "scottpdf.snapSettings";
+
+/** What each snap is called, for the marker's label and the settings menu. */
+export const SNAP_NAMES: Record<Exclude<SnapKind, "none">, string> = {
+  point: "Endpoint",
+  mid: "Midpoint",
+  intersection: "Intersection",
+  center: "Centre",
+  perpendicular: "Perpendicular",
+  line: "On line",
+  angle: "Angle",
+};
 
 interface Index {
   points: number[];
+  mids: number[];
+  centers: number[];
+  midCells: Map<string, number[]>;
+  centerCells: Map<string, number[]>;
   segments: number[];
   cells: Map<string, number[]>; // cell → point indices
   segCells: Map<string, number[]>; // cell → segment indices
@@ -20,6 +50,22 @@ const KEY = "scottpdf.snap";
 
 export class Snapper {
   enabled = localStorage.getItem(KEY) !== "off";
+  settings: SnapSettings = (() => {
+    try {
+      return { ...DEFAULTS, ...(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") as Partial<SnapSettings>) };
+    } catch {
+      return { ...DEFAULTS };
+    }
+  })();
+
+  setSetting(key: keyof SnapSettings, on: boolean): void {
+    this.settings = { ...this.settings, [key]: on };
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    } catch {
+      /* storage unavailable */
+    }
+  }
   private pages = new Map<number, Index | "loading">();
 
   constructor(private engine: Engine) {}
@@ -45,7 +91,7 @@ export class Snapper {
     this.pages.set(page, "loading");
     this.engine
       .call("page-geometry", { page })
-      .then((g) => this.pages.set(page, index(g.points, g.segments)))
+      .then((g) => this.pages.set(page, index(g.points, g.segments, g.centers ?? [])))
       .catch(() => this.pages.delete(page));
   }
 
@@ -56,46 +102,69 @@ export class Snapper {
    */
   snap(page: number, p: Pt, radius: number, opts: { from?: Pt; angle?: boolean; extra?: Pt[] } = {}): { pt: Pt; kind: SnapKind } {
     if (!this.enabled) return { pt: p, kind: "none" };
+    const set = this.settings;
     let target = p;
     let kind: SnapKind = "none";
-    if (opts.angle && opts.from) {
+    if (opts.from && (opts.angle || set.ortho)) {
       const [fx, fy] = opts.from;
       const len = Math.hypot(p[0] - fx, p[1] - fy);
-      const step = Math.PI / 12;
+      // Shift: 15° steps. Ortho: horizontal or vertical.
+      const step = opts.angle ? Math.PI / 12 : Math.PI / 2;
       const ang = Math.round(Math.atan2(p[1] - fy, p[0] - fx) / step) * step;
       target = [fx + Math.cos(ang) * len, fy + Math.sin(ang) * len];
       kind = "angle";
     }
     const idx = this.pages.get(page);
+    const ready = idx && idx !== "loading" ? idx : null;
     let best: Pt | null = null;
+    let bestKind: SnapKind = "none";
     let bestD = radius;
-    for (const q of opts.extra ?? []) {
-      const d = Math.hypot(q[0] - target[0], q[1] - target[1]);
+    const consider = (q: Pt, k: SnapKind, bias = 0) => {
+      const d = Math.hypot(q[0] - target[0], q[1] - target[1]) - bias;
       if (d < bestD) {
         bestD = d;
         best = q;
+        bestKind = k;
+      }
+    };
+    for (const q of opts.extra ?? []) consider(q, "point", radius * 0.15);
+    if (ready) {
+      // Ends and corners win a close call against other kinds.
+      if (set.ends) for (const i of near(ready.cells, target, radius)) consider([ready.points[i], ready.points[i + 1]], "point", radius * 0.15);
+      if (set.centers) for (const i of near(ready.centerCells, target, radius)) consider([ready.centers[i], ready.centers[i + 1]], "center");
+      if (set.mids) for (const i of near(ready.midCells, target, radius)) consider([ready.mids[i], ready.mids[i + 1]], "mid");
+      if (set.intersections) {
+        const segs = nearbySegments(ready, target, radius, 160);
+        for (let a = 0; a < segs.length; a++)
+          for (let b = a + 1; b < segs.length; b++) {
+            const q = intersect(ready.segments, segs[a], segs[b]);
+            if (q) consider(q, "intersection", radius * 0.1);
+          }
       }
     }
-    if (idx && idx !== "loading") {
-      for (const i of near(idx.cells, target, radius)) {
-        const d = Math.hypot(idx.points[i] - target[0], idx.points[i + 1] - target[1]);
-        if (d < bestD) {
-          bestD = d;
-          best = [idx.points[i], idx.points[i + 1]];
+    if (best) return { pt: best, kind: bestKind };
+    if (ready && opts.from && set.perpendicular) {
+      // The foot of the perpendicular from the last point, if the pointer is near it.
+      let perp: Pt | null = null;
+      let perpD = radius;
+      for (const s of nearbySegments(ready, target, radius, 400)) {
+        const q = footOnSegment(ready.segments, s, opts.from);
+        if (!q) continue;
+        const d = Math.hypot(q[0] - target[0], q[1] - target[1]);
+        if (d < perpD) {
+          perpD = d;
+          perp = q;
         }
       }
+      if (perp) return { pt: perp, kind: "perpendicular" };
     }
-    if (best) return { pt: best, kind: "point" };
     if (kind === "angle") return { pt: target, kind };
     // Otherwise: the nearest point along a line, if close.
-    if (idx && idx !== "loading") {
+    if (ready && set.lines) {
       let lineBest: Pt | null = null;
       let lineD = radius * 0.8;
-      const seen = new Set<number>();
-      for (const s of [...near(idx.segCells, target, radius), ...idx.longSegs]) {
-        if (seen.has(s)) continue;
-        seen.add(s);
-        const q = closestOnSegment(idx.segments, s, target);
+      for (const s of nearbySegments(ready, target, radius, 2000)) {
+        const q = closestOnSegment(ready.segments, s, target);
         const d = Math.hypot(q[0] - target[0], q[1] - target[1]);
         if (d < lineD) {
           lineD = d;
@@ -106,6 +175,45 @@ export class Snapper {
     }
     return { pt: target, kind };
   }
+}
+
+function nearbySegments(idx: Index, p: Pt, radius: number, limit: number): number[] {
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const s of [...near(idx.segCells, p, radius), ...idx.longSegs]) {
+    if (seen.has(s)) continue;
+    seen.add(s);
+    // Only segments that actually pass near the pointer.
+    const q = closestOnSegment(idx.segments, s, p);
+    if (Math.hypot(q[0] - p[0], q[1] - p[1]) > radius * 1.5) continue;
+    out.push(s);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Where two segments cross, if they do (not merely touch end to end). */
+function intersect(seg: number[], a: number, b: number): Pt | null {
+  const [x1, y1, x2, y2] = [seg[a], seg[a + 1], seg[a + 2], seg[a + 3]];
+  const [x3, y3, x4, y4] = [seg[b], seg[b + 1], seg[b + 2], seg[b + 3]];
+  const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
+  const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / den;
+  if (t < -1e-6 || t > 1 + 1e-6 || u < -1e-6 || u > 1 + 1e-6) return null;
+  return [x1 + t * (x2 - x1), y1 + t * (y2 - y1)];
+}
+
+/** The foot of the perpendicular from `p` onto a segment, if it lands on it. */
+function footOnSegment(seg: number[], s: number, p: Pt): Pt | null {
+  const [x0, y0, x1, y1] = [seg[s], seg[s + 1], seg[s + 2], seg[s + 3]];
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len2 = dx * dx + dy * dy;
+  if (!len2) return null;
+  const t = ((p[0] - x0) * dx + (p[1] - y0) * dy) / len2;
+  if (t <= 0.001 || t >= 0.999) return null;
+  return [x0 + t * dx, y0 + t * dy];
 }
 
 function cellKey(cx: number, cy: number): string {
@@ -119,13 +227,24 @@ function* near(cells: Map<string, number[]>, p: Pt, radius: number): Generator<n
   for (let x = cx - r; x <= cx + r; x++) for (let y = cy - r; y <= cy + r; y++) yield* cells.get(cellKey(x, y)) ?? [];
 }
 
-function index(points: number[], segments: number[]): Index {
+function pointCells(points: number[]): Map<string, number[]> {
   const cells = new Map<string, number[]>();
   for (let i = 0; i < points.length; i += 2) {
     const k = cellKey(Math.floor(points[i] / CELL), Math.floor(points[i + 1] / CELL));
     const list = cells.get(k);
     if (list) list.push(i);
     else cells.set(k, [i]);
+  }
+  return cells;
+}
+
+function index(points: number[], segments: number[], centers: number[]): Index {
+  const cells = pointCells(points);
+  // Midpoints of lines long enough for a middle to mean something.
+  const mids: number[] = [];
+  for (let s = 0; s < segments.length && mids.length < 400_000; s += 4) {
+    if (Math.hypot(segments[s + 2] - segments[s], segments[s + 3] - segments[s + 1]) < 6) continue;
+    mids.push((segments[s] + segments[s + 2]) / 2, (segments[s + 1] + segments[s + 3]) / 2);
   }
   const segCells = new Map<string, number[]>();
   const longSegs: number[] = [];
@@ -147,7 +266,7 @@ function index(points: number[], segments: number[]): Index {
         else segCells.set(k, [s]);
       }
   }
-  return { points, segments, cells, segCells, longSegs };
+  return { points, mids, centers, midCells: pointCells(mids), centerCells: pointCells(centers), segments, cells, segCells, longSegs };
 }
 
 function closestOnSegment(seg: number[], s: number, p: Pt): Pt {
@@ -159,13 +278,36 @@ function closestOnSegment(seg: number[], s: number, p: Pt): Pt {
   return [x0 + t * dx, y0 + t * dy];
 }
 
-/** A small marker showing what was snapped to, as SVG. */
+/** A small marker showing what was snapped to, as SVG, labelled with the kind. */
 export function snapMarker(pt: Pt, kind: SnapKind, size: number): string {
   if (kind === "none") return "";
   const [x, y] = pt;
   const s = size;
   const attrs = `fill="none" stroke="#e11d48" stroke-width="${s / 5}"`;
-  if (kind === "point") return `<rect x="${x - s}" y="${y - s}" width="${s * 2}" height="${s * 2}" ${attrs}/>`;
-  if (kind === "line") return `<path d="M${x - s} ${y - s}L${x + s} ${y + s}M${x + s} ${y - s}L${x - s} ${y + s}" ${attrs}/>`;
-  return `<circle cx="${x}" cy="${y}" r="${s}" ${attrs}/>`;
+  let shape: string;
+  switch (kind) {
+    case "point":
+      shape = `<rect x="${x - s}" y="${y - s}" width="${s * 2}" height="${s * 2}" ${attrs}/>`;
+      break;
+    case "mid":
+      shape = `<path d="M${x} ${y - s * 1.2}L${x + s * 1.2} ${y + s}L${x - s * 1.2} ${y + s}Z" ${attrs}/>`;
+      break;
+    case "intersection":
+      shape = `<path d="M${x - s} ${y - s}L${x + s} ${y + s}M${x + s} ${y - s}L${x - s} ${y + s}" ${attrs}/><rect x="${x - s}" y="${y - s}" width="${s * 2}" height="${s * 2}" ${attrs}/>`;
+      break;
+    case "center":
+      shape = `<circle cx="${x}" cy="${y}" r="${s}" ${attrs}/><path d="M${x - s * 1.6} ${y}H${x + s * 1.6}M${x} ${y - s * 1.6}V${y + s * 1.6}" ${attrs}/>`;
+      break;
+    case "perpendicular":
+      shape = `<path d="M${x - s} ${y + s}H${x + s}M${x - s} ${y + s}V${y - s}M${x - s} ${y}H${x}V${y + s}" ${attrs}/>`;
+      break;
+    case "line":
+      shape = `<path d="M${x - s} ${y - s}L${x + s} ${y + s}M${x + s} ${y - s}L${x - s} ${y + s}" ${attrs}/>`;
+      break;
+    default:
+      shape = `<circle cx="${x}" cy="${y}" r="${s}" ${attrs}/>`;
+  }
+  const label = SNAP_NAMES[kind];
+  const fs = s * 2.6;
+  return `${shape}<text x="${x + s * 2}" y="${y - s * 1.6}" font-size="${fs}" font-family="system-ui, sans-serif" fill="#e11d48" stroke="white" stroke-width="${fs / 5}" paint-order="stroke">${label}</text>`;
 }

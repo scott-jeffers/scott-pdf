@@ -638,7 +638,7 @@ export interface EngineCalls {
   widgets: { args: { page: number }; result: WidgetData[] };
   "text-block-at": { args: { page: number; x: number; y: number }; result: TextBlock | null };
   /** Line work on a page, for snapping while drawing and measuring. */
-  "page-geometry": { args: { page: number }; result: { segments: number[]; points: number[] } };
+  "page-geometry": { args: { page: number }; result: { segments: number[]; points: number[]; centers: number[] } };
   "font-file": { args: { page: number; name: string }; result: ArrayBuffer | null };
   "text-at": { args: { page: number; x: number; y: number }; result: TextRun | null };
   structure: { args: { pages: number[]; images: boolean }; result: PageStructure[] };

@@ -19,6 +19,7 @@ export const RELEASES: Release[] = [
       "Present mode has an Exit button (and Esc) that works even where full screen isn't allowed, like iPhone; tap the right or left of the page to move.",
       "Right-click a page for Add note, Add text, Edit text, Rotate, Move to…, Find and Print. Move pages to any position (works on phones too).",
       "Search updates after undo, redo and replace. Tools confirm what they did, and no longer show a success message after an error.",
+      "Better snapping on drawings: midpoints, intersections, centres of circles, perpendicular from your last point, and an Ortho lock (horizontal and vertical). The marker says what it snapped to; choose snap types from ▾ beside the snap button.",
       "A tidier Markup bar: tools are grouped into families (Edit page, Highlight, Comment, Draw, Stamp & sign, Form fields, Measure). Each shows the tool you used last; click it again or press ▾ for the rest. One row on laptops and phones.",
       "Measurements stay live: changing the scale (or reshaping a measurement) recalculates every value and label. Labels can mix words with the value (“North wall: {value}”), and Edit label has a switch to show the calculated value again.",
       "Rotate markups from the right-click menu: 90° either way or any angle (lines, arrows, shapes, drawings, measurements, stamps and signatures); text boxes turn in quarter turns. Several selected turn together.",

@@ -14,6 +14,7 @@ import { openForm, type FormValues } from "./dialog";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, OutlineInput, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
 import { groupTools } from "./toolgroups";
+import type { SnapSettings } from "./snap";
 import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme";
 import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength, measureText } from "./measure";
 import { Engine } from "./engine/client";
@@ -456,6 +457,7 @@ function thumbMenu(i: number): MenuEntry[] {
 installContextMenu(
   document.body,
   (target, x, y) => {
+    if (target.closest("#snap-btn")) return snapMenu();
     const recent = target.closest<HTMLElement>(".recent-item");
     const doc = recent ? recentItems.get(recent.dataset.id ?? "") : undefined;
     if (doc) return recentMenu(doc);
@@ -2217,6 +2219,44 @@ $("rotate-view-btn").addEventListener("click", () => viewer.rotateView(90));
 
 const snapBtn = $("snap-btn");
 snapBtn.setAttribute("aria-pressed", String(annotator.snapper.enabled));
+// Which snaps are on: ▾ beside the button, or right-click / long-press it.
+function snapMenu(): MenuEntry[] {
+  const s = annotator.snapper.settings;
+  const item = (key: keyof SnapSettings, label: string, hint?: string): MenuEntry => ({
+    label: `${s[key] ? "✓" : "\u2003"} ${label}`,
+    hint,
+    run: () => annotator.snapper.setSetting(key, !s[key]),
+  });
+  return [
+    item("ends", "Endpoints and corners"),
+    item("mids", "Midpoints"),
+    item("intersections", "Intersections"),
+    item("centers", "Centres of circles"),
+    item("perpendicular", "Perpendicular"),
+    item("lines", "Anywhere on a line"),
+    "-",
+    item("ortho", "Ortho: horizontal and vertical only", "Shift: 15°"),
+  ];
+}
+{
+  const wrap = document.createElement("div");
+  wrap.className = "tool-family";
+  snapBtn.replaceWith(wrap);
+  snapBtn.classList.add("family-main");
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "family-more";
+  more.title = "What to snap to";
+  more.setAttribute("aria-label", "Snap settings");
+  more.setAttribute("aria-haspopup", "menu");
+  more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+  more.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const r = wrap.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, snapMenu(), "Snap settings");
+  });
+  wrap.append(snapBtn, more);
+}
 snapBtn.addEventListener("click", () => {
   const on = !annotator.snapper.enabled;
   annotator.snapper.setEnabled(on);
