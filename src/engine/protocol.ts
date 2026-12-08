@@ -530,7 +530,7 @@ export interface EngineCalls {
     args: { pages: number[]; markup: boolean; as: "pdf" | "images" };
     result: { pdf?: ArrayBuffer; images?: ArrayBuffer[]; sizes: { width: number; height: number }[] };
   };
-  "export-images": { args: { pages: number[]; dpi: number; format: "png" | "jpeg"; quality: number }; result: ArrayBuffer[] };
+  "export-images": { args: { pages: number[]; dpi: number; format: "png" | "jpeg"; quality: number; gray?: boolean }; result: ArrayBuffer[] };
   annots: { args: { page: number }; result: AnnotData[] };
   "all-annots": { args: Record<string, never>; result: AnnotData[] };
   "text-quads": { args: { page: number; from: Pt; to: Pt }; result: number[][] };

@@ -3,6 +3,7 @@
 // never freezes the interface. Nothing in this file talks to a network.
 
 import * as mupdf from "mupdf";
+import { rearrangeKeepingForm } from "./pagecopy";
 import type {
   CallName,
   DocumentInfo,
@@ -376,17 +377,33 @@ function save(opts: EngineCalls["save"]["args"]): EngineCalls["save"]["result"] 
   return { data: bytes.buffer, info: describe(requireDoc()) };
 }
 
-function extract({ groups }: EngineCalls["extract"]["args"]): ArrayBuffer[] {
+/**
+ * A throwaway copy of the whole document, to cut down to some pages. Working from the
+ * whole file (rather than copying pages one by one) keeps comments, markup, form fields,
+ * links and bookmarks. Saving breaks MuPDF's undo history, so it's rebuilt afterwards.
+ */
+function wholeCopy(): Uint8Array {
   const d = requireDoc();
+  const buf = d.saveToBuffer("decrypt");
+  const bytes = buf.asUint8Array().slice();
+  buf.destroy();
+  rebuild();
+  return bytes;
+}
+
+function extract({ groups }: EngineCalls["extract"]["args"]): ArrayBuffer[] {
+  const whole = wholeCopy();
   return groups.map((pages) => {
-    const out = new mupdf.PDFDocument();
-    const map = out.newGraftMap();
-    pages.forEach((p, i) => map.graftPage(i, d, p));
-    const buf = out.saveToBuffer("garbage=3,compress=yes,objstms=yes");
-    const bytes = buf.asUint8Array().slice();
-    buf.destroy();
-    out.destroy();
-    return bytes.buffer;
+    const out = new mupdf.PDFDocument(whole);
+    try {
+      rearrangeKeepingForm(out, pages);
+      const buf = out.saveToBuffer("garbage=3,compress=yes,objstms=yes");
+      const bytes = buf.asUint8Array().slice();
+      buf.destroy();
+      return bytes.buffer;
+    } finally {
+      out.destroy();
+    }
   });
 }
 
@@ -450,11 +467,12 @@ function printPrepare({ pages, markup, as }: EngineCalls["print-prepare"]["args"
   }
 }
 
-function exportImages({ pages, dpi, format, quality }: EngineCalls["export-images"]["args"]): ArrayBuffer[] {
+function exportImages({ pages, dpi, format, quality, gray }: EngineCalls["export-images"]["args"]): ArrayBuffer[] {
   const d = requireDoc();
   return pages.map((index) => {
     const page = d.loadPage(index);
-    const pix = page.toPixmap(mupdf.Matrix.scale(dpi / 72, dpi / 72), mupdf.ColorSpace.DeviceRGB, false, true);
+    const cs = gray ? mupdf.ColorSpace.DeviceGray : mupdf.ColorSpace.DeviceRGB;
+    const pix = page.toPixmap(mupdf.Matrix.scale(dpi / 72, dpi / 72), cs, false, true);
     pix.setResolution(dpi, dpi);
     const bytes = (format === "png" ? pix.asPNG() : pix.asJPEG(quality)).slice();
     pix.destroy();

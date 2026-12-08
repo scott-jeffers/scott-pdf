@@ -14,6 +14,8 @@ export const RELEASES: Release[] = [
       "Printing rebuilt: every page prints at its own size and orientation (no more surprise landscape).",
       "Chrome and Edge print the real PDF, so lines and text stay sharp; iPhone and iPad print through the share sheet.",
       "Print all pages, the current page, pages selected in Organize, or a range, with or without comments and markup.",
+      "OCR is much faster: several pages are recognized at once, with a progress bar, time left and a Stop button (finished pages are kept).",
+      "Extract, Split, deleting or reordering pages, duplicating pages and inserting files now keep comments, markup, links and form fields.",
       "Cleaner toolbar: the logo is Home, Save has a menu for Save as and Save a copy, and the file name no longer moves the buttons.",
     ],
   },

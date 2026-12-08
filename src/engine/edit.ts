@@ -9,6 +9,7 @@ import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
 import { findReplace, makePdfa, searchRegex } from "./convert";
 import { replaceBlock, replaceLine, writeParagraph, type TextWriter } from "./textedit";
+import { addFields, copyAnnotsWithin, copyPageAnnots, rearrangeKeepingForm } from "./pagecopy";
 import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers, flattenLayers } from "./extras";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField, recalculate } from "./forms";
 
@@ -295,6 +296,11 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       const map = doc.newGraftMap();
       const n = src.countPages();
       for (let i = 0; i < n; i++) map.graftPage(op.at + i, src, i);
+      // Bring the new pages' comments, markup, links and form fields too.
+      const pageMap = new Map(Array.from({ length: n }, (_, i) => [i, op.at + i] as [number, number]));
+      const roots: mupdf.PDFObject[] = [];
+      for (let i = 0; i < n; i++) roots.push(...copyPageAnnots(map, src, i, doc, op.at + i, pageMap));
+      addFields(doc, roots, src, map);
       src.destroy();
       return "Insert pages";
     }
@@ -347,7 +353,7 @@ function unrotateMargins(rot: number, left: number, bottom: number, right: numbe
 function rearrange(doc: mupdf.PDFDocument, order: number[]): void {
   const unique = new Set(order).size === order.length;
   if (unique) {
-    doc.rearrangePages(order);
+    rearrangeKeepingForm(doc, order);
     return;
   }
   // Duplicates: graft copies of the repeated pages, then rearrange.
@@ -362,10 +368,11 @@ function rearrange(doc: mupdf.PDFDocument, order: number[]): void {
       finalOrder.push(p);
     } else {
       map.graftPage(-1, doc, p);
+      copyAnnotsWithin(doc, p, next);
       finalOrder.push(next++);
     }
   }
-  doc.rearrangePages(finalOrder);
+  rearrangeKeepingForm(doc, finalOrder);
 }
 
 function resizePage(doc: mupdf.PDFDocument, index: number, width: number, height: number): void {

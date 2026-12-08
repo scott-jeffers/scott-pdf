@@ -19,6 +19,8 @@ export interface ToolContext {
   saveCopy(opts: SaveOptions, name: string, markSaved: boolean): Promise<number | null>;
   insertFiles(at: number, files?: File[]): Promise<void>;
   busy<T>(label: string, fn: () => Promise<T>): Promise<T>;
+  /** A progress bar with a Stop button, for long jobs. */
+  progress(label: string): Progress;
   toast(message: string): void;
   goTo(page: number): void;
 }
@@ -642,24 +644,55 @@ export const TOOLS: Tool[] = [
           return;
         }
       }
-      const { recognize } = await import("./ocr");
+      const { recognizePages, ocrParallelism, Stopped } = await import("./ocr");
       const lang = String(v.lang || "eng");
       const dpi = Number(v.dpi);
-      const results: { page: number; words: Awaited<ReturnType<typeof recognize>> }[] = [];
-      for (let i = 0; i < pages.length; i++) {
-        const words = await ctx.busy(`Recognizing text: page ${i + 1} of ${pages.length}…`, async () => {
-          const [png] = await ctx.engine.call("export-images", { pages: [pages[i]], dpi, format: "png", quality: 90 });
-          return recognize(new Blob([png], { type: "image/png" }), dpi, lang);
+      const results: { page: number; words: { text: string; x: number; y: number; width: number; height: number }[] }[] = [];
+      const bar = ctx.progress(`Recognizing text in ${pages.length} page${pages.length === 1 ? "" : "s"}`);
+      const started = performance.now();
+      const lanes = Math.min(ocrParallelism(), pages.length);
+      bar.update(0, pages.length, `Starting${lanes > 1 ? ` ${lanes} at a time` : ""}…`);
+      let stopped = false;
+      try {
+        await recognizePages({
+          pages,
+          dpi,
+          lang,
+          signal: bar.signal,
+          render: async (page) => {
+            const [png] = await ctx.engine.call("export-images", { pages: [page], dpi, format: "png", quality: 90, gray: true });
+            return new Blob([png], { type: "image/png" });
+          },
+          onPage: (page, words) => {
+            results.push({ page, words });
+            const done = results.length;
+            const per = (performance.now() - started) / done;
+            const left = Math.round((per * (pages.length - done)) / 1000);
+            const eta = done < Math.min(3, pages.length) ? "" : left < 60 ? ` · about ${Math.max(5, Math.round(left / 5) * 5)} s left` : ` · about ${Math.round(left / 60)} min left`;
+            bar.update(done, pages.length, `${done} of ${pages.length} pages${eta}`);
+          },
         });
-        results.push({ page: pages[i], words });
+      } catch (err) {
+        if (!(err instanceof Stopped)) {
+          bar.close();
+          throw err;
+        }
+        stopped = true;
       }
+      bar.close();
+      results.sort((a, b) => a.page - b.page);
       const total = results.reduce((n, r) => n + r.words.length, 0);
       if (!total) {
-        ctx.toast("No text was found on those pages.");
+        ctx.toast(stopped ? "Stopped. No pages were changed." : "No text was found on those pages.");
         return;
       }
       await ctx.edit({ op: "ocr-text", pages: results });
-      ctx.toast(`Recognized ${total.toLocaleString()} words on ${results.filter((r) => r.words.length).length} page${results.length === 1 ? "" : "s"}. They're now searchable.`);
+      const withText = results.filter((r) => r.words.length).length;
+      ctx.toast(
+        stopped
+          ? `Stopped. The ${withText} page${withText === 1 ? "" : "s"} already done ${withText === 1 ? "is" : "are"} now searchable; run OCR again to finish the rest (it skips pages that have text).`
+          : `Recognized ${total.toLocaleString()} words on ${withText} page${withText === 1 ? "" : "s"}. They're now searchable.`,
+      );
     },
   },
 
@@ -1405,6 +1438,13 @@ export async function extractPages(ctx: ToolContext, pages: number[]): Promise<v
 export async function runTool(id: string, ctx: ToolContext): Promise<void> {
   const tool = TOOLS.find((t) => t.id === id);
   if (tool && (!tool.available || tool.available(ctx))) await tool.run(ctx);
+}
+
+export interface Progress {
+  /** Aborted when the person clicks Stop. */
+  signal: AbortSignal;
+  update(done: number, total: number, detail?: string): void;
+  close(): void;
 }
 
 export function buildToolsMenu(menu: HTMLElement, ctx: ToolContext, onPick: (tool: Tool) => void): void {

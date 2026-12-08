@@ -18,7 +18,7 @@ import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
 import { Organizer } from "./organizer";
 import { Search } from "./search";
-import { buildToolsMenu, extractPages, runTool, type ToolContext } from "./tools";
+import { buildToolsMenu, extractPages, runTool, type Progress, type ToolContext } from "./tools";
 import { baseName, download, fileKind, sniffKind } from "./util";
 import { rememberZoomMode, Viewer, type ZoomMode } from "./viewer";
 
@@ -1389,6 +1389,7 @@ const toolContext: ToolContext = {
   saveCopy,
   insertFiles,
   busy,
+  progress,
   toast,
   goTo: (page) => viewer.goTo(page),
 };
@@ -1623,6 +1624,38 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ---- Feedback -----------------------------------------------------------------
+
+function progress(label: string): Progress {
+  const ctrl = new AbortController();
+  const wrap = $("progress");
+  const stop = $<HTMLButtonElement>("progress-stop");
+  $("progress-text").textContent = label;
+  $("progress-detail").textContent = "";
+  ($("progress-fill") as HTMLElement).style.width = "0";
+  stop.disabled = false;
+  wrap.hidden = false;
+  const onStop = () => {
+    stop.disabled = true;
+    $("progress-detail").textContent = "Stopping…";
+    ctrl.abort();
+  };
+  const onKey = (e: KeyboardEvent) => e.key === "Escape" && onStop();
+  stop.addEventListener("click", onStop);
+  document.addEventListener("keydown", onKey);
+  stop.focus();
+  return {
+    signal: ctrl.signal,
+    update(done, total, detail) {
+      ($("progress-fill") as HTMLElement).style.width = `${total ? (100 * done) / total : 0}%`;
+      if (detail !== undefined && !ctrl.signal.aborted) $("progress-detail").textContent = detail;
+    },
+    close() {
+      stop.removeEventListener("click", onStop);
+      document.removeEventListener("keydown", onKey);
+      wrap.hidden = true;
+    },
+  };
+}
 
 function setLoading(text: string | null): void {
   $("loading").hidden = text === null;

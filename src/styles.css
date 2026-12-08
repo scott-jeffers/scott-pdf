@@ -660,6 +660,54 @@ body.sidebar-collapsed .sidebar {
   z-index: 2;
 }
 
+.progress-wrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--desk) 55%, transparent);
+  z-index: 3;
+}
+.progress-wrap[hidden] {
+  display: none;
+}
+.progress-card {
+  width: min(380px, calc(100% - 32px));
+  padding: 14px 14px 12px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--chrome);
+  box-shadow: 0 12px 36px rgba(28, 27, 26, 0.18);
+  display: grid;
+  gap: 10px;
+}
+.progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+.progress-bar {
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+#progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  border-radius: 3px;
+  transition: width 0.3s ease;
+}
+#progress-detail {
+  color: var(--ink-2);
+  min-height: 1.2em;
+}
+
 .loading[hidden] {
   display: none;
 }

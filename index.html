@@ -243,6 +243,18 @@
         </div>
       </section>
 
+      <div class="progress-wrap" id="progress" hidden>
+        <div class="progress-card" role="status" aria-live="polite">
+          <div class="progress-head">
+            <span id="progress-text">Working…</span>
+            <button class="icon-btn" id="progress-stop" title="Stop" aria-label="Stop">
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+          <div class="progress-bar"><div id="progress-fill"></div></div>
+          <small id="progress-detail"></small>
+        </div>
+      </div>
       <div class="loading" id="loading" hidden>
         <div class="spinner" aria-hidden="true"></div>
         <span id="loading-text">Opening…</span>
