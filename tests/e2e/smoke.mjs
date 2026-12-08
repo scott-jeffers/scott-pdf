@@ -64,8 +64,18 @@ await calcPage.fill('.ff[aria-label="Qty"]', "4");
 await calcPage.press('.ff[aria-label="Qty"]', "Tab");
 await calcPage.fill('.ff[aria-label="Unit Price"]', "2.5");
 await calcPage.press('.ff[aria-label="Unit Price"]', "Tab");
-await calcPage.waitForFunction(() => document.querySelector('.ff[aria-label="Total"]')?.value === "$10.00", null, { timeout: 15000 });
-check(true, "calculates form fields");
+const calcLogs = [];
+calcPage.on("console", (m) => calcLogs.push(`${m.type()}: ${m.text()}`));
+const calculated = await calcPage
+  .waitForFunction(() => document.querySelector('.ff[aria-label="Total"]')?.value === "$10.00", null, { timeout: 15000 })
+  .then(() => true)
+  .catch(() => false);
+if (!calculated) {
+  const values = await calcPage.$$eval(".ff", (els) => els.map((e) => `${e.getAttribute("aria-label")}=${e.value ?? ""}`));
+  console.log("Form values:", values.join(", "), "| undo:", await calcPage.getAttribute("#undo-btn", "title"));
+  console.log(calcLogs.slice(-10).join("\n"));
+}
+check(calculated, "calculates form fields");
 
 // A digitally signed PDF (two signatures, the second added as an update) is checked on open.
 const signedPage = await browser.newPage({ viewport: { width: 1360, height: 900 } });
