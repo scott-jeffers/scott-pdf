@@ -590,6 +590,10 @@ function thumbMenu(i: number): MenuEntry[] {
 installContextMenu(
   document.body,
   (target, x, y) => {
+    // Dialogs and menus: only text boxes get a menu (cut, copy, paste).
+    if (target.closest("dialog, .menu, .tool-menu, .context-menu")) return null;
+    const docTab = target.closest<HTMLElement>(".doc-tab");
+    if (docTab) return tabMenu(docTab.dataset.id ?? "");
     if (target.closest("#snap-btn")) return snapMenu();
     // A tool on the Markup bar (or in one of its menus): keep it in the Tool Chest.
     const toolEl = target.closest<HTMLElement>("#markup-bar .family-main[data-tool], .tool-menu .tool-btn[data-tool]");
@@ -2340,25 +2344,108 @@ function renderTabs(): void {
         await autosaveNow();
         await openStored(t.id);
       });
-      el.querySelector("button")!.addEventListener("click", async (e) => {
+      el.dataset.id = t.id;
+      el.querySelector("button")!.addEventListener("click", (e) => {
         e.stopPropagation();
-        const i = openTabs.indexOf(t);
-        if (t.id === state.id) {
-          await autosaveNow();
-          openTabs.splice(i, 1);
-          const next = openTabs[Math.min(i, openTabs.length - 1)];
-          if (next) await openStored(next.id);
-          else {
-            await engine.call("close", {});
-            viewer.clear();
-            showWelcome();
-          }
-        } else openTabs.splice(i, 1);
-        renderTabs();
+        void closeTabs([t.id]);
       });
+      el.querySelector("button")!.addEventListener("pointerdown", (e) => e.stopPropagation());
+      dragTab(el, bar);
       return el;
     }),
   );
+}
+
+/** Close tabs; if the one showing goes, show its neighbour (or the start screen). */
+async function closeTabs(ids: string[]): Promise<void> {
+  const closing = new Set(ids);
+  const curIndex = openTabs.findIndex((t) => t.id === state.id);
+  if (closing.has(state.id)) {
+    await autosaveNow();
+    const rest = openTabs.filter((t) => !closing.has(t.id));
+    // The nearest tab that stays, preferring the right.
+    const after = openTabs.slice(curIndex + 1).find((t) => !closing.has(t.id));
+    const before = openTabs.slice(0, curIndex).reverse().find((t) => !closing.has(t.id));
+    openTabs = rest;
+    const next = after ?? before;
+    if (next) await openStored(next.id);
+    else {
+      await engine.call("close", {});
+      viewer.clear();
+      showWelcome();
+    }
+  } else openTabs = openTabs.filter((t) => !closing.has(t.id));
+  renderTabs();
+}
+
+function tabMenu(id: string): MenuEntry[] | null {
+  const i = openTabs.findIndex((t) => t.id === id);
+  if (i < 0) return null;
+  const move = (to: number) => {
+    const [t] = openTabs.splice(i, 1);
+    openTabs.splice(to, 0, t);
+    renderTabs();
+  };
+  return [
+    ...(id !== state.id
+      ? [{ label: "Switch to this document", run: async () => { await autosaveNow(); await openStored(id); } }]
+      : [{ label: "Save", hint: "Ctrl+S", disabled: !state.info?.history.dirty, run: () => save() }]),
+    "-",
+    { label: "Move left", disabled: i === 0, run: () => move(i - 1) },
+    { label: "Move right", disabled: i === openTabs.length - 1, run: () => move(i + 1) },
+    "-",
+    { label: "Close", run: () => closeTabs([id]) },
+    { label: "Close other tabs", disabled: openTabs.length < 2, run: () => closeTabs(openTabs.filter((t) => t.id !== id).map((t) => t.id)) },
+    { label: "Close tabs to the right", disabled: i === openTabs.length - 1, run: () => closeTabs(openTabs.slice(i + 1).map((t) => t.id)) },
+  ];
+}
+
+/** Drag a tab sideways to reorder (mouse, pen or finger). */
+function dragTab(el: HTMLElement, bar: HTMLElement): void {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    let dragging = false;
+    const tabsEls = () => [...bar.querySelectorAll<HTMLElement>(".doc-tab")];
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (!dragging && Math.abs(dx) < 6) return;
+      if (!dragging) {
+        dragging = true;
+        el.setPointerCapture(ev.pointerId);
+        el.classList.add("dragging");
+      }
+      el.style.transform = `translateX(${dx}px)`;
+    };
+    const up = (ev: PointerEvent) => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      if (!dragging) return;
+      // Suppress the click that follows a drag.
+      el.addEventListener("click", (c) => c.stopImmediatePropagation(), { capture: true, once: true });
+      el.classList.remove("dragging");
+      el.style.transform = "";
+      const from = openTabs.findIndex((t) => t.id === el.dataset.id);
+      // Where the dragged tab's centre now falls among the others.
+      const r = el.getBoundingClientRect();
+      const centre = r.left + r.width / 2 + (ev.clientX - startX);
+      let to = 0;
+      for (const other of tabsEls()) {
+        if (other === el) continue;
+        const o = other.getBoundingClientRect();
+        if (centre > o.left + o.width / 2) to++;
+      }
+      if (from >= 0 && to !== from) {
+        const [t] = openTabs.splice(from, 1);
+        openTabs.splice(to, 0, t);
+      }
+      renderTabs();
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  });
 }
 
 window.addEventListener("pagehide", () => void autosaveNow());

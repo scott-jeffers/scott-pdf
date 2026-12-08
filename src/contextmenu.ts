@@ -56,7 +56,8 @@ export function showMenu(x: number, y: number, entries: MenuEntry[], label = "Ac
     menu.append(b);
     buttons.push(b);
   }
-  document.body.append(menu);
+  // Inside an open dialog the menu must be in the dialog too, or it sits under it.
+  (document.querySelector<HTMLDialogElement>("dialog[open]") ?? document.body).append(menu);
 
   // Keep the menu on screen.
   const r = menu.getBoundingClientRect();
@@ -131,12 +132,14 @@ export function installContextMenu(root: HTMLElement, build: (target: HTMLElemen
     return true;
   };
   root.addEventListener("contextmenu", (e) => {
-    if (e.shiftKey) return;
-    if (performance.now() - lastLongPress < 700) {
-      e.preventDefault();
-      return;
-    }
-    if (open(e.target as HTMLElement, e.clientX, e.clientY)) e.preventDefault();
+    // Right-click is always the app's own menu, never the browser's.
+    e.preventDefault();
+    if (performance.now() - lastLongPress < 700) return;
+    const target = e.target as HTMLElement;
+    if (open(target, e.clientX, e.clientY)) return;
+    // Typing boxes get cut, copy and paste.
+    const field = editableAt(target);
+    if (field) showMenu(e.clientX, e.clientY, editMenu(field), "Edit");
   });
 
   let press: { id: number; x: number; y: number; timer: number } | null = null;
@@ -166,4 +169,68 @@ export function installContextMenu(root: HTMLElement, build: (target: HTMLElemen
   });
   root.addEventListener("pointerup", cancel);
   root.addEventListener("pointercancel", cancel);
+}
+
+type Editable = HTMLInputElement | HTMLTextAreaElement;
+
+function editableAt(t: HTMLElement): Editable | null {
+  const el = t.closest<HTMLElement>("input, textarea");
+  if (el instanceof HTMLTextAreaElement) return el;
+  if (el instanceof HTMLInputElement && /^(text|search|email|url|tel|password|number|)$/.test(el.type)) return el;
+  return null;
+}
+
+/** Cut, copy, paste and select all for a text box (undoable with Ctrl+Z). */
+function editMenu(el: Editable): MenuEntry[] {
+  const start = el.selectionStart ?? 0;
+  const end = el.selectionEnd ?? 0;
+  const picked = el.value.slice(start, end);
+  const secret = el instanceof HTMLInputElement && el.type === "password";
+  const ro = el.readOnly || el.disabled;
+  const restore = () => {
+    el.focus();
+    el.setSelectionRange?.(start, end);
+  };
+  return [
+    {
+      label: "Cut",
+      hint: "Ctrl+X",
+      disabled: !picked || ro || secret,
+      run: async () => {
+        await navigator.clipboard.writeText(picked).catch(() => {});
+        restore();
+        document.execCommand("delete");
+      },
+    },
+    { label: "Copy", hint: "Ctrl+C", disabled: !picked || secret, run: () => navigator.clipboard.writeText(picked).catch(() => {}) },
+    {
+      label: "Paste",
+      hint: "Ctrl+V",
+      disabled: ro,
+      run: async () => {
+        let text: string | null = null;
+        try {
+          text = await navigator.clipboard.readText();
+        } catch {
+          text = null;
+        }
+        restore();
+        if (text === null) return;
+        if (!document.execCommand("insertText", false, text)) {
+          el.setRangeText(text, start, end, "end");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      },
+    },
+    "-",
+    {
+      label: "Select all",
+      hint: "Ctrl+A",
+      disabled: !el.value,
+      run: () => {
+        el.focus();
+        el.select();
+      },
+    },
+  ];
 }

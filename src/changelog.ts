@@ -40,6 +40,8 @@ export const RELEASES: Release[] = [
       "The snap button is now a red horseshoe magnet with silver tips when snapping is on, and grey when it's off, so it no longer looks like a Measure tool.",
       "A tidier Tools menu: tools are grouped into Pages, Add to pages, Drawings & takeoff, Review & compare, Text & conversion, Forms, Protect & sign and File, with a Find box at the top (type and press Enter).",
       "Fixed: the Unsaved badge could stay on after saving. It now counts only your own edits since the last save, and if an edit can't be rebuilt after saving, the app carries on from the saved file instead of losing anything.",
+      "Drag document tabs to reorder them. Right-click a tab to switch, save, move it, or close it, other tabs, or tabs to the right.",
+      "Right-click is always ScottPDF's own menu, never the browser's: text boxes get Cut, Copy, Paste and Select all.",
       "Visual search (Tools): box a symbol and find every copy on this page or the whole set, including turned copies. Matches become count markers (totalled in Takeoff, optionally under an item) or boxes to review.",
       "Spaces (Measure menu): outline a room, or right-click an area and Make a space. Measurements inside are totalled by room with By space in the Takeoff tab, and in a By space sheet in the Excel export.",
       "Legends (Comment menu): a key of the markups on a sheet, with a sample of each, counts and totals. It updates itself as you mark up.",

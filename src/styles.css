@@ -3368,3 +3368,14 @@ body.split-open.sidebar-collapsed .workspace { grid-template-columns: 0 1fr 1fr;
 }
 .menu-heading[hidden], .menu-item[hidden] { display: none; }
 .menu-empty { margin: 8px 10px; color: var(--ink-3); font-size: 13px; }
+
+/* Tabs can be dragged sideways to reorder */
+.doc-tab { touch-action: pan-y; }
+.doc-tab.dragging {
+  position: relative;
+  z-index: 5;
+  cursor: grabbing;
+  opacity: 0.92;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
+  transition: none;
+}
