@@ -7,12 +7,13 @@ import { imageSize } from "./sign";
 import { openForm, showField } from "./dialog";
 import { Snapper, snapMarker, type SnapKind } from "./snap";
 import type { Viewer } from "./viewer";
+import type { MeasureKind } from "./engine/measurefmt";
 
 export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig" | "field-button"
-  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "edit-text" | "add-text"
+  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "edit-text" | "add-text"
   | "callout" | "link" | "edit-image" | "field-date" | "field-list" | "snapshot";
 
 export interface Style {
@@ -55,7 +56,11 @@ export interface AnnotatorHost {
   /** Ask for a signature or initials image (PNG), or null if cancelled. */
   signature(kind: "signature" | "initials"): Promise<ArrayBuffer | null>;
   /** Finish a measurement drawn on a page. */
-  measure(page: number, kind: "distance" | "perimeter" | "area" | "count" | "calibrate", points: Pt[], style: Style): Promise<void>;
+  measure(page: number, kind: MeasureKind | "calibrate", points: Pt[], style: Style): Promise<void>;
+  /** A length typed while drawing, in points, or null if it doesn't read as one. */
+  parseLength(page: number, text: string): number | null;
+  /** A short message to the user. */
+  notify(text: string): void;
   /** Edit the existing line of text at a point, or add new page text there. */
   editText(page: number, x: number, y: number, mode: "edit" | "add", style: Style): void;
   /** Copy part of a page as a picture. */
@@ -66,7 +71,7 @@ export interface AnnotatorHost {
   pickImage(page: number, x: number, y: number): void;
   /** Live reading while drawing a measurement. */
   /** The calculated label; `full` gives what a finished measurement shows (areas add their perimeter). */
-  measureLabel(page: number, kind: "distance" | "perimeter" | "area", points: Pt[], full?: boolean): string;
+  measureLabel(page: number, kind: MeasureKind, points: Pt[], full?: boolean): string;
   author(): string;
   onChange(): void;
   onToolChange(tool: ToolId, style: Style): void;
@@ -75,7 +80,12 @@ export interface AnnotatorHost {
 }
 
 /** Tools that snap to the page's line work. */
-const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count"]);
+const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout"]);
+
+/** Tools drawn by clicking points one at a time. */
+const POLY_TOOLS = new Set<ToolId>(["polygon", "polyline", "cloud", "m-perimeter", "m-area", "m-volume", "m-cutout", "m-angle", "m-arc"]);
+/** Point-by-point tools that don't close into a shape. */
+const OPEN_POLY = new Set<ToolId>(["polyline", "m-perimeter", "m-angle", "m-arc"]);
 
 /** Markups that sit on text: drags pass through to select the text; a click selects them. */
 const MARKUP_TYPES = new Set(["Highlight", "Underline", "StrikeOut", "Squiggly"]);
@@ -129,6 +139,12 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "m-perimeter": s({ color: [0.1, 0.45, 0.9], width: 1.5 }),
     "m-area": s({ color: [0.1, 0.55, 0.3], width: 1.5 }),
     "m-count": s({ color: [0.9, 0.3, 0.1] }),
+    "m-angle": s({ color: [0.55, 0.2, 0.75], width: 1 }),
+    "m-radius": s({ color: [0.0, 0.5, 0.6], width: 1 }),
+    "m-diameter": s({ color: [0.0, 0.5, 0.6], width: 1 }),
+    "m-arc": s({ color: [0.85, 0.1, 0.1], width: 1 }),
+    "m-volume": s({ color: [0.55, 0.35, 0.1], width: 1.5 }),
+    "m-cutout": s({ color: [0.4, 0.4, 0.4], width: 1 }),
     "edit-text": s({}),
     "add-text": s({ color: [0, 0, 0], fontSize: 11 }),
     callout: s({ color: [0.86, 0.15, 0.15], fontSize: 12 }),
@@ -152,6 +168,10 @@ export class Annotator {
   private extra = new Set<string>();
   private gesture: Gesture | null = null;
   private poly: { page: number; pts: Pt[]; svg: SVGSVGElement } | null = null;
+  /** Where the pointer last was while drawing point by point (snapped). */
+  private polyCursor: Pt | null = null;
+  /** The box for typing the next side's length. */
+  private typed: HTMLInputElement | null = null;
   private lastPolyDown: { t: number; x: number; y: number } | null = null;
 
   readonly snapper: Snapper;
@@ -634,7 +654,7 @@ export class Annotator {
       void this.host.measure(hit.page, "count", [this.snapPt(hit.page, [hit.x, hit.y], e).pt], this.style);
       return;
     }
-    if (this.tool === "polygon" || this.tool === "polyline" || this.tool === "cloud" || this.tool === "m-perimeter" || this.tool === "m-area") {
+    if (POLY_TOOLS.has(this.tool)) {
       // A second press in the same spot finishes the shape (double-click).
       const last = this.lastPolyDown;
       this.lastPolyDown = { t: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -768,6 +788,18 @@ export class Annotator {
         g.svg.innerHTML =
           `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}" stroke-dasharray="${this.tool === "m-scale" ? "4 2" : ""}"/>` +
           (text ? `<text x="${ex + 6}" y="${ey - 6}" class="measure-readout" fill="${color}">${text}</text>` : "");
+        break;
+      }
+      case "m-radius":
+      case "m-diameter": {
+        const r = Math.hypot(ex - sx, ey - sy);
+        const kind = this.tool === "m-radius" ? "radius" : "diameter";
+        const text = this.host.measureLabel(g.page, kind, [g.start, [ex, ey]]);
+        const across = kind === "diameter" && r > 0 ? `<line x1="${2 * sx - ex}" y1="${2 * sy - ey}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}"/>` : `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}"/>`;
+        g.svg.innerHTML =
+          `<circle cx="${sx}" cy="${sy}" r="${r}" fill="none" stroke="${color}" stroke-width="${w}" stroke-dasharray="4 3"/>` + across +
+          `<circle cx="${sx}" cy="${sy}" r="2" fill="${color}"/>` +
+          `<text x="${ex + 6}" y="${ey - 6}" class="measure-readout" fill="${color}">${text}</text>`;
         break;
       }
       case "line":
@@ -936,6 +968,10 @@ export class Annotator {
         if (moved && box.width > 4 && box.height > 4) this.host.addLink(g.page, box);
         this.setTool("select");
         break;
+      case "m-radius":
+      case "m-diameter":
+        if (moved) await this.host.measure(g.page, this.tool === "m-radius" ? "radius" : "diameter", [g.start, [ex, ey]], st);
+        break;
       case "m-distance":
       case "m-scale":
         if (moved) await this.host.measure(g.page, this.tool === "m-scale" ? "calibrate" : "distance", [g.start, [ex, ey]], st);
@@ -1050,6 +1086,7 @@ export class Annotator {
         const p = this.viewer.pointOnPage(page, e.clientX, e.clientY);
         const pts = this.poly.pts;
         const s = this.snapPt(page, [p.x, p.y], e, pts[pts.length - 1], pts.slice(0, 1));
+        this.polyCursor = s.pt;
         this.drawPoly(s.pt);
         this.poly.svg.insertAdjacentHTML("beforeend", this.marker(s.pt, s.kind));
       };
@@ -1059,22 +1096,27 @@ export class Annotator {
     if (last && Math.hypot(last[0] - pt[0], last[1] - pt[1]) < 1) return;
     this.poly.pts.push(pt);
     this.drawPoly(pt);
+    // Angles and arcs take exactly three points.
+    if ((this.tool === "m-angle" || this.tool === "m-arc") && this.poly.pts.length === 3) this.finishPoly(true);
   }
 
   private drawPoly(cursor: Pt): void {
     if (!this.poly) return;
     const st = this.style;
     const pts = [...this.poly.pts, cursor];
-    const closed = this.tool !== "polyline" && this.tool !== "m-perimeter";
-    const reading =
-      this.tool === "m-area" && pts.length > 2
-        ? this.host.measureLabel(this.poly.page, "area", pts)
-        : this.tool === "m-perimeter" && pts.length > 1
-          ? this.host.measureLabel(this.poly.page, "perimeter", pts)
-          : "";
+    const closed = !OPEN_POLY.has(this.tool);
+    const page = this.poly.page;
+    let reading = "";
+    if ((this.tool === "m-area" || this.tool === "m-volume") && pts.length > 2) reading = this.host.measureLabel(page, "area", pts);
+    else if (this.tool === "m-perimeter" && pts.length > 1) reading = this.host.measureLabel(page, "perimeter", pts);
+    else if (this.tool === "m-angle" && pts.length === 3) reading = this.host.measureLabel(page, "angle", pts);
+    else if (this.tool === "m-arc" && pts.length === 3) reading = this.host.measureLabel(page, "arc", arcPoints(pts[0], pts[1], pts[2]));
+    else if ((this.tool === "m-angle" || this.tool === "m-arc") && pts.length === 2) reading = this.tool === "m-arc" ? "Click a point on the arc" : "Click the corner";
+    else if (pts.length > 1 && this.tool.startsWith("m-") && this.tool !== "m-cutout") reading = this.host.measureLabel(page, "distance", pts.slice(-2));
+    const shape = this.tool === "m-arc" && pts.length === 3 ? arcPoints(pts[0], pts[1], pts[2]) : pts;
     this.poly.svg.innerHTML =
-      (reading ? `<text x="${cursor[0] + 8}" y="${cursor[1] - 8}" class="measure-readout" fill="${css(st.color)}">${reading}</text>` : "") +
-      `<polyline points="${pts.map((p) => p.join(",")).join(" ")}${closed && pts.length > 2 ? " " + pts[0].join(",") : ""}" fill="none" stroke="${css(st.color)}" stroke-width="${Math.max(st.width, 0.75)}" stroke-dasharray="${this.tool === "cloud" ? "3 2" : ""}"/>` +
+      (reading ? `<text x="${cursor[0] + 8}" y="${cursor[1] - 8}" class="measure-readout" fill="${css(st.color)}">${esc(reading)}</text>` : "") +
+      `<polyline points="${shape.map((p) => p.join(",")).join(" ")}${closed && pts.length > 2 ? " " + pts[0].join(",") : ""}" fill="none" stroke="${css(st.color)}" stroke-width="${Math.max(st.width, 0.75)}" stroke-dasharray="${this.tool === "cloud" || this.tool === "m-cutout" ? "3 2" : ""}"/>` +
       this.poly.pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${css(st.color)}"/>`).join("");
   }
 
@@ -1084,11 +1126,23 @@ export class Annotator {
     this.poly = null;
     poly.svg.remove();
     const st = this.style;
-    const closed = this.tool !== "polyline" && this.tool !== "m-perimeter";
-    if (!commit || poly.pts.length < (closed ? 3 : 2)) return;
-    if (this.tool === "m-perimeter" || this.tool === "m-area") {
-      void this.host.measure(poly.page, this.tool === "m-area" ? "area" : "perimeter", poly.pts, st);
-      return;
+    this.closeTyped();
+    const closed = !OPEN_POLY.has(this.tool);
+    const need = this.tool === "m-angle" || this.tool === "m-arc" ? 3 : closed ? 3 : 2;
+    if (!commit || poly.pts.length < need) return;
+    switch (this.tool) {
+      case "m-perimeter":
+      case "m-area":
+      case "m-volume":
+      case "m-angle":
+        void this.host.measure(poly.page, this.tool.slice(2) as MeasureKind, poly.pts, st);
+        return;
+      case "m-arc":
+        void this.host.measure(poly.page, "arc", arcPoints(poly.pts[0], poly.pts[1], poly.pts[2]), st);
+        return;
+      case "m-cutout":
+        void this.cutout(poly.page, poly.pts);
+        return;
     }
     void this.create(poly.page, {
       type: closed ? "Polygon" : "PolyLine",
@@ -1099,6 +1153,77 @@ export class Annotator {
       opacity: st.opacity,
       cloudy: this.tool === "cloud",
     });
+  }
+
+  /** Cut a hole out of the area measurement the outline sits in. */
+  private async cutout(page: number, pts: Pt[]): Promise<void> {
+    const c: Pt = [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+    const target = (this.annots.get(page) ?? [])
+      .filter((a) => a.measure && (a.measure.kind === "area" || a.measure.kind === "volume") && a.vertices && a.editable && inside(c, a.vertices))
+      .pop();
+    if (!target) {
+      this.host.notify("Draw the cutout inside an area or volume measurement.");
+      return;
+    }
+    if (await this.host.edit({ op: "measure-cutout", page, id: target.id, points: pts })) await this.reload([page]);
+  }
+
+  // ---- Typed lengths ----------------------------------------------------------
+
+  /** Type an exact length for the next side: it's laid along the line to the pointer. */
+  private openTyped(first: string): void {
+    const poly = this.poly;
+    if (!poly) return;
+    const layer = this.viewer.pageLayer(poly.page);
+    if (!layer) return;
+    this.closeTyped();
+    const last = poly.pts[poly.pts.length - 1];
+    const at = this.polyCursor ?? [last[0] + 40, last[1]];
+    const input = document.createElement("input");
+    input.className = "typed-length";
+    input.value = first;
+    input.setAttribute("aria-label", "Length of the next side");
+    input.placeholder = "length";
+    input.style.left = `${at[0] + 10}px`;
+    input.style.top = `${at[1] + 10}px`;
+    layer.append(input);
+    this.typed = input;
+    input.focus();
+    input.setSelectionRange(first.length, first.length);
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeTyped();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const p = this.poly;
+        const len = p ? this.host.parseLength(p.page, input.value) : null;
+        if (!p || len === null) {
+          input.classList.add("bad");
+          return;
+        }
+        const from = p.pts[p.pts.length - 1];
+        const to = this.polyCursor ?? [from[0] + 1, from[1]];
+        let dx = to[0] - from[0];
+        let dy = to[1] - from[1];
+        const d = Math.hypot(dx, dy);
+        if (d < 0.01) [dx, dy] = [1, 0];
+        else [dx, dy] = [dx / d, dy / d];
+        this.closeTyped();
+        const pt: Pt = [from[0] + dx * len, from[1] + dy * len];
+        this.polyCursor = pt;
+        this.addPolyPoint(p.page, pt);
+      }
+    });
+    input.addEventListener("input", () => input.classList.remove("bad"));
+    input.addEventListener("blur", () => setTimeout(() => this.typed === input && this.closeTyped(), 150));
+  }
+
+  private closeTyped(): void {
+    const t = this.typed;
+    this.typed = null;
+    t?.remove();
   }
 
   private onDoubleClick(e: MouseEvent): void {
@@ -1118,7 +1243,11 @@ export class Annotator {
     if (document.querySelector("dialog[open], .context-menu")) return;
     const t = e.target as HTMLElement;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
-    if (this.poly && e.key === "Enter") {
+    if (this.poly && this.poly.pts.length > 0 && /^[0-9.]$/.test(e.key) && this.tool !== "m-angle" && this.tool !== "m-cutout") {
+      e.preventDefault();
+      e.stopPropagation();
+      this.openTyped(e.key);
+    } else if (this.poly && e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
       this.finishPoly(true);
@@ -1170,6 +1299,43 @@ export function typeName(type: string): string {
     Ink: "Drawing", Stamp: "Stamp", Caret: "Insert text", FileAttachment: "Attachment", Redact: "Redaction",
   };
   return names[type] ?? type;
+}
+
+function esc(t: string): string {
+  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** Is a point inside a polygon (even-odd)? */
+function inside(p: Pt, poly: Pt[]): boolean {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+
+/** The circular arc from a through b to c, as points along it. */
+export function arcPoints(a: Pt, b: Pt, c: Pt, steps = 32): Pt[] {
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+  if (Math.abs(d) < 1e-6) return [a, c];
+  const sq = (p: Pt) => p[0] * p[0] + p[1] * p[1];
+  const ux = (sq(a) * (b[1] - c[1]) + sq(b) * (c[1] - a[1]) + sq(c) * (a[1] - b[1])) / d;
+  const uy = (sq(a) * (c[0] - b[0]) + sq(b) * (a[0] - c[0]) + sq(c) * (b[0] - a[0])) / d;
+  const r = Math.hypot(a[0] - ux, a[1] - uy);
+  const ang = (p: Pt) => Math.atan2(p[1] - uy, p[0] - ux);
+  const a0 = ang(a);
+  const norm = (t: number) => ((t % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  let sweep = norm(ang(c) - a0);
+  // Go the way that passes through b.
+  if (norm(ang(b) - a0) > sweep) sweep -= 2 * Math.PI;
+  const out: Pt[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = a0 + (sweep * i) / steps;
+    out.push([ux + r * Math.cos(t), uy + r * Math.sin(t)]);
+  }
+  return out;
 }
 
 export function css(c: RGB): string {

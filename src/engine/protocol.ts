@@ -121,7 +121,7 @@ export interface AnnotData {
   /** Can be turned (lines, shapes, drawings, stamps, text boxes). */
   rotatable?: boolean;
   /** A measurement: its kind and label template ({value} = the calculated value). */
-  measure?: { kind: string; template: string; value: number; unit: string };
+  measure?: { kind: string; template: string; value: number; unit: string; depth?: number; slope?: number; slopeText?: string; cutouts?: number };
   quads?: number[][];
   vertices?: Pt[];
   ink?: Pt[][];
@@ -341,7 +341,11 @@ export type EditOp =
   | { op: "set-scale"; pages: number[]; scale: PageScale | null }
   /** A measurement's label: {value} stands for the calculated value. */
   | { op: "measure-label"; page: number; id: number; template: string }
-  | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "count"; points: Pt[]; label: string; color: RGB; width: number; author?: string; value?: number; unit?: string };
+  | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "volume" | "count" | "angle" | "radius" | "diameter" | "arc"; points: Pt[]; label: string; color: RGB; width: number; author?: string; value?: number; unit?: string; depth?: number; slope?: number; slopeText?: string }
+  /** Depth (area → volume) and slope of a measurement; null removes. */
+  | { op: "measure-props"; page: number; id: number; depth: number | null; slope: number | null; slopeText: string | null }
+  /** Cut a hole out of an area measurement. */
+  | { op: "measure-cutout"; page: number; id: number; points: Pt[] }
 
 /** A line of existing text, with the style needed to rewrite it. */
 export interface TextRun {

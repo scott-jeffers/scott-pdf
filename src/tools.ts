@@ -722,9 +722,9 @@ export const TOOLS: Tool[] = [
         g.count++;
         groups.set(key, g);
       }
-      const names: Record<string, string> = { distance: "Lengths", perimeter: "Perimeters", area: "Areas", count: "Counts" };
+      const names: Record<string, string> = { distance: "Lengths", perimeter: "Perimeters", area: "Areas", count: "Counts", angle: "Angles", radius: "Radii", diameter: "Diameters", arc: "Arcs", volume: "Volumes" };
       const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-      const lines = [...groups.values()].map((g) => `${names[g.kind] ?? g.kind}: ${g.count} measured, total ${fmt(g.total)} ${g.unit}`);
+      const lines = [...groups.values()].map((g) => `${names[g.kind] ?? g.kind}: ${g.count} measured, ${g.kind === "angle" ? `average ${fmt(g.total / g.count)}` : `total ${fmt(g.total)}`}${g.unit === "°" ? "" : " "}${g.unit}`);
       const v = await openForm({ title: "Measurement totals", description: lines.join("\n"), fields: [], submitLabel: "Download CSV" });
       if (!v) return;
       const rows = [["Page", "Type", "Value", "Unit", "Label"], ...items.map((m) => [String(m.page + 1), m.kind, String(Math.round(m.value * 1000) / 1000), m.unit, m.label]), [], ...[...groups.values()].map((g) => ["Total", g.kind, String(Math.round(g.total * 1000) / 1000), g.unit, `${g.count} items`])];

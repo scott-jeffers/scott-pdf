@@ -16,7 +16,7 @@ import { engineImage, formatRanges, parseRanges } from "./util";
 import { groupTools } from "./toolgroups";
 import type { SnapSettings } from "./snap";
 import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme";
-import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength, measureText } from "./measure";
+import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength, measureText, measureOf, parseLength, parseSlope, type MeasureKind, type MeasureExtras } from "./measure";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
 import { Organizer } from "./organizer";
@@ -93,8 +93,11 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     const scale = state.info?.scales[page] ?? DEFAULT_SCALE;
     if (full) return measureText(kind, pts, scale);
     if (kind === "area") return `${formatArea(polyArea(pts), scale)}`;
-    return formatLength(polyLength(pts), scale);
+    if (kind === "distance" || kind === "perimeter") return formatLength(polyLength(pts), scale);
+    return measureOf(kind as MeasureKind, pts, scale).text;
   },
+  notify: (text) => toast(text),
+  parseLength: (page, text) => parseLength(text, state.info?.scales[page] ?? DEFAULT_SCALE),
   async measure(page, kind, pts, style) {
     if (!state.info) return;
     if (kind === "calibrate") {
@@ -103,19 +106,23 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
       return;
     }
     const scale = state.info.scales[page] ?? DEFAULT_SCALE;
-    if (!state.info.scales[page] && !scaleHintShown) {
+    if (!state.info.scales[page] && !scaleHintShown && kind !== "angle") {
       scaleHintShown = true;
       toast("No scale set for this page, so measuring at full size. Set one with the Scale tool.");
     }
-    let label: string;
+    let extras: MeasureExtras = {};
+    if (kind === "volume") {
+      const props = await measurePropsDialog(page, { kind, depth: undefined }, true);
+      if (!props) return;
+      extras = { depth: props.depth ?? undefined, slope: props.slope ?? undefined, slopeText: props.slopeText ?? undefined };
+    }
+    const m = measureOf(kind, pts, scale, extras);
+    let label = m.text;
     if (kind === "count") {
       countIndex++;
       label = `Count ${countIndex}`;
-    } else label = measureText(kind, pts, scale);
-    const upp = scale.unitsPerPoint;
-    const value = kind === "count" ? 1 : kind === "area" ? polyArea(pts) * upp * upp : polyLength(pts) * upp;
-    const unit = kind === "count" ? "items" : kind === "area" ? `sq ${scale.unit}` : scale.unit;
-    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value, unit });
+    }
+    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras });
   },
   author: authorName,
   onChange: () => comments.refresh(),
@@ -273,6 +280,9 @@ function annotMenu(a: AnnotData): MenuEntry[] {
   const copyable = (a.contents ?? "").trim();
   return [
     { label: annotator.labelOf(a) || (a.measure && a.measure.kind !== "count") ? "Edit label" : isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
+    ...(a.measure && ["area", "volume", "distance", "perimeter", "arc"].includes(a.measure.kind)
+      ? [{ label: "Measurement properties…", disabled: !a.editable, run: () => editMeasureProps(a) }]
+      : []),
     { label: "Copy text", disabled: !copyable, run: () => copyText(copyable) },
     { label: "Duplicate", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
     ...(a.rotatable ? (["-", ...rotateEntries([{ page: a.page, id: a.id }], a.editable)] as MenuEntry[]) : []),
@@ -715,9 +725,15 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "field-list": "Drag a box for the list",
   "m-scale": "Draw along a dimension you know the length of",
   "m-distance": "Drag to measure a distance",
-  "m-perimeter": "Click each point · double-click or Enter to finish",
-  "m-area": "Click around the area · double-click or Enter to finish",
+  "m-perimeter": "Click each point · type a number for an exact length · double-click or Enter to finish",
+  "m-area": "Click around the area · type a number for an exact length · double-click or Enter to finish",
   "m-count": "Click each item to count it",
+  "m-angle": "Click an end, the corner, then the other end",
+  "m-radius": "Drag from the centre to the edge",
+  "m-diameter": "Drag from the centre to the edge",
+  "m-arc": "Click the start, a point on the arc, then the end",
+  "m-volume": "Click around the area · double-click or Enter, then give the depth",
+  "m-cutout": "Click around a hole inside an area measurement · double-click or Enter to cut it out",
   "edit-text": "Click a line of text to change it · Enter to save · Esc to cancel",
   "add-text": "Click where the new text goes · it becomes part of the page, not a comment",
   highlight: "Drag across text · drag a box on scans",
@@ -2649,4 +2665,47 @@ async function pickImage(page: number, x: number, y: number): Promise<void> {
     });
     input.click();
   });
+}
+
+// ---- Measurement properties (depth, slope) ------------------------------------
+
+/** Ask for a measurement's depth (areas → volume) and slope. Lengths come back in the page's units. */
+async function measurePropsDialog(
+  page: number,
+  m: { kind: string; depth?: number; slopeText?: string },
+  creating = false,
+): Promise<{ depth: number | null; slope: number | null; slopeText: string | null } | null> {
+  const scale = state.info?.scales[page] ?? DEFAULT_SCALE;
+  const areaLike = m.kind === "area" || m.kind === "volume";
+  const depthNow = m.depth ? formatLength(m.depth / scale.unitsPerPoint, scale) : "";
+  const v = await openForm({
+    title: creating ? "Volume" : "Measurement properties",
+    description: creating ? "How deep is this area? The volume is the area times the depth." : undefined,
+    fields: [
+      ...(areaLike
+        ? [{ kind: "text" as const, key: "depth", label: "Depth", value: depthNow, placeholder: scale.unit === "ft" ? `e.g. 4" or 0' 6"` : `e.g. 0.15 ${scale.unit}`, hint: areaLike && !creating ? "Leave empty for a flat area." : undefined, required: creating }]
+        : []),
+      { kind: "text", key: "slope", label: "Slope", value: m.slopeText ?? "", placeholder: "e.g. 6:12, 8% or 30°", hint: "The true length or area of a sloped surface drawn in plan. Leave empty for flat." },
+    ],
+    submitLabel: creating ? "Measure" : "Save",
+    validate: (vals) => {
+      const d = String(vals.depth ?? "").trim();
+      if (d && parseLength(d, scale) === null) return "Type the depth as a length, like 6\" or 0.5.";
+      const sl = String(vals.slope ?? "").trim();
+      if (sl && !parseSlope(sl)) return "Type the slope as rise:run (6:12), a percentage (8%) or an angle (30°).";
+      return null;
+    },
+  });
+  if (!v) return null;
+  const d = String(v.depth ?? "").trim();
+  const depthPts = d ? parseLength(d, scale) : null;
+  const sl = parseSlope(String(v.slope ?? ""));
+  return { depth: depthPts !== null ? depthPts * scale.unitsPerPoint : null, slope: sl && sl.factor > 1 ? sl.factor : null, slopeText: sl && sl.factor > 1 ? sl.text : null };
+}
+
+async function editMeasureProps(a: AnnotData): Promise<void> {
+  if (!a.measure) return;
+  const props = await measurePropsDialog(a.page, a.measure);
+  if (!props) return;
+  if (await edit({ op: "measure-props", page: a.page, id: a.id, ...props })) await annotator.reload([a.page]);
 }

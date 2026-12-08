@@ -151,6 +151,84 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
   a.setModificationDate(now());
   a.update();
   if (turned) applyStampTurn(page, a);
+  else finishAppearance(doc, page, a);
+}
+
+/** After MuPDF redraws a markup: put back what it doesn't know about (cutouts, turned stamps). */
+export function finishAppearance(doc: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
+  if (stampTurn(a)) applyStampTurn(page, a);
+  else if (a.getObject().get("SPDFCutouts").isArray()) applyCutouts(doc, page, a);
+}
+
+/** Holes cut out of an area measurement, in page (fitz) space. */
+export function cutoutsOf(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): Pt[][] {
+  const arr = a.getObject().get("SPDFCutouts");
+  if (!arr.isArray()) return [];
+  const t = page.getTransform();
+  const out: Pt[][] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const h = arr.get(i);
+    const pts: Pt[] = [];
+    for (let k = 0; k + 1 < h.length; k += 2) {
+      const x = h.get(k).asNumber();
+      const y = h.get(k + 1).asNumber();
+      pts.push([t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]]);
+    }
+    out.push(pts);
+  }
+  return out;
+}
+
+/** Store holes (page space) on an area, kept in PDF space so they survive page changes. */
+export function setCutouts(doc: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnnotation, holes: Pt[][]): void {
+  const inv = mupdf.Matrix.invert(page.getTransform());
+  const arr = doc.newArray();
+  for (const h of holes) {
+    const ha = doc.newArray();
+    for (const [x, y] of h) {
+      ha.push(inv[0] * x + inv[2] * y + inv[4]);
+      ha.push(inv[1] * x + inv[3] * y + inv[5]);
+    }
+    arr.push(ha);
+  }
+  if (holes.length) a.getObject().put("SPDFCutouts", arr);
+  else a.getObject().delete("SPDFCutouts");
+}
+
+/** Draw an area with its holes truly empty: one path, filled even-odd. */
+function applyCutouts(d: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
+  const o = a.getObject();
+  const holes = cutoutsOf(page, a);
+  if (!holes.length || !a.hasVertices()) return;
+  const inv = mupdf.Matrix.invert(page.getTransform());
+  const pdf = ([x, y]: Pt): Pt => [inv[0] * x + inv[2] * y + inv[4], inv[1] * x + inv[3] * y + inv[5]];
+  const f = (n: number) => String(Math.round(n * 1000) / 1000);
+  const ring = (pts: Pt[]) => pts.map((p, i) => `${pdf(p).map(f).join(" ")} ${i ? "l" : "m"}`).join(" ") + " h";
+  const c = a.getColor() as number[];
+  const ic = (safe(() => a.getInteriorColor(), []) as number[]) ?? [];
+  const w = safe(() => a.getBorderWidth(), 1);
+  const op = a.getOpacity();
+  const rgb = (v: number[]) => (v.length >= 3 ? v.slice(0, 3).map(f).join(" ") : "0 0 0");
+  const body = `q /SGS gs ${rgb(ic.length ? ic : c)} rg ${rgb(c)} RG ${f(w)} w ${ring(a.getVertices() as Pt[])} ${holes.map(ring).join(" ")} ${ic.length ? "B*" : "S"} Q`;
+  const r = o.get("Rect");
+  const rect = [0, 1, 2, 3].map((i) => r.get(i).asNumber());
+  const gs = d.newDictionary();
+  gs.put("Type", d.newName("ExtGState"));
+  gs.put("ca", op);
+  gs.put("CA", op);
+  const res = d.newDictionary();
+  const ext = d.newDictionary();
+  ext.put("SGS", gs);
+  res.put("ExtGState", ext);
+  const dict = d.newDictionary();
+  dict.put("Type", d.newName("XObject"));
+  dict.put("Subtype", d.newName("Form"));
+  dict.put("BBox", rect);
+  dict.put("Resources", res);
+  const stream = d.addStream(body, dict);
+  const ap = d.newDictionary();
+  ap.put("N", stream);
+  o.put("AP", ap);
 }
 
 export function addAnnot(doc: mupdf.PDFDocument, index: number, spec: AnnotSpec): number {
@@ -175,7 +253,7 @@ export function updateAnnot(doc: mupdf.PDFDocument, index: number, id: number, s
   const page = doc.loadPage(index);
   const a = findAnnot(page, id);
   if (move && (move.dx || move.dy)) {
-    moveAnnot(a, move.dx, move.dy);
+    moveAnnot(a, move.dx, move.dy, { doc, page });
     // Measurement labels and other attached text move along.
     for (const other of page.getAnnotations()) {
       const irt = other.getObject().get("IRT");
@@ -242,11 +320,25 @@ function measureInfo(a: mupdf.PDFAnnotation): { measure?: AnnotData["measure"] }
   const m = o.get("SPDFMeasure");
   if (!m.isArray() || m.length < 3) return {};
   const t = o.get("SPDFLabel");
-  return { measure: { kind: m.get(2).asString(), template: t.isString() ? t.asString() : "{value}", value: m.get(0).asNumber(), unit: m.get(1).asString() } };
+  const num = (k: string) => (o.get(k).isNumber() ? o.get(k).asNumber() : undefined);
+  const cut = o.get("SPDFCutouts");
+  return {
+    measure: {
+      kind: m.get(2).asString(),
+      template: t.isString() ? t.asString() : "{value}",
+      value: m.get(0).asNumber(),
+      unit: m.get(1).asString(),
+      depth: num("SPDFDepth"),
+      slope: num("SPDFSlope"),
+      slopeText: o.get("SPDFSlopeText").isString() ? o.get("SPDFSlopeText").asString() : undefined,
+      cutouts: cut.isArray() ? cut.length : undefined,
+    },
+  };
 }
 
 export function canRotate(a: mupdf.PDFAnnotation): boolean {
   const t = a.getType();
+  if (a.getObject().get("SPDFCutouts").isArray()) return false;
   if (t === "FreeText") return safe(() => a.getIntent(), "") !== "FreeTextCallout";
   return ["Line", "PolyLine", "Polygon", "Ink", "Square", "Circle", "Stamp"].includes(t);
 }
@@ -382,8 +474,9 @@ export function rotateAnnots(doc: mupdf.PDFDocument, items: { page: number; id: 
   return skipped;
 }
 
-function moveAnnot(a: mupdf.PDFAnnotation, dx: number, dy: number): void {
+function moveAnnot(a: mupdf.PDFAnnotation, dx: number, dy: number, place?: { doc: mupdf.PDFDocument; page: mupdf.PDFPage }): void {
   const shift = ([x, y]: Pt): Pt => [x + dx, y + dy];
+  if (place && a.getObject().get("SPDFCutouts").isArray()) setCutouts(place.doc, place.page, a, cutoutsOf(place.page, a).map((h) => h.map(shift)));
   if (a.hasQuadPoints()) a.setQuadPoints(a.getQuadPoints().map((q) => q.map((v, i) => v + (i % 2 ? dy : dx)) as mupdf.Quad));
   if (a.hasVertices()) a.setVertices(a.getVertices().map(shift));
   if (a.hasInkList()) a.setInkList(a.getInkList().map((s) => s.map(shift)));

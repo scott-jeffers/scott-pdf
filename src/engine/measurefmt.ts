@@ -64,3 +64,116 @@ export function measureValue(kind: string, pts: Pt[], scale: PageScale): number 
 }
 
 export const unitOf = (kind: string, scale: PageScale) => (kind === "area" ? (scale.unit === "ft" ? "sq ft" : scale.unit === "in" ? "sq in" : `sq ${scale.unit}`) : scale.unit);
+
+// ---- Every kind of measurement ------------------------------------------------------
+
+export type MeasureKind = "distance" | "perimeter" | "area" | "volume" | "count" | "angle" | "radius" | "diameter" | "arc";
+
+export interface MeasureExtras {
+  /** Depth in the scale's units (makes an area a volume). */
+  depth?: number;
+  /** Slope factor ≥ 1 (lengths and areas along a pitched surface), and how it was written ("6:12"). */
+  slope?: number;
+  slopeText?: string;
+  /** Holes cut out of an area, in the same space as the points. */
+  holes?: Pt[][];
+}
+
+/** Length units in feet, for converting depths and typed lengths. */
+export const UNIT_FEET: Record<string, number> = { in: 1 / 12, ft: 1, yd: 3, mi: 5280, mm: 1 / 304.8, cm: 1 / 30.48, m: 1 / 0.3048, km: 1000 / 0.3048 };
+
+function volumeText(cubic: number, unit: string): string {
+  const n = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: v < 100 ? 2 : 1 });
+  // Imperial volumes read best in cubic yards (concrete, earthwork) with cubic feet alongside.
+  if (unit === "ft") return `${n(cubic / 27)} cu yd (${n(cubic)} cu ft)`;
+  if (unit === "in") return `${n(cubic)} cu in`;
+  if (unit === "yd") return `${n(cubic)} cu yd`;
+  return `${n(cubic)} ${unit}³`;
+}
+
+function angleAt(a: Pt, v: Pt, c: Pt): number {
+  const a1 = Math.atan2(a[1] - v[1], a[0] - v[0]);
+  const a2 = Math.atan2(c[1] - v[1], c[0] - v[0]);
+  let d = Math.abs(((a2 - a1) * 180) / Math.PI) % 360;
+  if (d > 180) d = 360 - d;
+  return d;
+}
+
+/** Value, unit and label for a measurement's shape on a page with this scale. */
+export function measureOf(kind: MeasureKind, pts: Pt[], scale: PageScale, x: MeasureExtras = {}): { value: number; unit: string; text: string } {
+  const slope = x.slope && x.slope > 1 ? x.slope : 1;
+  const slopeNote = slope > 1 ? ` @ ${x.slopeText ?? `×${slope.toFixed(3)}`}` : "";
+  const u = scale.unitsPerPoint;
+  switch (kind) {
+    case "count":
+      return { value: 1, unit: "items", text: "" };
+    case "angle": {
+      const deg = pts.length >= 3 ? angleAt(pts[0], pts[1], pts[2]) : 0;
+      return { value: deg, unit: "°", text: `${deg.toFixed(1)}°` };
+    }
+    case "radius":
+    case "diameter": {
+      const r = pts.length >= 2 ? Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) : 0;
+      const len = kind === "radius" ? r : r * 2;
+      return { value: len * u, unit: scale.unit, text: `${kind === "radius" ? "R" : "Ø"} ${formatLength(len, scale)}` };
+    }
+    case "area":
+    case "volume": {
+      const net = Math.max(0, area(pts) - (x.holes ?? []).reduce((s, h) => s + area(h), 0)) * slope;
+      const perim = `perimeter ${formatLength(length(pts, true) * slope, scale)}`;
+      if (kind === "volume" && x.depth) {
+        const cubic = net * u * u * x.depth;
+        const depthText = formatLength(x.depth / u, scale);
+        return { value: scale.unit === "ft" ? cubic / 27 : cubic, unit: scale.unit === "ft" ? "cu yd" : `cu ${scale.unit}`, text: `${volumeText(cubic, scale.unit)} · ${formatArea(net, scale)} × ${depthText}${slopeNote}` };
+      }
+      return { value: net * u * u, unit: unitOf("area", scale), text: `${formatArea(net, scale)} (${perim})${slopeNote}` };
+    }
+    default: {
+      // distance, perimeter, arc
+      const len = length(pts) * slope;
+      return { value: len * u, unit: scale.unit, text: `${formatLength(len, scale)}${slopeNote}` };
+    }
+  }
+}
+
+/**
+ * A length typed while drawing, in points on the page: "25", "25'", "25' 6\"", "6\"",
+ * "3.5 m", "1200 mm". Plain numbers use the page's units.
+ */
+export function parseLength(text: string, scale: PageScale): number | null {
+  const t = text.trim().toLowerCase().replace(/[’′]/g, "'").replace(/[”″]/g, '"');
+  if (!t) return null;
+  const ftIn = t.match(/^(-?\d+(?:\.\d+)?)\s*'\s*(?:-?\s*(\d+(?:\.\d+)?)(?:\s+(\d+)\/(\d+))?\s*"?)?$/);
+  let feet: number | null = null;
+  if (ftIn) feet = Number(ftIn[1]) + (ftIn[2] ? Number(ftIn[2]) / 12 : 0) + (ftIn[3] ? Number(ftIn[3]) / Number(ftIn[4]) / 12 : 0);
+  else {
+    const inch = t.match(/^(\d+(?:\.\d+)?)(?:\s+(\d+)\/(\d+))?\s*(?:"|in)$/);
+    if (inch) feet = (Number(inch[1]) + (inch[2] ? Number(inch[2]) / Number(inch[3]) : 0)) / 12;
+    else {
+      const m = t.match(/^(\d+(?:\.\d+)?)\s*(ft|yd|mi|mm|cm|m|km)?$/);
+      if (!m) return null;
+      feet = Number(m[1]) * UNIT_FEET[m[2] ?? scale.unit];
+    }
+  }
+  if (feet === null || !isFinite(feet) || feet <= 0) return null;
+  const inUnits = feet / UNIT_FEET[scale.unit];
+  return inUnits / scale.unitsPerPoint;
+}
+
+/**
+ * A slope typed as rise:run ("6:12"), a percentage ("8%") or an angle ("30°").
+ * Returns the factor a flat (plan) length is multiplied by to get the true length.
+ */
+export function parseSlope(text: string): { factor: number; text: string } | null {
+  const t = text.trim().replace(/\s+/g, "");
+  if (!t) return null;
+  let ratio: number | null = null;
+  const rr = t.match(/^(\d+(?:\.\d+)?)[:/](\d+(?:\.\d+)?)$/);
+  const pc = t.match(/^(\d+(?:\.\d+)?)%$/);
+  const dg = t.match(/^(\d+(?:\.\d+)?)(?:°|deg|d)$/i);
+  if (rr && Number(rr[2]) > 0) ratio = Number(rr[1]) / Number(rr[2]);
+  else if (pc) ratio = Number(pc[1]) / 100;
+  else if (dg && Number(dg[1]) < 89) ratio = Math.tan((Number(dg[1]) * Math.PI) / 180);
+  if (ratio === null || !isFinite(ratio) || ratio < 0) return null;
+  return { factor: Math.sqrt(1 + ratio * ratio), text: rr ? `${rr[1]}:${rr[2]}` : pc ? `${pc[1]}%` : `${dg![1]}°` };
+}

@@ -50,7 +50,7 @@ function customLabel(paper: number, paperUnit: string, real: number, realUnit: s
 /** Paper with no scale set measures in inches at full size. */
 export { DEFAULT_SCALE } from "./engine/measurefmt";
 
-export { area, formatArea, formatLength, length, measureText } from "./engine/measurefmt";
+export { area, formatArea, formatLength, length, measureText, measureOf, parseLength, parseSlope, type MeasureKind, type MeasureExtras } from "./engine/measurefmt";
 
 /** Choose a scale from presets or by a known length. Returns null if cancelled. */
 export async function chooseScale(

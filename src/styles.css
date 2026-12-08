@@ -3117,3 +3117,21 @@ body.dragging .dropzone {
     flex-wrap: wrap;
   }
 }
+
+/* Typing an exact length while drawing a measurement */
+.typed-length {
+  position: absolute;
+  z-index: 30;
+  width: 9em;
+  padding: 3px 6px;
+  font: 600 13px/1.2 var(--font-ui, system-ui), sans-serif;
+  color: var(--text, #222);
+  background: var(--surface, #fff);
+  border: 1.5px solid var(--accent, #c2410c);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.18);
+  outline: none;
+  transform-origin: 0 0;
+}
+.typed-length.bad { border-color: #d32f2f; animation: typed-shake 0.2s; }
+@keyframes typed-shake { 25% { translate: -3px 0; } 75% { translate: 3px 0; } }

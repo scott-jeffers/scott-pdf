@@ -4,8 +4,8 @@
 import * as mupdf from "mupdf";
 import { now } from "./clock";
 import type { EditOp, Metadata, PageScale, Permission, Pt, SaveOptions, StampSpec } from "./protocol";
-import { DEFAULT_SCALE, measureText, measureValue, unitOf } from "./measurefmt";
-import { addAnnot, deleteAnnots, reorderAnnot, importAnnot, rotateAnnots, updateAnnot } from "./annots";
+import { DEFAULT_SCALE, measureOf, type MeasureExtras, type MeasureKind } from "./measurefmt";
+import { addAnnot, cutoutsOf, deleteAnnots, finishAppearance, reorderAnnot, importAnnot, rotateAnnots, setCutouts, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
 import { findReplace, makePdfa, searchRegex } from "./convert";
@@ -235,6 +235,36 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       }
       refreshMeasurements(doc, op.pages);
       return op.scale ? "Set scale" : "Remove scale";
+    case "measure-props": {
+      const page = doc.loadPage(op.page);
+      const a = page.getAnnotations().find((x) => x.getObject().isIndirect() && x.getObject().asIndirect() === op.id);
+      if (!a) throw new Error("That measurement no longer exists.");
+      const o = a.getObject();
+      const put = (k: string, v: number | string | null) => (v === null || v === "" ? o.delete(k) : o.put(k, typeof v === "string" ? doc.newString(v) : v));
+      put("SPDFDepth", op.depth && op.depth > 0 ? op.depth : null);
+      put("SPDFSlope", op.slope && op.slope > 1 ? op.slope : null);
+      put("SPDFSlopeText", op.slope && op.slope > 1 ? op.slopeText : null);
+      // An area with a depth is a volume, and back again without one.
+      const m = o.get("SPDFMeasure");
+      if (m.isArray() && m.length >= 3) {
+        const kind = m.get(2).asString();
+        if (kind === "area" && op.depth) m.put(2, doc.newString("volume"));
+        if (kind === "volume" && !op.depth) m.put(2, doc.newString("area"));
+      }
+      page.destroy();
+      refreshMeasurements(doc, [op.page], op.id);
+      return "Measurement properties";
+    }
+    case "measure-cutout": {
+      const page = doc.loadPage(op.page);
+      const a = page.getAnnotations().find((x) => x.getObject().isIndirect() && x.getObject().asIndirect() === op.id);
+      if (!a) throw new Error("That area no longer exists.");
+      const [ox, oy] = page.getBounds();
+      setCutouts(doc, page, a, [...cutoutsOf(page, a), op.points.map(([x, y]) => [x + ox, y + oy] as Pt)]);
+      page.destroy();
+      refreshMeasurements(doc, [op.page], op.id);
+      return "Cut out of area";
+    }
     case "measure-label": {
       const page = doc.loadPage(op.page);
       const a = page.getAnnotations().find((x) => x.getObject().isIndirect() && x.getObject().asIndirect() === op.id);
@@ -741,8 +771,18 @@ function pageScale(doc: mupdf.PDFDocument, index: number): PageScale {
 /** A measurement's shape, from its markup. */
 function measurePoints(a: mupdf.PDFAnnotation, kind: string): Pt[] | null {
   if (kind === "distance" && a.hasLine()) return a.getLine() as Pt[];
-  if ((kind === "area" || kind === "perimeter") && a.hasVertices()) return a.getVertices() as Pt[];
+  if (kind === "radius" || kind === "diameter") {
+    const [x0, y0, x1, y1] = a.getRect();
+    return [[(x0 + x1) / 2, (y0 + y1) / 2], [x1, (y0 + y1) / 2]];
+  }
+  if (a.hasVertices()) return a.getVertices() as Pt[];
   return null;
+}
+
+function extrasOf(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): MeasureExtras {
+  const o = a.getObject();
+  const num = (k: string) => (o.get(k).isNumber() ? o.get(k).asNumber() : undefined);
+  return { depth: num("SPDFDepth"), slope: num("SPDFSlope"), slopeText: o.get("SPDFSlopeText").isString() ? o.get("SPDFSlopeText").asString() : undefined, holes: cutoutsOf(page, a) };
 }
 
 /** The label template: {value} stands for the calculated measurement. */
@@ -768,17 +808,19 @@ export function refreshMeasurements(doc: mupdf.PDFDocument, pages: number[], onl
       const kind = m.get(2).asString();
       const pts = measurePoints(a, kind);
       if (!pts) continue;
-      const value = measureValue(kind, pts, scale);
+      if (kind === "count") continue;
+      const m2 = measureOf(kind as MeasureKind, pts, scale, extrasOf(page, a));
       const v = doc.newArray();
-      v.push(value);
-      v.push(doc.newString(unitOf(kind, scale)));
+      v.push(m2.value);
+      v.push(doc.newString(m2.unit));
       v.push(doc.newString(kind));
       o.put("SPDFMeasure", v);
-      const text = labelTemplate(o).replaceAll("{value}", measureText(kind, pts, scale));
+      const text = labelTemplate(o).replaceAll("{value}", m2.text);
       if (a.getContents() !== text) {
         a.setContents(text);
         a.update();
       }
+      finishAppearance(doc, page, a);
       // The label on the page (areas and perimeters) shows the same text.
       for (const l of annots) {
         const irt = l.getObject().get("IRT");
@@ -818,48 +860,72 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
     a.setModificationDate(now());
     a.getObject().put("Subj", doc.newString("Measurement"));
   };
+  const kind = op.kind;
   let main: mupdf.PDFAnnotation;
-  if (op.kind === "distance") {
+  if (kind === "distance") {
     main = page.createAnnotation("Line");
     main.setLine(abs(op.points[0]), abs(op.points[1]));
     main.setLineEndingStyles("Butt", "Butt");
     main.getObject().put("Cap", true);
     main.getObject().put("IT", doc.newName("LineDimension"));
-  } else if (op.kind === "count") {
+  } else if (kind === "count") {
     main = page.createAnnotation("Circle");
     const [x, y] = abs(op.points[0]);
     main.setRect([x - 5, y - 5, x + 5, y + 5]);
     main.setInteriorColor(op.color);
+  } else if (kind === "radius" || kind === "diameter") {
+    // A circle from its centre to the point on its edge.
+    main = page.createAnnotation("Circle");
+    const [cx, cy] = abs(op.points[0]);
+    const r = Math.hypot(op.points[1][0] - op.points[0][0], op.points[1][1] - op.points[0][1]);
+    main.setRect([cx - r, cy - r, cx + r, cy + r]);
   } else {
-    main = page.createAnnotation(op.kind === "area" ? "Polygon" : "PolyLine");
+    const closed = kind === "area" || kind === "volume";
+    main = page.createAnnotation(closed ? "Polygon" : "PolyLine");
     main.setVertices(op.points.map(abs));
-    main.getObject().put("IT", doc.newName(op.kind === "area" ? "PolygonDimension" : "PolyLineDimension"));
-    if (op.kind === "area") {
+    main.getObject().put("IT", doc.newName(closed ? "PolygonDimension" : "PolyLineDimension"));
+    if (closed) {
       main.setInteriorColor(op.color.map((c) => 0.75 + c * 0.25) as [number, number, number]);
       main.setOpacity(0.55);
     }
   }
   main.setColor(op.color);
-  if (op.kind !== "count") main.setBorderWidth(op.width);
-  main.setContents(op.label);
-  if (op.value !== undefined) {
-    // Keep the raw number so totals can be added up later.
-    const v = doc.newArray();
-    v.push(op.value);
-    v.push(doc.newString(op.unit ?? ""));
-    v.push(doc.newString(op.kind));
-    main.getObject().put("SPDFMeasure", v);
-    main.getObject().put("SPDFLabel", doc.newString("{value}"));
+  if (kind !== "count") main.setBorderWidth(op.width);
+  const o = main.getObject();
+  if (op.depth) o.put("SPDFDepth", op.depth);
+  if (op.slope && op.slope > 1) {
+    o.put("SPDFSlope", op.slope);
+    o.put("SPDFSlopeText", doc.newString(op.slopeText ?? ""));
   }
+  // Keep the raw value and how to label it; refreshMeasurements fills both in.
+  const v = doc.newArray();
+  v.push(op.value ?? 0);
+  v.push(doc.newString(op.unit ?? ""));
+  v.push(doc.newString(kind));
+  o.put("SPDFMeasure", v);
+  o.put("SPDFLabel", doc.newString("{value}"));
+  main.setContents(op.label);
   stamp(main);
   main.update();
   const mainRef = main.getObject();
 
-  // Perimeters and areas get a text label at their centre.
-  if (op.kind === "area" || op.kind === "perimeter") {
-    const pts = op.kind === "area" ? op.points : [op.points[Math.floor((op.points.length - 1) / 2)], op.points[Math.ceil((op.points.length - 1) / 2)]];
-    const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
-    const cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  // Everything but plain distances and counts gets a text label on the page.
+  if (kind !== "distance" && kind !== "count") {
+    let cx: number;
+    let cy: number;
+    if (kind === "area" || kind === "volume") {
+      cx = op.points.reduce((a, p) => a + p[0], 0) / op.points.length;
+      cy = op.points.reduce((a, p) => a + p[1], 0) / op.points.length;
+    } else if (kind === "angle") {
+      [cx, cy] = op.points[1];
+      cy -= 14;
+    } else if (kind === "radius" || kind === "diameter") {
+      [cx, cy] = op.points[0];
+      cy -= 12;
+    } else {
+      const mid = op.points[Math.floor(op.points.length / 2)];
+      [cx, cy] = [mid[0], mid[1] - 10];
+    }
     const size = 10;
     const w = Math.max(40, op.label.length * size * 0.55 + 8);
     const label = page.createAnnotation("FreeText");
@@ -876,6 +942,8 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
   page.update();
   const id = mainRef.isIndirect() ? mainRef.asIndirect() : -1;
   page.destroy();
+  // Value and label from the shape and the page's scale (the same way they're recalculated later).
+  if (kind !== "count") refreshMeasurements(doc, [op.page], id);
   return id;
 }
 
