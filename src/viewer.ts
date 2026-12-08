@@ -22,6 +22,8 @@ export type ZoomMode = "fit-width" | "fit-page" | "custom";
 interface PageView {
   index: number;
   el: HTMLDivElement;
+  /** Holds the canvas and layers unrotated; turned with CSS when the view is rotated. */
+  rot: HTMLDivElement;
   canvas: HTMLCanvasElement;
   /** Holds the text and search layers, laid out in PDF points and scaled with CSS. */
   layer: HTMLDivElement;
@@ -67,6 +69,8 @@ export class Viewer {
   private renderTimer = 0;
   private current = 0;
   zoom = 1;
+  /** View rotation in degrees clockwise (0, 90, 180, 270). Doesn't change the file. */
+  rotation = 0;
   mode: ZoomMode = "fit-width";
 
   constructor(
@@ -138,6 +142,7 @@ export class Viewer {
    */
   load(info: DocumentInfo, keepView?: { page: number }): void {
     const { zoom, mode } = this;
+    if (!keepView) this.rotation = 0;
     const scrollLeft = this.els.scroller.scrollLeft;
     this.clear();
     this.info = info;
@@ -192,8 +197,20 @@ export class Viewer {
 
   pointOnPage(page: number, clientX: number, clientY: number): { page: number; x: number; y: number } {
     const r = this.pages[page].el.getBoundingClientRect();
-    const k = r.width / this.info!.pages[page].width;
-    return { page, x: (clientX - r.left) / k, y: (clientY - r.top) / k };
+    const { width: W, height: H } = this.info!.pages[page];
+    const k = r.width / this.shownSize(page).width;
+    const dx = (clientX - r.left) / k;
+    const dy = (clientY - r.top) / k;
+    switch (this.rotation) {
+      case 90:
+        return { page, x: dy, y: H - dx };
+      case 180:
+        return { page, x: W - dx, y: H - dy };
+      case 270:
+        return { page, x: W - dy, y: dx };
+      default:
+        return { page, x: dx, y: dy };
+    }
   }
 
   pageLayer(page: number): HTMLElement | null {
@@ -267,14 +284,14 @@ export class Viewer {
 
   private fitWidthZoom(): number {
     if (!this.info) return 1;
-    const widest = Math.max(...this.info.pages.map((p) => p.width));
+    const widest = Math.max(...this.info.pages.map((_, i) => this.shownSize(i).width));
     if (this.spread) return (this.availableWidth() - PAGE_GAP) / (2 * widest * PT_TO_PX);
     return this.availableWidth() / (widest * PT_TO_PX);
   }
 
   private fitPageZoom(): number {
     if (!this.info) return 1;
-    const p = this.info.pages[this.current] ?? this.info.pages[0];
+    const p = this.shownSize(this.info.pages[this.current] ? this.current : 0);
     const h = Math.max(100, this.els.scroller.clientHeight - PAGE_PADDING * 2);
     return Math.min(this.availableWidth() / (p.width * PT_TO_PX), h / (p.height * PT_TO_PX));
   }
@@ -380,9 +397,12 @@ export class Viewer {
       const annotLayer = document.createElement("div");
       annotLayer.className = "annot-layer";
       layer.append(hitLayer, textLayer, annotLayer);
-      el.append(canvas, layer);
+      const rot = document.createElement("div");
+      rot.className = "page-rot";
+      rot.append(canvas, layer);
+      el.append(rot);
       frag.append(el);
-      const view: PageView = { index: i, el, canvas, layer, textLayer, hitLayer, annotLayer, textState: "none", renderedScale: 0, wantedScale: 0 };
+      const view: PageView = { index: i, el, rot, canvas, layer, textLayer, hitLayer, annotLayer, textState: "none", renderedScale: 0, wantedScale: 0 };
       const hits = this.hits.get(i);
       if (hits) this.paintHits(view, hits);
       this.pages.push(view);
@@ -393,9 +413,37 @@ export class Viewer {
 
   private sizePage(view: PageView): void {
     const size = this.info!.pages[view.index];
-    view.el.style.width = `${Math.round(size.width * PT_TO_PX * this.zoom)}px`;
-    view.el.style.height = `${Math.round(size.height * PT_TO_PX * this.zoom)}px`;
-    view.layer.style.transform = `scale(${PT_TO_PX * this.zoom})`;
+    const k = PT_TO_PX * this.zoom;
+    const w = Math.round(size.width * k);
+    const h = Math.round(size.height * k);
+    const turned = this.rotation % 180 !== 0;
+    view.el.style.width = `${turned ? h : w}px`;
+    view.el.style.height = `${turned ? w : h}px`;
+    view.rot.style.width = `${w}px`;
+    view.rot.style.height = `${h}px`;
+    view.rot.style.transform =
+      this.rotation === 90 ? `translate(${h}px, 0) rotate(90deg)` : this.rotation === 180 ? `translate(${w}px, ${h}px) rotate(180deg)` : this.rotation === 270 ? `translate(0, ${w}px) rotate(270deg)` : "";
+    view.layer.style.transform = `scale(${k})`;
+  }
+
+  /** A page's size as shown, in points (width and height swap when turned 90°). */
+  private shownSize(index: number): { width: number; height: number } {
+    const p = this.info!.pages[index];
+    return this.rotation % 180 ? { width: p.height, height: p.width } : p;
+  }
+
+  /** Turn the view by 90° steps without changing the document. */
+  rotateView(delta: number): void {
+    if (!this.info) return;
+    const page = this.current;
+    this.rotation = (((this.rotation + delta) % 360) + 360) % 360;
+    this.els.pages.dataset.rotation = String(this.rotation);
+    for (const c of this.els.pages.querySelectorAll("canvas.detail")) c.remove();
+    if (this.mode === "custom") {
+      for (const v of this.pages) this.sizePage(v);
+    } else this.setMode(this.mode);
+    this.goTo(page);
+    this.scheduleDetail();
   }
 
   /** The scale a page would ideally be drawn at, before the memory cap. */
@@ -427,8 +475,11 @@ export class Viewer {
       const x1 = Math.min(r.right, view.right);
       const y1 = Math.min(r.bottom, view.bottom);
       if (x1 <= x0 || y1 <= y0) continue;
-      const k = r.width / this.info.pages[i].width; // CSS px per point
-      const clip = { x: (x0 - r.left) / k, y: (y0 - r.top) / k, width: (x1 - x0) / k, height: (y1 - y0) / k };
+      const k = r.width / this.shownSize(i).width; // CSS px per point
+      // The visible area in page space (the view may be rotated).
+      const a = this.pointOnPage(i, x0, y0);
+      const b = this.pointOnPage(i, x1, y1);
+      const clip = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) };
       const zoom = this.zoom;
       this.engine
         .requestRender(`d${i}`, i, ideal, -1, clip)

@@ -12,7 +12,7 @@ export type ToolId =
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig"
   | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "edit-text" | "add-text"
-  | "callout" | "link" | "edit-image" | "field-date" | "field-list";
+  | "callout" | "link" | "edit-image" | "field-date" | "field-list" | "snapshot";
 
 export interface Style {
   color: RGB;
@@ -31,6 +31,8 @@ export interface AnnotatorHost {
   measure(page: number, kind: "distance" | "perimeter" | "area" | "count" | "calibrate", points: Pt[], style: Style): Promise<void>;
   /** Edit the existing line of text at a point, or add new page text there. */
   editText(page: number, x: number, y: number, mode: "edit" | "add", style: Style): void;
+  /** Copy part of a page as a picture. */
+  snapshot(page: number, rect: { x: number; y: number; width: number; height: number }): void;
   /** Create a link over a rectangle. */
   addLink(page: number, rect: { x: number; y: number; width: number; height: number }): void;
   /** Select an image on the page for moving, resizing, replacing or deleting. */
@@ -94,6 +96,7 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "add-text": s({ color: [0, 0, 0], fontSize: 11 }),
     callout: s({ color: [0.86, 0.15, 0.15], fontSize: 12 }),
     link: s({ color: [0.18, 0.44, 0.86] }),
+    snapshot: s({ color: [0.18, 0.44, 0.86], width: 1 }),
     "edit-image": s({}),
     "field-date": s({}),
     "field-list": s({}),
@@ -585,6 +588,9 @@ export class Annotator {
         await this.create(g.page, { type: "FreeText", rect: r, contents: String(v.t), fontSize: st.fontSize, textColor: st.color, callout: [g.start, knee, edge] });
         break;
       }
+      case "snapshot":
+        if (moved && box.width > 4 && box.height > 4) this.host.snapshot(g.page, box);
+        break;
       case "link":
         if (moved && box.width > 4 && box.height > 4) this.host.addLink(g.page, box);
         this.setTool("select");

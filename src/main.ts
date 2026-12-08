@@ -84,6 +84,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   signature: (kind) => getSignature(kind),
   editText: (page, x, y, mode, style) => void openTextEditor(page, x, y, mode, style),
   addLink: (page, rect) => void addLinkDialog(page, rect),
+  snapshot: (page, rect) => void snapshot(page, rect),
   pickImage: (page, x, y) => void pickImage(page, x, y),
   measureLabel(page, kind, pts) {
     const scale = state.info?.scales[page] ?? DEFAULT_SCALE;
@@ -426,6 +427,7 @@ const comments: CommentsPanel = new CommentsPanel(engine, $("comments"), {
 });
 
 const TOOL_HINTS: Partial<Record<ToolId, string>> = {
+  snapshot: "Drag a box around what you want to copy as a picture",
   select: "Click a markup to select it · drag to move · double-click to edit · Del to delete · right-click a form field for its properties",
   redact: "Drag across text or draw a box · then Tools → Apply redactions",
   sign: "Click or drag where your signature goes",
@@ -479,10 +481,10 @@ function showStyle(style: Style, kind: string): void {
     fill: shapes.includes(k),
     font: k === "text" || k === "freetext",
     stamp: k === "stamp",
-    opacity: k !== "select",
+    opacity: k !== "select" && k !== "snapshot",
   };
   for (const el of document.querySelectorAll<HTMLElement>(".style-field")) el.hidden = !visible[el.dataset.for!];
-  document.querySelector<HTMLElement>(".swatches")!.hidden = k === "select";
+  document.querySelector<HTMLElement>(".swatches")!.hidden = k === "select" || k === "snapshot";
   const hex = toHex(style.color);
   for (const s of document.querySelectorAll<HTMLElement>(".swatch")) s.classList.toggle("on", s.dataset.color === hex);
   $<HTMLInputElement>("style-color").value = hex;
@@ -1206,6 +1208,9 @@ window.addEventListener("keydown", (e) => {
     if (!search.isOpen) search.open();
     else if (e.shiftKey) search.previous();
     else search.next();
+  } else if (mod && e.shiftKey && (e.code === "Equal" || e.code === "Minus" || e.code === "NumpadAdd" || e.code === "NumpadSubtract") && state.info) {
+    e.preventDefault();
+    viewer.rotateView(e.code === "Equal" || e.code === "NumpadAdd" ? 90 : -90);
   } else if (mod && (e.key === "=" || e.key === "+")) {
     e.preventDefault();
     viewer.zoomIn();
@@ -1485,6 +1490,8 @@ $("print-btn").addEventListener("click", () => void printDoc());
 
 // ---- View modes ------------------------------------------------------------------------
 
+$("rotate-view-btn").addEventListener("click", () => viewer.rotateView(90));
+
 $("spread-btn").addEventListener("click", () => {
   const on = !viewer.spread;
   viewer.setSpread(on);
@@ -1612,6 +1619,7 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl+Z / Ctrl+Shift+Z", "Undo / Redo"],
   ["Ctrl+F, F3", "Find, next match"],
   ["Ctrl+= / Ctrl+- / Ctrl+0", "Zoom in / out / fit width"],
+  ["Ctrl+Shift+= / Ctrl+Shift+-", "Rotate the view clockwise / counterclockwise (the file isn't changed)"],
   ["←/→, J/K, Home/End", "Previous / next page, first / last"],
   ["Ctrl+Shift+M", "Markup tools"],
   ["Ctrl+Shift+O", "Organize pages"],
@@ -1677,6 +1685,32 @@ try {
 
 
 // ---- Links and images ------------------------------------------------------------------
+
+/** Copy part of a page to the clipboard as a sharp PNG (downloaded if the clipboard refuses). */
+async function snapshot(page: number, rect: { x: number; y: number; width: number; height: number }): Promise<void> {
+  // About 300 dpi, but no more than ~4000 pixels on the longer side.
+  const scale = Math.max(1, Math.min(300 / 72, 4000 / Math.max(rect.width, rect.height)));
+  const png = (async () => {
+    const r = await engine.call("render", { page, scale, clip: rect });
+    const canvas = document.createElement("canvas");
+    canvas.width = r.width;
+    canvas.height = r.height;
+    canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(r.pixels), r.width, r.height), 0, 0);
+    return new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Couldn't make the picture."))), "image/png"));
+  })();
+  try {
+    // Safari needs the clipboard write to start right away, with a promise for the data.
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    toast("Copied as a picture. Paste it anywhere.");
+  } catch {
+    try {
+      download(await png, `${baseName(state.name || "page")} page ${page + 1} snapshot.png`, "image/png");
+      toast("Your browser blocked the clipboard, so the picture was downloaded instead.");
+    } catch (err) {
+      toast(`Couldn't copy that area. ${err instanceof Error ? err.message : ""}`);
+    }
+  }
+}
 
 async function addLinkDialog(page: number, rect: { x: number; y: number; width: number; height: number }): Promise<void> {
   if (!state.info) return;

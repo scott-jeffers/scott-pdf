@@ -444,6 +444,13 @@ body.sidebar-collapsed .sidebar {
   box-shadow: var(--shadow-page);
 }
 
+.page-rot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
 .page canvas {
   display: block;
   width: 100%;
