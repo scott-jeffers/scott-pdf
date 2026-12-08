@@ -124,6 +124,11 @@ High-fidelity Office conversion is the hardest problem on this list. The goal is
 - [x] Right-click menus (text, markup, fields, links, pages)
 - [x] Snapshot tool
 - [x] Rotate view
+- [x] Multi-select markups (box select, Shift-click, Ctrl+A), move/nudge/restyle/delete together
+- [x] Snapping for drawing and measuring (corners, ends, lines; Shift for 15° angles)
+- [x] Custom drawing scales
+- [x] Colour-coded tools
+- [x] Undo/redo kept through saves and page reloads (edit log replay)
 - [x] Interface passes an automated accessibility audit (axe): contrast, landmarks, headings
 
 ## Later

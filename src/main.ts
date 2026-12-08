@@ -1615,6 +1615,15 @@ $("print-btn").addEventListener("click", () => void printDoc());
 
 $("rotate-view-btn").addEventListener("click", () => viewer.rotateView(90));
 
+const snapBtn = $("snap-btn");
+snapBtn.setAttribute("aria-pressed", String(annotator.snapper.enabled));
+snapBtn.addEventListener("click", () => {
+  const on = !annotator.snapper.enabled;
+  annotator.snapper.setEnabled(on);
+  snapBtn.setAttribute("aria-pressed", String(on));
+  toast(on ? "Snapping on: lines and measurements stick to corners, ends and lines in the drawing." : "Snapping off.");
+});
+
 $("spread-btn").addEventListener("click", () => {
   const on = !viewer.spread;
   viewer.setSpread(on);
@@ -1743,6 +1752,10 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl+F, F3", "Find, next match"],
   ["Ctrl+= / Ctrl+- / Ctrl+0", "Zoom in / out / fit width"],
   ["Ctrl+Shift+= / Ctrl+Shift+-", "Rotate the view clockwise / counterclockwise (the file isn't changed)"],
+  ["Shift (while drawing)", "Lock lines to 15° angles"],
+  ["Alt (while drawing)", "Draw without snapping"],
+  ["Shift-click / drag a box", "Select several markups"],
+  ["Arrow keys", "Nudge selected markups (Shift: 10 pt)"],
   ["←/→, J/K, Home/End", "Previous / next page, first / last"],
   ["Ctrl+Shift+M", "Markup tools"],
   ["Ctrl+Shift+O", "Organize pages"],

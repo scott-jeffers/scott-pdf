@@ -2400,3 +2400,9 @@ body.presenting .tabbar {
 #present-btn svg { color: var(--c-view); }
 #organize-btn svg { color: var(--c-shape); }
 #tools-btn svg { color: var(--c-measure); }
+
+#snap-btn { color: var(--c-measure); }
+#snap-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--c-measure) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-measure) 45%, transparent);
+}

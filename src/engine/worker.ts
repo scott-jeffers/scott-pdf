@@ -20,6 +20,7 @@ import type {
 import { readWidgets, formData } from "./forms";
 import { blockAt, fontFile } from "./textedit";
 import { withClock } from "./clock";
+import { pageGeometry } from "./geometry";
 import { hasSignatures, listSignatures, prepareSignature } from "./signatures";
 import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./reports";
 import { openPdf } from "./edit";
@@ -521,6 +522,7 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   widgets: ({ page }) => readWidgets(requireDoc(), page),
   "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),
   "text-block-at": ({ page, x, y }) => blockAt(requireDoc(), page, x, y),
+  "page-geometry": ({ page }) => pageGeometry(requireDoc(), page),
   "font-file": ({ page, name }) => fontFile(requireDoc(), page, name),
   check: () => checkDocument(requireDoc()),
   measurements: () => listMeasurements(requireDoc()),

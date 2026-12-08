@@ -5,6 +5,7 @@ import type { Engine } from "./engine/client";
 import type { AnnotData, AnnotSpec, ButtonAction, DocumentInfo, EditOp, FieldKind, Pt, RGB } from "./engine/protocol";
 import { imageSize } from "./sign";
 import { openForm, showField } from "./dialog";
+import { Snapper, snapMarker, type SnapKind } from "./snap";
 import type { Viewer } from "./viewer";
 
 export type ToolId =
@@ -45,6 +46,9 @@ export interface AnnotatorHost {
   /** The primary selected markup, and how many are selected in all. */
   onSelect(a: AnnotData | null, count?: number): void;
 }
+
+/** Tools that snap to the page's line work. */
+const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count"]);
 
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
@@ -120,12 +124,18 @@ export class Annotator {
   private poly: { page: number; pts: Pt[]; svg: SVGSVGElement } | null = null;
   private lastPolyDown: { t: number; x: number; y: number } | null = null;
 
+  readonly snapper: Snapper;
+  private hover: { page: number; svg: SVGSVGElement } | null = null;
+
   constructor(
     private engine: Engine,
     private viewer: Viewer,
     private pagesEl: HTMLElement,
     private host: AnnotatorHost,
   ) {
+    this.snapper = new Snapper(engine);
+    pagesEl.addEventListener("pointermove", (e) => this.onHover(e));
+    pagesEl.addEventListener("pointerleave", () => this.clearHover());
     pagesEl.addEventListener("pointerdown", (e) => this.onPointerDown(e));
     pagesEl.addEventListener("dblclick", (e) => this.onDoubleClick(e));
     window.addEventListener("keydown", (e) => this.onKey(e), true);
@@ -138,6 +148,44 @@ export class Annotator {
   get selection(): AnnotData | null {
     if (!this.selected) return null;
     return this.annots.get(this.selected.page)?.find((a) => a.id === this.selected!.id) ?? null;
+  }
+
+  /** Snap a page point for the current tool. Alt turns snapping off for a moment; Shift locks angles. */
+  private snapPt(page: number, p: Pt, e: { altKey: boolean; shiftKey: boolean }, from?: Pt, extra?: Pt[]): { pt: Pt; kind: SnapKind } {
+    if (!SNAP_TOOLS.has(this.tool) || e.altKey) return { pt: p, kind: "none" };
+    this.snapper.prepare(page);
+    return this.snapper.snap(page, p, 9 / this.viewer.scale, { from, angle: e.shiftKey && !!from, extra });
+  }
+
+  private marker(pt: Pt, kind: SnapKind): string {
+    return snapMarker(pt, kind, 4 / this.viewer.scale);
+  }
+
+  /** Before drawing starts: show what the pointer would snap to. */
+  private onHover(e: PointerEvent): void {
+    if (!SNAP_TOOLS.has(this.tool) || this.gesture || this.poly || e.pointerType === "touch") return this.clearHover();
+    const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
+    if (!hit) return this.clearHover();
+    const s = this.snapPt(hit.page, [hit.x, hit.y], e);
+    if (!this.hover || this.hover.page !== hit.page) {
+      this.clearHover();
+      const layer = this.viewer.pageLayer(hit.page);
+      if (!layer) return;
+      const size = this.viewer.document!.pages[hit.page];
+      const svg = document.createElementNS(SVG, "svg");
+      svg.classList.add("draw-preview");
+      svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
+      svg.style.width = `${size.width}px`;
+      svg.style.height = `${size.height}px`;
+      layer.append(svg);
+      this.hover = { page: hit.page, svg };
+    }
+    this.hover.svg.innerHTML = this.marker(s.pt, s.kind);
+  }
+
+  private clearHover(): void {
+    this.hover?.svg.remove();
+    this.hover = null;
   }
 
   /** Every selected markup (the primary one last). */
@@ -214,6 +262,8 @@ export class Annotator {
       this.pendingSignature = png;
     }
     this.tool = tool;
+    this.clearHover();
+    if (SNAP_TOOLS.has(tool)) for (const p of this.layers.keys()) this.snapper.prepare(p);
     this.pagesEl.classList.toggle("drawing", tool !== "select");
     this.pagesEl.dataset.tool = tool;
     if (tool !== "select") this.select(null);
@@ -261,6 +311,7 @@ export class Annotator {
   /** Re-read annotations for pages on screen (after an edit, undo, redo). */
   async reload(pages?: number[]): Promise<void> {
     const list = pages ?? [...this.layers.keys()];
+    this.snapper.invalidate(pages);
     await Promise.all(list.filter((p) => this.layers.has(p)).map((p) => this.load(p)));
     for (const k of [...this.extra]) {
       const [page, id] = k.split(":").map(Number);
@@ -462,7 +513,7 @@ export class Annotator {
       return;
     }
     if (this.tool === "m-count") {
-      void this.host.measure(hit.page, "count", [[hit.x, hit.y]], this.style);
+      void this.host.measure(hit.page, "count", [this.snapPt(hit.page, [hit.x, hit.y], e).pt], this.style);
       return;
     }
     if (this.tool === "polygon" || this.tool === "polyline" || this.tool === "cloud" || this.tool === "m-perimeter" || this.tool === "m-area") {
@@ -474,7 +525,8 @@ export class Annotator {
         this.finishPoly(true);
         return;
       }
-      this.addPolyPoint(hit.page, [hit.x, hit.y]);
+      const prev = this.poly && this.poly.page === hit.page ? this.poly.pts : [];
+      this.addPolyPoint(hit.page, this.snapPt(hit.page, [hit.x, hit.y], e, prev[prev.length - 1], prev.slice(0, 1)).pt);
       return;
     }
     if (this.tool === "note") {
@@ -488,7 +540,11 @@ export class Annotator {
   private track(e: PointerEvent, page: number, mode: Gesture["mode"], box?: HTMLElement, corner?: string): void {
     const layer = this.viewer.pageLayer(page);
     if (!layer) return;
-    const start = this.viewer.pointOnPage(page, e.clientX, e.clientY);
+    const raw = this.viewer.pointOnPage(page, e.clientX, e.clientY);
+    const snapping = mode === "draw" && SNAP_TOOLS.has(this.tool);
+    const sp = snapping ? this.snapPt(page, [raw.x, raw.y], e).pt : ([raw.x, raw.y] as Pt);
+    const start = { x: sp[0], y: sp[1] };
+    this.clearHover();
     const svg = document.createElementNS(SVG, "svg");
     svg.classList.add("draw-preview");
     const size = this.viewer.document!.pages[page];
@@ -502,12 +558,21 @@ export class Annotator {
 
     const move = (ev: PointerEvent) => {
       const events = typeof ev.getCoalescedEvents === "function" ? ev.getCoalescedEvents() : [ev];
-      for (const ce of events.length ? events : [ev]) {
-        const p = this.viewer.pointOnPage(page, ce.clientX, ce.clientY);
-        g.points.push([clamp(p.x, 0, size.width), clamp(p.y, 0, size.height)]);
-        g.pressures.push(ce.pointerType === "pen" ? ce.pressure : -1);
-      }
+      let kind: SnapKind = "none";
+      if (snapping) {
+        const p = this.viewer.pointOnPage(page, ev.clientX, ev.clientY);
+        const s = this.snapPt(page, [clamp(p.x, 0, size.width), clamp(p.y, 0, size.height)], ev, g.start);
+        g.points.push(s.pt);
+        g.pressures.push(-1);
+        kind = s.kind;
+      } else
+        for (const ce of events.length ? events : [ev]) {
+          const p = this.viewer.pointOnPage(page, ce.clientX, ce.clientY);
+          g.points.push([clamp(p.x, 0, size.width), clamp(p.y, 0, size.height)]);
+          g.pressures.push(ce.pointerType === "pen" ? ce.pressure : -1);
+        }
       this.preview(g);
+      if (kind !== "none") g.svg.insertAdjacentHTML("beforeend", this.marker(g.points[g.points.length - 1], kind));
     };
     const up = async (ev: PointerEvent) => {
       this.pagesEl.removeEventListener("pointermove", move);
@@ -855,7 +920,10 @@ export class Annotator {
       const onMove = (e: PointerEvent) => {
         if (!this.poly) return this.pagesEl.removeEventListener("pointermove", onMove);
         const p = this.viewer.pointOnPage(page, e.clientX, e.clientY);
-        this.drawPoly([p.x, p.y]);
+        const pts = this.poly.pts;
+        const s = this.snapPt(page, [p.x, p.y], e, pts[pts.length - 1], pts.slice(0, 1));
+        this.drawPoly(s.pt);
+        this.poly.svg.insertAdjacentHTML("beforeend", this.marker(s.pt, s.kind));
       };
       this.pagesEl.addEventListener("pointermove", onMove);
     }
