@@ -236,6 +236,43 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       }
       refreshMeasurements(doc, op.pages);
       return op.scale ? "Set scale" : "Remove scale";
+    case "slip-sheet": {
+      const src = openPdf(op.data);
+      const labels = readLabels(doc);
+      const map = doc.newGraftMap();
+      for (const { target, source } of op.pairs) {
+        if (source < 0 || source >= src.countPages() || target < 0 || target >= doc.countPages()) continue;
+        map.graftPage(target, src, source);
+        // The new drawing's own links come with it.
+        copyPageAnnots(map, src, source, doc, target, new Map([[source, target]]));
+        const fresh = doc.findPage(target);
+        const old = doc.findPage(target + 1);
+        // Markups move to the new page; links and form fields belong to the old drawing.
+        const annots = old.get("Annots");
+        const keep = doc.newArray();
+        if (annots.isArray()) {
+          annots.forEach((ref) => {
+            const o = ref.resolve();
+            const type = o.get("Subtype").isName() ? o.get("Subtype").asName() : "";
+            if (type === "Link" || type === "Widget") return;
+            o.put("P", fresh);
+            keep.push(ref);
+          });
+        }
+        const had = fresh.get("Annots");
+        if (had.isArray()) had.forEach((ref) => {
+          const t = ref.resolve().get("Subtype");
+          if (!(t.isName() && t.asName() === "Widget")) keep.push(ref);
+        });
+        if (keep.length) fresh.put("Annots", keep);
+        for (const k of ["SPDFScale", "SPDFViewports"]) if (!old.get(k).isNull()) fresh.put(k, old.get(k));
+        doc.deletePage(target + 1);
+      }
+      src.destroy();
+      if (labels) writeLabels(doc, labels);
+      lastCount = op.pairs.length;
+      return op.pairs.length === 1 ? "Slip sheet" : "Slip sheets";
+    }
     case "page-labels":
       writeLabels(doc, op.labels);
       return "Name sheets";

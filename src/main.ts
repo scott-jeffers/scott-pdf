@@ -5,6 +5,7 @@ import { afterStart, install, updateIfIdle, isInstalled, keepStorage, onInstallA
 import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId } from "./annotate";
 import { CommentsPanel } from "./comments";
 import { dynamicFill, invalidateFill } from "./dynfill";
+import { Overlay } from "./overlay";
 import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
 import { FormLayer, type FormHost } from "./formfields";
@@ -1028,6 +1029,7 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
     formLayer.reset();
     comments.clear();
     takeoff.clear();
+    overlay.close();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     let result: OpenResult;
@@ -1078,6 +1080,7 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
     formLayer.reset();
     comments.clear();
     takeoff.clear();
+    overlay.close();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     let result: OpenResult;
@@ -1149,6 +1152,7 @@ function showWelcome(): void {
   annotator.reset();
   comments.clear();
     takeoff.clear();
+    overlay.close();
   $<HTMLButtonElement>("toggle-sidebar").disabled = true;
   document.body.classList.remove("has-doc");
   $("welcome").hidden = false;
@@ -1561,7 +1565,10 @@ const toolContext: ToolContext = {
   progress,
   toast,
   goTo: (page) => viewer.goTo(page),
+  overlay: (file) => overlay.open(file),
 };
+
+const overlay = new Overlay(viewer, { toast: (m) => toast(m), info: () => state.info });
 
 // Menus on small screens open just below the toolbar, however many rows it has.
 new ResizeObserver(() => {
@@ -1982,6 +1989,7 @@ async function openStored(id: string): Promise<void> {
     formLayer.reset();
     comments.clear();
     takeoff.clear();
+    overlay.close();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
     if ((doc.format ?? 1) > session.FORMAT) toast("This work was saved by a newer ScottPDF. Press Update (or reload) to get the newest version.");

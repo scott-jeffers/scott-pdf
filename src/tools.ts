@@ -23,6 +23,8 @@ export interface ToolContext {
   progress(label: string): Progress;
   toast(message: string): void;
   goTo(page: number): void;
+  /** Lay another PDF over this one in the viewer. */
+  overlay(file: File): Promise<void>;
 }
 
 export interface Tool {
@@ -632,6 +634,89 @@ export const TOOLS: Tool[] = [
           if (r?.count) ctx.toast(`Named ${sheets.length} sheets and linked ${r.count} reference${r.count === 1 ? "" : "s"} between them.`);
         }
       }
+    },
+  },
+  {
+    id: "overlay",
+    label: "Overlay a revision",
+    group: "Pages",
+    icon: '<rect x="3" y="3" width="13" height="13" rx="1.5" stroke="#dc2626"/><rect x="8" y="8" width="13" height="13" rx="1.5" stroke="#2563eb"/>',
+    hint: "See another version over this one: red and blue, aligned",
+    async run(ctx) {
+      const v = await openForm({
+        title: "Overlay a revision",
+        description: "Lay another version over this document, right here in the viewer. The other version shows in red and this one in blue; where they match, the lines are black. Nothing in your document changes.",
+        fields: [{ kind: "file", key: "file", label: "Other version", accept: "application/pdf,.pdf" }],
+        submitLabel: "Overlay",
+        validate: (v) => ((v.file as File[]).length ? null : "Choose the PDF to overlay."),
+      });
+      if (!v) return;
+      await ctx.overlay((v.file as File[])[0]);
+    },
+  },
+  {
+    id: "slip-sheet",
+    label: "Slip sheet",
+    group: "Pages",
+    icon: '<rect x="4" y="5" width="12" height="15" rx="1.5"/><path d="M9 3h9.5A1.5 1.5 0 0 1 20 4.5V17"/><path d="M7 11l2 2 4-4" stroke-opacity=".6"/>',
+    hint: "Swap in a new revision's sheets, keeping your markups",
+    async run(ctx) {
+      const info = ctx.info();
+      const v = await openForm({
+        title: "Slip sheet",
+        description: "Replace sheets with their new revision. Your markups, measurements, scale and viewports move onto the new sheets; the old drawings are removed. You can undo it in one step.",
+        fields: [
+          { kind: "file", key: "file", label: "New revision (PDF)", accept: "application/pdf,.pdf" },
+          {
+            kind: "select",
+            key: "match",
+            label: "Match pages",
+            value: info.labels ? "sheet" : "order",
+            options: [
+              ["sheet", "By sheet number (from page labels or title blocks)"],
+              ["order", "In order: page 1 to page 1, 2 to 2…"],
+              ["current", `Only the current page (${ctx.currentPage() + 1}), from a page I choose`],
+            ],
+          },
+          { kind: "number", key: "from", label: "Page in the new revision", value: 1, min: 1 },
+        ],
+        submitLabel: "Slip sheet",
+        onChange: (vals, form) => showField(form, "from", vals.match === "current"),
+        validate: (v) => ((v.file as File[]).length ? null : "Choose the new revision."),
+      });
+      if (!v) return;
+      const file = (v.file as File[])[0];
+      const data = await file.arrayBuffer();
+      // Read the new revision's sheets with a separate engine, then match.
+      const other = new EngineClass();
+      let pairs: { target: number; source: number }[] = [];
+      try {
+        const copy = data.slice(0);
+        const res = await other.call("open", { data: copy, kind: "pdf" }, [copy]);
+        if (res.status !== "ok") return ctx.toast("That PDF is password-protected. Remove the password first.");
+        const n = res.info.pageCount;
+        if (v.match === "current") {
+          const from = Math.min(n, Math.max(1, Number(v.from))) - 1;
+          pairs = [{ target: ctx.currentPage(), source: from }];
+        } else if (v.match === "order") {
+          pairs = Array.from({ length: Math.min(n, info.pageCount) }, (_, i) => ({ target: i, source: i }));
+        } else {
+          const key = (s: string | null | undefined) => (s ?? "").split(" - ")[0].trim().toUpperCase().replace(/\s+/g, "");
+          const mine = info.labels ?? (await ctx.engine.call("detect-sheets", {})).map((d) => d.number ?? "");
+          const theirs = res.info.labels ?? (await other.call("detect-sheets", {})).map((d) => d.number ?? "");
+          mine.forEach((l, i) => {
+            const k = key(l);
+            if (!k || /^\d+$/.test(k)) return;
+            const j = theirs.findIndex((t) => key(t) === k);
+            if (j >= 0) pairs.push({ target: i, source: j });
+          });
+          if (!pairs.length) return ctx.toast("No sheet numbers matched between the two sets. Try matching in order, or name the sheets first with Sheets & links.");
+        }
+      } finally {
+        other.terminate();
+      }
+      const r = (await ctx.edit({ op: "slip-sheet", data, pairs })) as { count?: number } | null;
+      if (r) ctx.toast(`Slipped in ${pairs.length} new sheet${pairs.length === 1 ? "" : "s"}; your markups moved onto them. Overlay a revision to check what changed.`);
     },
   },
   {

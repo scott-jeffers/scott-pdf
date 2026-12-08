@@ -357,6 +357,8 @@ export type EditOp =
   | { op: "page-labels"; labels: (string | null)[] }
   /** Link every mention of a sheet number to that sheet. */
   | { op: "link-sheets"; sheets: { page: number; number: string }[] }
+  /** Replace pages with a new revision's, keeping their markups, scale and viewports. */
+  | { op: "slip-sheet"; data: ArrayBuffer; pairs: { target: number; source: number }[] }
   | { op: "viewport-update"; page: number; index: number; viewport: Viewport }
   | { op: "viewport-delete"; page: number; index: number }
   /** A measurement's label: {value} stands for the calculated value. */

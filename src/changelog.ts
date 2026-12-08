@@ -30,6 +30,8 @@ export const RELEASES: Release[] = [
       "Dynamic Fill: click inside a room on a drawing and its area is traced and measured for you. Draw a line across a doorway to close it first.",
       "Clearer Markup bar: redrawn tool icons, and each tool family has its own colour (softened until you pick it), in light and dark. On phones the tools fit on one row.",
       "Sheets & links (Tools): reads each sheet's number and title from its title block, names the pages (shown under thumbnails and in Acrobat and Bluebeam), and links every reference like A-201 or 3/A-501 to that sheet. Type a sheet number in the page box to jump to it.",
+      "Overlay a revision (Tools): see another version laid over this one in the viewer, the other in red and this one in blue, with sheets matched by number. Fade it, or click two points on each to line them up.",
+      "Slip sheet (Tools): swap in a new revision's sheets, matched by sheet number or order. Your markups, measurements, scale and viewports move onto the new sheets.",
       "Measurements stay live: changing the scale (or reshaping a measurement) recalculates every value and label. Labels can mix words with the value (“North wall: {value}”), and Edit label has a switch to show the calculated value again.",
       "Rotate markups from the right-click menu: 90° either way or any angle (lines, arrows, shapes, drawings, measurements, stamps and signatures); text boxes turn in quarter turns. Several selected turn together.",
       "PowerPoint files keep their slides: layout, pictures, shapes, tables, charts (bar, column, line, area, pie, doughnut) and SmartArt, with real searchable text.",
