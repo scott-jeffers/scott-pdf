@@ -2321,3 +2321,82 @@ body.presenting .tabbar {
     font-size: 15px;
   }
 }
+
+/* ---- Tool colours ------------------------------------------------------------
+   Each family of tools has its own colour, so they're quick to tell apart. */
+
+:root {
+  --c-edit: #475569;
+  --c-mark: #b45309;
+  --c-note: #2563eb;
+  --c-shape: #0f766e;
+  --c-sign: #be123c;
+  --c-form: #15803d;
+  --c-measure: #7c3aed;
+  --c-file: #0369a1;
+  --c-view: #4f46e5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --c-edit: #cbd5e1;
+    --c-mark: #fbbf24;
+    --c-note: #60a5fa;
+    --c-shape: #2dd4bf;
+    --c-sign: #fb7185;
+    --c-form: #4ade80;
+    --c-measure: #a78bfa;
+    --c-file: #38bdf8;
+    --c-view: #a5b4fc;
+  }
+}
+
+.tool-btn[data-tool="snapshot"],
+.tool-btn[data-tool="edit-text"],
+.tool-btn[data-tool="add-text"] { --tool: var(--c-edit); }
+.tool-btn[data-tool="highlight"],
+.tool-btn[data-tool="underline"],
+.tool-btn[data-tool="strikeout"],
+.tool-btn[data-tool="squiggly"] { --tool: var(--c-mark); }
+.tool-btn[data-tool="note"],
+.tool-btn[data-tool="text"],
+.tool-btn[data-tool="callout"],
+.tool-btn[data-tool="link"],
+.tool-btn[data-tool="edit-image"],
+.tool-btn[data-tool="stamp"] { --tool: var(--c-note); }
+.tool-btn[data-tool="line"],
+.tool-btn[data-tool="arrow"],
+.tool-btn[data-tool="rect"],
+.tool-btn[data-tool="ellipse"],
+.tool-btn[data-tool="polygon"],
+.tool-btn[data-tool="polyline"],
+.tool-btn[data-tool="cloud"],
+.tool-btn[data-tool="ink"] { --tool: var(--c-shape); }
+.tool-btn[data-tool="sign"],
+.tool-btn[data-tool="initials"],
+.tool-btn[data-tool="redact"] { --tool: var(--c-sign); }
+.tool-btn[data-tool^="field-"] { --tool: var(--c-form); }
+.tool-btn[data-tool^="m-"],
+#scale-btn { --tool: var(--c-measure); }
+
+.tool-btn[data-tool]:not([data-tool="select"]),
+#scale-btn {
+  color: var(--tool);
+}
+
+/* The chosen tool: tinted in its own colour. */
+.tool-btn[data-tool]:not([data-tool="select"])[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--tool) 16%, transparent);
+  color: var(--tool);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tool) 45%, transparent);
+}
+
+/* Main toolbar: file actions, view controls and the three workspaces. */
+#open-btn svg,
+#save-btn svg,
+#print-btn svg,
+#save-as-btn svg { color: var(--c-file); }
+#spread-btn svg,
+#rotate-view-btn svg,
+#present-btn svg { color: var(--c-view); }
+#organize-btn svg { color: var(--c-shape); }
+#tools-btn svg { color: var(--c-measure); }
