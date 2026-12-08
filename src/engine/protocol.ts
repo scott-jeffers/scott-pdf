@@ -161,6 +161,94 @@ export interface AnnotSpec {
   image?: ArrayBuffer;
 }
 
+// ---- Slides (PowerPoint), laid out in the page and drawn by the engine ----------
+
+export interface SlideRun {
+  text: string;
+  /** Points. */
+  size: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  color: RGB;
+  alpha: number;
+  family: "sans" | "serif" | "mono";
+  /** Horizontal squeeze to match the original font's width (Calibri is narrower than Helvetica). */
+  squeeze: number;
+  /** Superscript (+) or subscript (−), as a fraction of the size. */
+  baseline: number;
+}
+
+export interface SlidePara {
+  runs: SlideRun[];
+  align: "l" | "ctr" | "r" | "just";
+  /** Left margin of the text, points. */
+  marL: number;
+  /** First-line offset from marL (negative = hanging, where bullets sit). */
+  indent: number;
+  bullet: { text: string; color: RGB; scale: number; family: SlideRun["family"] } | null;
+  spaceBefore: number;
+  spaceAfter: number;
+  /** Line height as a multiple of the font size (1.2 is single spacing), or fixed points when `lineFixed`. */
+  line: number;
+  lineFixed: boolean;
+  /** Size to use for an empty paragraph's height. */
+  emptySize: number;
+}
+
+export interface SlideText {
+  paras: SlidePara[];
+  anchor: "t" | "ctr" | "b";
+  insets: [number, number, number, number];
+  wrap: boolean;
+  /** Shrink text to fit the box (PowerPoint's "shrink text on overflow"), with its saved scale. */
+  shrink: boolean;
+  fontScale: number;
+  lineReduction: number;
+  /** Vertical text, in degrees (90 or 270), drawn rotated. */
+  vert: number;
+}
+
+export interface SlideShape {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  flipH: boolean;
+  flipV: boolean;
+  geom: "rect" | "roundRect" | "ellipse" | "line" | "triangle" | "rtTriangle" | "diamond" | "chevron" | "rightArrow" | "leftArrow" | "homePlate" | "path" | "none";
+  /** For geom "path": points in shape space (0,0)-(w,h). */
+  path?: { points: [number, number][]; closed: boolean };
+  /** Corner radius for roundRect, as a fraction of the shorter side. */
+  radius: number;
+  fill: { color: RGB; alpha: number } | null;
+  line: { color: RGB; alpha: number; width: number; dash: boolean; headEnd: boolean; tailEnd: boolean } | null;
+  image: { index: number; crop: [number, number, number, number] } | null;
+  text: SlideText | null;
+}
+
+export interface Slide {
+  background: { color: RGB } | { image: number } | null;
+  shapes: SlideShape[];
+}
+
+export interface SlideDeck {
+  width: number;
+  height: number;
+  slides: Slide[];
+}
+
+/** Headers and footers carried over from a Word file, added to every page. */
+export interface PageDecorations {
+  stamps: StampSpec[];
+  /** Pictures (logos) in the header or footer; rect from the page's top-left, in points. */
+  images: { data: ArrayBuffer; x: number; y: number; width: number; height: number; fromBottom: boolean }[];
+  /** A different header and footer on the first page (Word's "Different first page"). */
+  first?: { stamps: StampSpec[]; images: PageDecorations["images"] };
+}
+
 export type StampPosition = "top-left" | "top-center" | "top-right" | "bottom-left" | "bottom-center" | "bottom-right" | "center";
 
 /** Text added to pages: page numbers, headers, footers, Bates numbers, watermarks. */
@@ -178,6 +266,8 @@ export interface StampSpec {
   rotation: number;
   /** Distance from the page edge in points. */
   margin: number;
+  /** Distance from the left or right edge, when it differs from `margin` (headers follow the page margins). */
+  marginX?: number;
   /** Number shown on the first stamped page. */
   startNumber: number;
   batesPrefix: string;
@@ -546,7 +636,9 @@ export interface EngineCalls {
   structure: { args: { pages: number[]; images: boolean }; result: PageStructure[] };
   "plain-text": { args: { pages: number[]; format: "text" | "html" }; result: string[] };
   /** Lay out HTML, text, Office or e-book data into a new PDF and open it. */
-  "open-reflow": { args: { data: ArrayBuffer; mime: string; width?: number; height?: number }; result: OpenResult };
+  /** Draw PowerPoint slides (read in the page) as a new PDF. */
+  "open-slides": { args: { deck: SlideDeck; images: ArrayBuffer[] }; result: OpenResult };
+  "open-reflow": { args: { data: ArrayBuffer; mime: string; width?: number; height?: number; decorations?: PageDecorations }; result: OpenResult };
   "page-has-text": { args: { pages: number[] }; result: boolean[] };
   "form-data": { args: Record<string, never>; result: { name: string; kind: FieldKind; value: string; page: number }[] };
   close: { args: Record<string, never>; result: null };

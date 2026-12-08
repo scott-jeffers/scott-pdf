@@ -19,6 +19,8 @@ export const RELEASES: Release[] = [
       "Present mode has an Exit button (and Esc) that works even where full screen isn't allowed, like iPhone; tap the right or left of the page to move.",
       "Right-click a page for Add note, Add text, Edit text, Rotate, Move to…, Find and Print. Move pages to any position (works on phones too).",
       "Search updates after undo, redo and replace. Tools confirm what they did, and no longer show a success message after an error.",
+      "PowerPoint files keep their slides: layout, pictures, shapes, tables, charts (bar, column, line, area, pie, doughnut) and SmartArt, with real searchable text.",
+      "Word files keep their page size, margins, headers and footers (with page numbers and logos).",
       "Dark mode by default, with a sun/moon switch in the toolbar and Light / Dark / Match system in Help.",
       "Better file conversion: wide spreadsheets fit the page, CSV becomes a table, Markdown tables, styled web pages and Word titles; WebP, AVIF and SVG images open (and HEIC where the browser can read it).",
       "A refreshed start screen: a clear drop area, recent files first, and a ⋯ menu (or right-click) on each to open, rename, discard unsaved changes or remove it.",

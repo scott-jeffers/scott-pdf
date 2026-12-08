@@ -4,6 +4,7 @@
 
 import * as mupdf from "mupdf";
 import { rearrangeKeepingForm } from "./pagecopy";
+import { slidesToPdf } from "./slides";
 import type {
   CallName,
   DocumentInfo,
@@ -11,6 +12,7 @@ import type {
   EditOp,
   History,
   OpenResult,
+  PageDecorations,
   OutlineEntry,
   RenderResult,
   Request,
@@ -164,6 +166,30 @@ function adopt(d: mupdf.PDFDocument): OpenResult {
 }
 
 /** Start the history from a document made here (images, converted files): its bytes become the base. */
+/** Add a Word file's header and footer to every page of its converted PDF. */
+function decorate(doc: mupdf.PDFDocument, d: PageDecorations): void {
+  const all = [...Array(doc.countPages()).keys()];
+  const add = (pages: number[], stamps: PageDecorations["stamps"], images: PageDecorations["images"]) => {
+    if (!pages.length) return;
+    // Page numbers count from the document's first page, even when the first page has its own header.
+    if (stamps.length) applyEdit(doc, { op: "stamp", pages, stamps: stamps.map((st) => ({ ...st, startNumber: pages[0] + 1 })), label: "Header and footer" });
+    for (const img of images)
+      for (const p of pages) {
+        const page = doc.loadPage(p);
+        const [, y0, , y1] = page.getBounds();
+        page.destroy();
+        const y = img.fromBottom ? y1 - y0 - img.y - img.height : img.y;
+        applyEdit(doc, { op: "image-place", page: p, rect: { x: img.x, y, width: img.width, height: img.height }, data: img.data, opacity: 1 });
+      }
+  };
+  try {
+    add(d.first ? all.slice(1) : all, d.stamps, d.images);
+    if (d.first) add([0], d.first.stamps, d.first.images);
+  } catch (err) {
+    console.warn("[convert] header/footer skipped", err);
+  }
+}
+
 function adoptCreated(created: mupdf.PDFDocument): OpenResult {
   const buf = created.saveToBuffer("garbage=3,compress=yes");
   const bytes = buf.asUint8Array().slice();
@@ -679,10 +705,17 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
       page.destroy();
       return out;
     }),
-  "open-reflow": ({ data, mime, width, height }) => {
+  "open-slides": ({ deck, images }) => {
     closeDocument();
     forceDirty = true;
-    return adoptCreated(reflowToPdf(data, mime, width, height));
+    return adoptCreated(slidesToPdf(deck, images));
+  },
+  "open-reflow": ({ data, mime, width, height, decorations }) => {
+    closeDocument();
+    forceDirty = true;
+    const created = reflowToPdf(data, mime, width, height);
+    if (decorations) decorate(created, decorations);
+    return adoptCreated(created);
   },
   "page-has-text": ({ pages }) =>
     pages.map((i) => {

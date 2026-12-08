@@ -540,7 +540,8 @@ function stampPages(doc: mupdf.PDFDocument, pages: number[], spec: StampSpec): v
     const tw = textWidth(font, text, spec.size);
     const m = spec.margin;
     const [v, h] = spec.position === "center" ? ["middle", "center"] : spec.position.split("-");
-    const anchorX = h === "left" ? m : h === "right" ? W - m : W / 2;
+    const mx = spec.marginX ?? m;
+    const anchorX = h === "left" ? mx : h === "right" ? W - mx : W / 2;
     const anchorY = v === "top" ? H - m - spec.size * 0.75 : v === "bottom" ? m : H / 2;
     const alignX = h === "left" ? 0 : h === "right" ? -tw : -tw / 2;
     const alignY = v === "middle" ? -spec.size * 0.35 : 0;

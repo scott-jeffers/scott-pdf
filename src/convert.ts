@@ -2,8 +2,8 @@
 // PowerPoint, HTML, Markdown and text. Everything runs on this device.
 
 import type { Engine } from "./engine/client";
-import type { PageStructure, StructLine } from "./engine/protocol";
-import { zip } from "./util";
+import type { PageDecorations, PageStructure, StampSpec, StructLine } from "./engine/protocol";
+import { engineImage, zip } from "./util";
 
 // ---- Into PDF -------------------------------------------------------------------
 
@@ -198,11 +198,227 @@ async function sheetsToHtml(data: ArrayBuffer): Promise<{ html: string; width: n
   return { html: htmlPage(parts.join("\n"), "body { margin: 36pt; font-size: 9pt; } td, th { font-size: 9pt; } h2 { font-size: 13pt; page-break-before: auto; }"), ...page };
 }
 
+// ---- Word: page size, margins, headers and footers ------------------------------------
+
+const NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+interface HFLine {
+  segs: { text: string; position: "left" | "center" | "right" }[];
+  size: number;
+  bold: boolean;
+  serif: boolean;
+  color: [number, number, number];
+}
+interface HFPart {
+  lines: HFLine[];
+  images: { data: ArrayBuffer; width: number; height: number; position: "left" | "center" | "right"; line: number }[];
+}
+
+const twips = (el: Element | null | undefined, attr: string, d: number) => {
+  const v = el?.getAttributeNS(NS_W, attr) ?? el?.getAttribute(`w:${attr}`);
+  return v ? Number(v) / 20 : d;
+};
+const wAttr = (el: Element | null | undefined, attr: string) => el?.getAttributeNS(NS_W, attr) ?? el?.getAttribute(`w:${attr}`) ?? null;
+const wKid = (el: Element | null | undefined, name: string) => (el ? Array.from(el.children).find((c) => c.localName === name) ?? null : null);
+
+async function readHeaderPart(zip: import("jszip"), path: string): Promise<HFPart> {
+  const file = zip.file(path);
+  if (!file) return { lines: [], images: [] };
+  const doc = new DOMParser().parseFromString(await file.async("string"), "application/xml");
+  const relsFile = zip.file(path.replace(/([^/]+)$/, "_rels/$1.rels"));
+  const rels = new Map<string, string>();
+  if (relsFile) {
+    const r = new DOMParser().parseFromString(await relsFile.async("string"), "application/xml");
+    for (const el of Array.from(r.documentElement.children)) rels.set(el.getAttribute("Id") ?? "", "word/" + (el.getAttribute("Target") ?? "").replace(/^\.\//, "").replace(/^\/word\//, ""));
+  }
+  const out: HFPart = { lines: [], images: [] };
+  const field = (instr: string) => (/\bNUMPAGES\b|\bSECTIONPAGES\b/i.test(instr) ? "{total}" : /\bPAGE\b/i.test(instr) ? "{n}" : /\b(DATE|TIME|PRINTDATE|SAVEDATE)\b/i.test(instr) ? "{date}" : "");
+
+  /** Text of a block (paragraph or cell), split at tabs into pieces. */
+  const readBlock = async (block: Element, lineIndex: number): Promise<{ pieces: string[]; size: number; bold: boolean; serif: boolean; color: [number, number, number] }> => {
+    const pieces: string[] = [""];
+    let size = 0;
+    let bold = false;
+    let serif = false;
+    let color: [number, number, number] = [0, 0, 0];
+    let inField = 0;
+    let showingResult = false;
+    let instr = "";
+    const walk = async (el: Element): Promise<void> => {
+      for (const c of Array.from(el.children)) {
+        const n = c.localName;
+        if (n === "rPr" && el.localName === "r") {
+          const sz = wAttr(wKid(c, "sz"), "val");
+          if (sz && !size) size = Number(sz) / 2;
+          if (wKid(c, "b") && wAttr(wKid(c, "b"), "val") !== "0") bold = true;
+          const font = wAttr(wKid(c, "rFonts"), "ascii") ?? "";
+          if (/times|georgia|cambria|garamond|serif/i.test(font)) serif = true;
+          const col = wAttr(wKid(c, "color"), "val");
+          if (col && /^[0-9a-f]{6}$/i.test(col)) color = [parseInt(col.slice(0, 2), 16) / 255, parseInt(col.slice(2, 4), 16) / 255, parseInt(col.slice(4, 6), 16) / 255];
+        } else if (n === "fldChar") {
+          const t = wAttr(c, "fldCharType");
+          if (t === "begin") {
+            inField++;
+            instr = "";
+            showingResult = false;
+          } else if (t === "separate") {
+            pieces[pieces.length - 1] += field(instr);
+            showingResult = true;
+          } else if (t === "end") {
+            if (!showingResult) pieces[pieces.length - 1] += field(instr);
+            inField = Math.max(0, inField - 1);
+            showingResult = false;
+          }
+        } else if (n === "instrText") instr += c.textContent ?? "";
+        else if (n === "fldSimple") {
+          pieces[pieces.length - 1] += field(wAttr(c, "instr") ?? "") || c.textContent || "";
+        } else if (n === "t") {
+          if (!(inField && showingResult)) pieces[pieces.length - 1] += c.textContent ?? "";
+        } else if (n === "tab" || n === "ptab") {
+          if (el.localName === "r") pieces.push("");
+        } else if (n === "drawing" || n === "pict") {
+          const blip = Array.from(c.getElementsByTagName("*")).find((e) => e.localName === "blip" || e.localName === "imagedata");
+          const id = blip?.getAttributeNS(NS_REL, "embed") ?? blip?.getAttributeNS(NS_REL, "id") ?? null;
+          const ext = Array.from(c.getElementsByTagName("*")).find((e) => e.localName === "extent");
+          const target = id ? rels.get(id) : null;
+          const img = target ? zip.file(target) : null;
+          if (img && ext && !/\.(emf|wmf)$/i.test(target!)) {
+            try {
+              const data = await engineImage(new Blob([await img.async("arraybuffer")]), target!);
+              const width = Number(ext.getAttribute("cx") ?? 0) / 12700;
+              const height = Number(ext.getAttribute("cy") ?? 0) / 12700;
+              if (width > 1 && height > 1) out.images.push({ data, width, height, position: pieces.length > 1 ? (pieces.length === 2 ? "center" : "right") : "left", line: lineIndex });
+            } catch {
+              /* a picture the browser can't read: left out */
+            }
+          }
+        } else if (n !== "pPr") await walk(c);
+      }
+    };
+    await walk(block);
+    return { pieces, size, bold, serif, color };
+  };
+
+  const root = doc.documentElement;
+  for (const block of Array.from(root.children)) {
+    if (block.localName === "p") {
+      const lineIndex = out.lines.length;
+      const b = await readBlock(block, lineIndex);
+      const jc = wAttr(wKid(wKid(block, "pPr"), "jc"), "val") ?? "left";
+      const texts = b.pieces.map((t) => t.replace(/\s+/g, " ").trim());
+      let segs: HFLine["segs"];
+      if (texts.length >= 3) segs = [{ text: texts[0], position: "left" }, { text: texts[1], position: "center" }, { text: texts.slice(2).join(" "), position: "right" }];
+      // Word's header and footer have a centre tab, then a right tab.
+      else if (texts.length === 2) segs = [{ text: texts[0], position: "left" }, { text: texts[1], position: "center" }];
+      else segs = [{ text: texts[0] ?? "", position: jc === "center" ? "center" : jc === "right" || jc === "end" ? "right" : "left" }];
+      segs = segs.filter((s) => s.text);
+      if (segs.length) out.lines.push({ segs, size: b.size || 10, bold: b.bold, serif: b.serif, color: b.color });
+    } else if (block.localName === "tbl") {
+      // A table in a header: each row is a line; its cells sit left, centre and right.
+      for (const tr of Array.from(block.children).filter((e) => e.localName === "tr")) {
+        const cells = Array.from(tr.children).filter((e) => e.localName === "tc");
+        const lineIndex = out.lines.length;
+        const read = await Promise.all(cells.map((tc) => readBlock(tc, lineIndex)));
+        const texts = read.map((r) => r.pieces.join(" ").replace(/\s+/g, " ").trim());
+        const pos: HFLine["segs"][number]["position"][] = texts.length === 1 ? ["left"] : texts.length === 2 ? ["left", "right"] : ["left", "center", "right"];
+        const segs = texts.map((text, i) => ({ text, position: pos[Math.min(i, pos.length - 1)] })).filter((s) => s.text);
+        const first = read.find((r) => r.size) ?? read[0];
+        if (segs.length) out.lines.push({ segs, size: first?.size || 10, bold: !!first?.bold, serif: !!first?.serif, color: first?.color ?? [0, 0, 0] });
+      }
+    }
+  }
+  return out;
+}
+
+function hfDecorations(part: HFPart, where: "top" | "bottom", edge: number, marginX: number, pageW: number): { stamps: StampSpec[]; images: PageDecorations["images"] } {
+  const stamps: StampSpec[] = [];
+  const images: PageDecorations["images"] = [];
+  // Line offsets from the edge: headers stack down, footers stack up.
+  const heights = part.lines.map((l) => l.size * 1.25);
+  let offset = 0;
+  const order = where === "top" ? part.lines.map((_, i) => i) : part.lines.map((_, i) => part.lines.length - 1 - i);
+  for (const i of order) {
+    const line = part.lines[i];
+    for (const seg of line.segs) {
+      stamps.push({
+        text: seg.text,
+        position: `${where}-${seg.position}` as StampSpec["position"],
+        size: line.size,
+        font: line.serif ? "Times-Roman" : line.bold ? "Helvetica-Bold" : "Helvetica",
+        color: line.color,
+        opacity: 1,
+        rotation: 0,
+        margin: edge + offset,
+        marginX,
+        startNumber: 1,
+        batesPrefix: "",
+        batesDigits: 6,
+      });
+    }
+    offset += heights[i];
+  }
+  for (const img of part.images) {
+    // Pictures sit beside the header text, as large as Word drew them.
+    const x = img.position === "left" ? marginX : img.position === "right" ? pageW - marginX - img.width : (pageW - img.width) / 2;
+    images.push({ data: img.data, x, y: edge, width: img.width, height: img.height, fromBottom: where === "bottom" });
+  }
+  return { stamps, images };
+}
+
+/** Page size, margins and the header and footer of a Word file's last section. */
+async function docxLayout(data: ArrayBuffer): Promise<{ width: number; height: number; margins: [number, number, number, number]; decorations?: PageDecorations }> {
+  const JSZip = (await import("jszip")).default;
+  const zip = await JSZip.loadAsync(data);
+  const xml = await zip.file("word/document.xml")?.async("string");
+  const fallback = { width: 612, height: 792, margins: [72, 72, 72, 72] as [number, number, number, number] };
+  if (!xml) return fallback;
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  const sects = doc.getElementsByTagNameNS(NS_W, "sectPr");
+  const sect = sects[sects.length - 1];
+  if (!sect) return fallback;
+  const pgSz = wKid(sect, "pgSz");
+  const pgMar = wKid(sect, "pgMar");
+  const width = twips(pgSz, "w", 612);
+  const height = twips(pgSz, "h", 792);
+  const margins: [number, number, number, number] = [twips(pgMar, "top", 72), twips(pgMar, "right", 72), twips(pgMar, "bottom", 72), twips(pgMar, "left", 72)];
+  const headerDist = twips(pgMar, "header", 36);
+  const footerDist = twips(pgMar, "footer", 36);
+  const relsXml = await zip.file("word/_rels/document.xml.rels")?.async("string");
+  const rels = new Map<string, string>();
+  if (relsXml) for (const el of Array.from(new DOMParser().parseFromString(relsXml, "application/xml").documentElement.children)) rels.set(el.getAttribute("Id") ?? "", "word/" + (el.getAttribute("Target") ?? "").replace(/^\/word\//, ""));
+  const refs = (name: string) => {
+    const m = new Map<string, string>();
+    for (const r of Array.from(sect.children).filter((c) => c.localName === name)) {
+      const id = r.getAttributeNS(NS_REL, "id");
+      const target = id ? rels.get(id) : null;
+      if (target) m.set(wAttr(r, "type") ?? "default", target);
+    }
+    return m;
+  };
+  const headers = refs("headerReference");
+  const footers = refs("footerReference");
+  if (!headers.size && !footers.size) return { width, height, margins };
+  const titlePg = !!wKid(sect, "titlePg") && wAttr(wKid(sect, "titlePg"), "val") !== "0";
+  const build = async (kind: "default" | "first") => {
+    const h = headers.get(kind);
+    const f = footers.get(kind);
+    const hp = h ? await readHeaderPart(zip, h) : { lines: [], images: [] };
+    const fp = f ? await readHeaderPart(zip, f) : { lines: [], images: [] };
+    const top = hfDecorations(hp, "top", headerDist, margins[3], width);
+    const bottom = hfDecorations(fp, "bottom", footerDist, margins[3], width);
+    return { stamps: [...top.stamps, ...bottom.stamps], images: [...top.images, ...bottom.images] };
+  };
+  const main = await build("default");
+  const decorations: PageDecorations = { ...main, ...(titlePg ? { first: await build("first") } : {}) };
+  return { width, height, margins, decorations };
+}
+
 /**
  * Turn a document of another kind into data the engine can lay out as PDF.
  * Returns the bytes, their MIME type and the page size.
  */
-export async function prepareForPdf(file: File, kind: SourceKind): Promise<{ data: ArrayBuffer; mime: string; width: number; height: number }> {
+export async function prepareForPdf(file: File, kind: SourceKind): Promise<{ data: ArrayBuffer; mime: string; width: number; height: number; decorations?: PageDecorations }> {
   const enc = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
   switch (kind) {
     case "docx": {
@@ -213,7 +429,11 @@ export async function prepareForPdf(file: File, kind: SourceKind): Promise<{ dat
         { arrayBuffer: await file.arrayBuffer() },
         { styleMap: ["p[style-name='Title'] => h1.title:fresh", "p[style-name='Subtitle'] => h2:fresh", "p[style-name='Quote'] => blockquote:fresh", "r[style-name='Strong'] => b"] },
       );
-      return { data: enc(htmlPage(value)), mime: "text/html", width: 612, height: 792 };
+      // The document's own page size, margins, header and footer.
+      const layout = await docxLayout(await file.arrayBuffer()).catch(() => null);
+      const [mt, mr, mb, ml] = layout?.margins ?? [72, 72, 72, 72];
+      const css = `@page { margin: ${mt}pt ${mr}pt ${mb}pt ${ml}pt; } body { margin: 0; }`;
+      return { data: enc(htmlPage(value, css)), mime: "text/html", width: layout?.width ?? 612, height: layout?.height ?? 792, decorations: layout?.decorations };
     }
     case "xlsx": {
       const sheet = await sheetsToHtml(await file.arrayBuffer());

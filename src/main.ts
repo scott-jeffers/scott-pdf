@@ -974,8 +974,17 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
     comments.clear();
     viewer.clear();
     if (organizer.isOpen) setOrganize(false);
-    const prepared = await prepareForPdf(file, kind);
-    const result = await engine.call("open-reflow", prepared, [prepared.data]);
+    let result: OpenResult;
+    let notes: string[] = [];
+    if (kind === "pptx") {
+      const { readPptx } = await import("./pptx");
+      const { deck, images, warnings } = await readPptx(await file.arrayBuffer());
+      notes = warnings;
+      result = await engine.call("open-slides", { deck, images }, images);
+    } else {
+      const prepared = await prepareForPdf(file, kind);
+      result = await engine.call("open-reflow", prepared, [prepared.data]);
+    }
     if (result.status !== "ok") throw new Error("conversion failed");
     state.name = `${baseName(file.name)}.pdf`;
     state.size = 0;
@@ -984,7 +993,8 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
     showDocument(result.info);
     addTab();
     scheduleAutosave(200);
-    if (kind === "pptx" || kind === "other-office") toast("Converted. Presentations and this format keep their text but not their layout or pictures.");
+    if (notes.length) toast(`Converted. ${notes.join(" ")}`);
+    else if (kind === "other-office") toast("Converted. This format keeps its text but not its layout or pictures.");
   } catch (err) {
     console.error(err);
     toast(`Couldn't convert “${file.name}”. ${err instanceof Error && err.message !== "conversion failed" ? err.message : "The file may be damaged or unsupported."}`);

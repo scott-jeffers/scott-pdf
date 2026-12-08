@@ -98,6 +98,15 @@ await signedPage.waitForSelector("dialog.tool-dialog[open] .form-note", { timeou
 const notes = await signedPage.$$eval("dialog.tool-dialog .form-note", (n) => n.map((x) => x.textContent));
 check(notes.length === 2 && notes.every((t) => t.includes("hasn't changed since it was signed")), "checks digital signatures");
 
+// A PowerPoint file becomes one page per slide, with its text and chart drawn.
+const deckPage = await browser.newPage(pageOptions);
+deckPage.on("pageerror", (e) => errors.push(e.message));
+await deckPage.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+await deckPage.goto(base);
+await deckPage.setInputFiles("#file-input", fixture("slides.pptx"));
+await deckPage.waitForSelector(".page.rendered", { timeout: 60000 });
+check((await deckPage.textContent("#page-count")).includes("2"), "converts a PowerPoint deck to pages");
+
 // Printing: each page goes to the print window at its own size and orientation.
 const printPage = await browser.newPage(pageOptions);
 printPage.on("pageerror", (e) => errors.push(e.message));
