@@ -2189,3 +2189,72 @@ body.presenting .tabbar {
 .doc-title:empty {
   visibility: hidden;
 }
+
+/* ---- Right-click menu ---------------------------------------------------- */
+
+.context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 190px;
+  max-width: 300px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--chrome);
+  color: var(--ink);
+  box-shadow: 0 12px 36px rgba(28, 27, 26, 0.22);
+  font-size: 13px;
+}
+
+.context-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.context-menu button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-menu button small {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.context-menu button:hover:not(:disabled),
+.context-menu button:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.context-menu button:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.context-menu button.danger:not(:disabled) {
+  color: var(--accent-text);
+}
+
+.context-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+@media (pointer: coarse) {
+  .context-menu button {
+    padding: 11px 12px;
+    font-size: 15px;
+  }
+}

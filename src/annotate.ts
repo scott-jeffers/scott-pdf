@@ -266,6 +266,55 @@ export class Annotator {
     this.host.onSelect(this.selection);
   }
 
+  /** Highlight, underline, strike out or redact the text between two points (from the right-click menu). */
+  async markText(page: number, from: Pt, to: Pt, kind: "highlight" | "underline" | "strikeout" | "squiggly" | "redact"): Promise<boolean> {
+    const quads = await this.engine.call("text-quads", { page, from, to });
+    if (!quads.length) return false;
+    if (kind === "redact") {
+      await this.create(page, { type: "Redact", quads });
+    } else {
+      const st = this.styles[kind];
+      await this.create(page, { type: MARKUP[kind], quads, color: st.color, opacity: st.opacity });
+    }
+    return true;
+  }
+
+  /** Add a sticky note at a point and open it for typing. */
+  async addNote(page: number, x: number, y: number): Promise<void> {
+    await this.create(page, { type: "Text", rect: { x: x - 10, y: y - 10, width: 20, height: 20 }, icon: "Comment" }, true);
+  }
+
+  /** Copy a markup, offset a little, and select the copy. */
+  async duplicate(a: AnnotData): Promise<void> {
+    const d = 12;
+    const shift = (p: Pt): Pt => [p[0] + d, p[1] + d];
+    const spec: AnnotSpec = {
+      type: a.type,
+      // Shapes defined by points take their bounds from those points.
+      rect: a.quads || a.vertices || a.ink || a.line ? undefined : { ...a.rect, x: a.rect.x + d, y: a.rect.y + d },
+      color: a.color,
+      interior: a.interior,
+      opacity: a.opacity,
+      borderWidth: a.borderWidth,
+      contents: a.contents,
+      quads: a.quads?.map((q) => q.map((v) => v + d)),
+      vertices: a.vertices?.map(shift),
+      ink: a.ink?.map((s) => s.map(shift)),
+      line: a.line ? [shift(a.line[0]), shift(a.line[1])] : undefined,
+      lineEnds: a.lineEnds,
+      cloudy: a.cloudy,
+      icon: a.icon,
+      fontSize: a.fontSize,
+      textColor: a.textColor ?? undefined,
+      author: this.host.author() || undefined,
+    };
+    const info = await this.host.edit({ op: "annot-add", page: a.page, spec });
+    if (info?.createdId !== undefined) {
+      await this.reload([a.page]);
+      this.select({ page: a.page, id: info.createdId });
+    }
+  }
+
   async deleteSelected(): Promise<void> {
     const sel = this.selected;
     if (!sel) return;
@@ -716,7 +765,7 @@ export class Annotator {
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (document.querySelector("dialog[open]")) return;
+    if (document.querySelector("dialog[open], .context-menu")) return;
     const t = e.target as HTMLElement;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
     if (this.poly && e.key === "Enter") {

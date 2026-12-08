@@ -108,6 +108,15 @@ export class Search {
     this.els.input.select();
   }
 
+  /** Open the bar and search for this text. */
+  openWith(text: string): void {
+    this.els.bar.hidden = false;
+    this.els.toggle.setAttribute("aria-pressed", "true");
+    this.els.input.value = text;
+    void this.start(text);
+    this.els.input.focus();
+  }
+
   close(): void {
     this.els.bar.hidden = true;
     this.els.toggle.setAttribute("aria-pressed", "false");

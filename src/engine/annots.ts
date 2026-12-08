@@ -213,6 +213,26 @@ export function deleteAnnots(doc: mupdf.PDFDocument, items: { page: number; id: 
   }
 }
 
+/** Move a markup to the top (drawn last) or bottom of the page's markup list. */
+export function reorderAnnot(doc: mupdf.PDFDocument, index: number, id: number, to: "front" | "back"): void {
+  const pageObj = doc.findPage(index);
+  const annots = pageObj.get("Annots");
+  if (!annots.isArray()) return;
+  const refs: mupdf.PDFObject[] = [];
+  let target: mupdf.PDFObject | null = null;
+  for (let i = 0; i < annots.length; i++) {
+    const ref = annots.get(i);
+    if (ref.isIndirect() && ref.asIndirect() === id) target = ref;
+    else refs.push(ref);
+  }
+  if (!target) return;
+  const out = doc.newArray();
+  if (to === "back") out.push(target);
+  for (const r of refs) out.push(r);
+  if (to === "front") out.push(target);
+  pageObj.put("Annots", out);
+}
+
 /** Quads covering the text between two points, for highlight/underline/strikeout. */
 export function textQuads(doc: mupdf.PDFDocument, index: number, from: Pt, to: Pt): number[][] {
   const page = doc.loadPage(index);

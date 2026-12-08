@@ -3,7 +3,7 @@
 
 import * as mupdf from "mupdf";
 import type { EditOp, Metadata, Permission, SaveOptions, StampSpec } from "./protocol";
-import { addAnnot, deleteAnnots, importAnnot, updateAnnot } from "./annots";
+import { addAnnot, deleteAnnots, reorderAnnot, importAnnot, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
 import { findReplace, makePdfa, replaceText, searchRegex } from "./convert";
@@ -222,6 +222,10 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
     case "annot-update": {
       updateAnnot(doc, op.page, op.id, op.spec, op.move);
       return op.move ? "Move markup" : "Edit markup";
+    }
+    case "annot-order": {
+      reorderAnnot(doc, op.page, op.id, op.to);
+      return op.to === "front" ? "Bring markup to front" : "Send markup to back";
     }
     case "annot-delete": {
       deleteAnnots(doc, op.items);

@@ -12,9 +12,21 @@ export interface FormHost {
   deleteLink(page: number, index: number, label: string): void;
 }
 
+export type LayerTarget = { kind: "field"; field: WidgetData } | { kind: "link"; link: LinkData; page: number; index: number };
+
 export class FormLayer {
   private shown = new Map<number, HTMLElement>();
   private fields = new Map<number, WidgetData[]>();
+  private targets = new WeakMap<Element, LayerTarget>();
+
+  /** The field or link under an element, for the right-click menu. */
+  targetOf(el: Element): LayerTarget | null {
+    for (let e: Element | null = el; e && !e.classList.contains("form-layer"); e = e.parentElement) {
+      const t = this.targets.get(e);
+      if (t) return t;
+    }
+    return null;
+  }
 
   constructor(
     private engine: Engine,
@@ -152,19 +164,13 @@ export class FormLayer {
     el.style.top = `${f.rect.y}px`;
     el.style.width = `${f.rect.width}px`;
     el.style.height = `${f.rect.height}px`;
-    el.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      void this.properties(f);
-    });
+    this.targets.set(el, { kind: "field", field: f });
     return el;
   }
 
   private link(l: LinkData, page: number, index: number): HTMLElement {
     const a = document.createElement("a");
-    a.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      this.host.deleteLink(page, index, l.page !== null ? `page ${l.page + 1}` : l.uri);
-    });
+    this.targets.set(a, { kind: "link", link: l, page, index });
     a.className = "pdf-link";
     Object.assign(a.style, { left: `${l.rect.x}px`, top: `${l.rect.y}px`, width: `${l.rect.width}px`, height: `${l.rect.height}px` });
     if (l.page !== null) {

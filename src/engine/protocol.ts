@@ -189,6 +189,7 @@ export type EditOp =
   | { op: "compress-images"; maxDpi: number; quality: number }
   | { op: "annot-add"; page: number; spec: AnnotSpec }
   | { op: "annot-update"; page: number; id: number; spec: Partial<AnnotSpec>; move?: { dx: number; dy: number } }
+  | { op: "annot-order"; page: number; id: number; to: "front" | "back" }
   | { op: "annot-delete"; items: { page: number; id: number }[] }
   | { op: "annot-import"; items: XfdfAnnot[] }
   | { op: "flatten"; annotations: boolean; forms: boolean }

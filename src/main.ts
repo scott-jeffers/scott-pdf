@@ -1,16 +1,17 @@
+import { installContextMenu, type MenuEntry } from "./contextmenu";
 import { announceSignatures, digitalSign, showSignatures, type SigningHost } from "./signing";
 import "./styles.css";
 import { registerSW } from "virtual:pwa-register";
 import { Annotator, css, type Style, type ToolId } from "./annotate";
 import { CommentsPanel } from "./comments";
 import { confirmDialog } from "./dialog";
-import { FormLayer } from "./formfields";
+import { FormLayer, type FormHost } from "./formfields";
 import { getSignature, imageSize } from "./sign";
 import { prepareForPdf, sourceKind } from "./convert";
 import * as session from "./session";
 import { printPages } from "./print";
 import { openForm } from "./dialog";
-import type { OutlineEntry, OutlineInput } from "./engine/protocol";
+import type { AnnotData, LinkData, OutlineEntry, OutlineInput, Pt, WidgetData } from "./engine/protocol";
 import { parseRanges } from "./util";
 import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength } from "./measure";
 import { Engine } from "./engine/client";
@@ -121,7 +122,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   },
 });
 
-const formLayer: FormLayer = new FormLayer(engine, viewer, {
+const formHost: FormHost = {
   edit: (op) => edit(op),
   goTo: (page) => viewer.goTo(page),
   async deleteLink(page, index, label) {
@@ -159,7 +160,8 @@ const formLayer: FormLayer = new FormLayer(engine, viewer, {
       spec: { type: "Stamp", image: png, rect: { x: field.rect.x + (field.rect.width - w) / 2, y: field.rect.y + (field.rect.height - h) / 2, width: w, height: h }, author: authorName() || undefined },
     });
   },
-});
+};
+const formLayer: FormLayer = new FormLayer(engine, viewer, formHost);
 
 const signingHost: SigningHost = {
   engine,
@@ -177,6 +179,146 @@ const signingHost: SigningHost = {
     await save();
   },
 };
+
+// ---- Right-click menus ----
+
+/** Start and end points (page space) of the text selection on one page. */
+function selectionOnPage(): { page: number; from: Pt; to: Pt; text: string } | null {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const range = sel.getRangeAt(0);
+  if (!$("pages").contains(range.commonAncestorContainer)) return null;
+  const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+  if (!rects.length) return null;
+  const first = rects[0];
+  const start = viewer.pageFromPoint(first.left + 1, first.top + first.height / 2);
+  if (!start) return null;
+  // Stay on the page where the selection starts.
+  let last = first;
+  for (const r of rects) {
+    const hit = viewer.pageFromPoint(r.right - 1, r.top + r.height / 2);
+    if (hit && hit.page === start.page) last = r;
+  }
+  const end = viewer.pointOnPage(start.page, last.right - 1, last.top + last.height / 2);
+  return { page: start.page, from: [start.x, start.y], to: [end.x, end.y], text: sel.toString() };
+}
+
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied.");
+  } catch {
+    toast("Couldn't copy. Your browser blocked access to the clipboard.");
+  }
+}
+
+function annotMenu(a: AnnotData): MenuEntry[] {
+  const isText = a.type === "FreeText";
+  const kind = a.type === "Text" ? "note" : isText ? "text" : "markup";
+  const copyable = (a.contents ?? "").trim();
+  return [
+    { label: isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
+    { label: "Copy text", disabled: !copyable, run: () => copyText(copyable) },
+    { label: "Duplicate", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
+    "-",
+    { label: "Bring to front", run: () => edit({ op: "annot-order", page: a.page, id: a.id, to: "front" }).then(() => annotator.reload([a.page])) },
+    { label: "Send to back", run: () => edit({ op: "annot-order", page: a.page, id: a.id, to: "back" }).then(() => annotator.reload([a.page])) },
+    "-",
+    { label: `Delete ${kind}`, hint: "Del", danger: true, run: () => annotator.deleteSelected() },
+  ];
+}
+
+function fieldMenu(f: WidgetData): MenuEntry[] {
+  const fillable = f.kind !== "signature" && f.kind !== "button";
+  return [
+    ...(f.kind === "signature"
+      ? [{ label: f.signed ? "Check signature" : "Sign", run: () => formHost.sign(f) }]
+      : []),
+    { label: "Clear value", disabled: !fillable || !f.value || f.readOnly, run: () => edit({ op: "field-set", page: f.page, id: f.id, value: "" }).then(() => undefined) },
+    { label: "Properties…", run: () => formLayer.properties(f) },
+    "-",
+    { label: "Delete field", danger: true, disabled: !!f.signed, run: () => edit({ op: "field-delete", page: f.page, id: f.id }).then(() => undefined) },
+  ];
+}
+
+function linkMenu(l: LinkData, page: number, index: number): MenuEntry[] {
+  const web = l.page === null && /^(https?:|mailto:|tel:)/i.test(l.uri);
+  return [
+    l.page !== null
+      ? { label: `Go to page ${l.page + 1}`, run: () => viewer.goTo(l.page!) }
+      : { label: "Open link", disabled: !web, run: () => void window.open(l.uri, "_blank", "noopener,noreferrer") },
+    ...(l.page === null ? [{ label: "Copy link address", run: () => copyText(l.uri) }] : []),
+    "-",
+    { label: "Remove link", danger: true, run: () => formHost.deleteLink(page, index, l.page !== null ? `page ${l.page + 1}` : l.uri) },
+  ];
+}
+
+function textMenu(s: NonNullable<ReturnType<typeof selectionOnPage>>, x: number, y: number): MenuEntry[] {
+  const mark = (kind: "highlight" | "underline" | "strikeout" | "redact") => async () => {
+    if (await annotator.markText(s.page, s.from, s.to, kind)) window.getSelection()?.removeAllRanges();
+  };
+  const at = viewer.pageFromPoint(x, y);
+  const oneLine = s.text.trim().replace(/\s+/g, " ");
+  return [
+    { label: "Copy", hint: /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘C" : "Ctrl+C", run: () => copyText(s.text) },
+    "-",
+    { label: "Highlight", run: mark("highlight") },
+    { label: "Underline", run: mark("underline") },
+    { label: "Strike out", run: mark("strikeout") },
+    { label: "Mark for redaction", run: mark("redact") },
+    { label: "Add note", run: () => annotator.addNote(s.page, at?.page === s.page ? at.x : s.to[0], at?.page === s.page ? at.y : s.to[1]) },
+    "-",
+    { label: `Search for “${oneLine.length > 24 ? oneLine.slice(0, 24) + "…" : oneLine}”`, disabled: !oneLine || oneLine.length > 100, run: () => search.openWith(oneLine) },
+  ];
+}
+
+function thumbMenu(i: number): MenuEntry[] {
+  const info = state.info;
+  if (!info) return [];
+  const n = info.pageCount;
+  const order = (fn: (o: number[]) => number[]) => fn([...Array(n).keys()]);
+  return [
+    { label: "Rotate right", run: () => edit({ op: "rotate", pages: [i], degrees: 90 }).then(() => undefined) },
+    { label: "Rotate left", run: () => edit({ op: "rotate", pages: [i], degrees: -90 }).then(() => undefined) },
+    "-",
+    { label: "Insert blank page after", run: () => edit({ op: "insert-blank", at: i + 1, width: info.pages[i].width, height: info.pages[i].height, count: 1 }).then(() => undefined) },
+    { label: "Duplicate page", run: () => edit({ op: "rearrange", order: order((o) => [...o.slice(0, i + 1), i, ...o.slice(i + 1)]), label: "Duplicate page" }).then(() => undefined) },
+    { label: "Extract page…", run: () => extractPages(toolContext, [i]) },
+    "-",
+    { label: "Delete page", danger: true, disabled: n < 2, run: () => edit({ op: "rearrange", order: order((o) => o.filter((p) => p !== i)), label: "Delete page" }).then(() => undefined) },
+  ];
+}
+
+installContextMenu(
+  document.body,
+  (target, x, y) => {
+    if (!state.info) return null;
+    // Form fields: while filling in, text boxes keep the browser's menu (paste, spelling).
+    const field = formLayer.targetOf(target);
+    if (field?.kind === "field") {
+      const typing = target.matches("input:not([type=checkbox]):not([type=radio]), textarea");
+      return typing && $("markup-bar").hidden ? null : fieldMenu(field.field);
+    }
+    if (target.closest("input, textarea, select, [contenteditable], dialog, .context-menu")) return null;
+    const box = target.closest<HTMLElement>(".annot-box");
+    if (box) {
+      const page = Number(box.dataset.page);
+      const id = Number(box.dataset.id);
+      annotator.select({ page, id });
+      const a = annotator.selection;
+      return a ? annotMenu(a) : null;
+    }
+    const layered = formLayer.targetOf(target);
+    if (layered?.kind === "field") return fieldMenu(layered.field);
+    if (layered?.kind === "link") return linkMenu(layered.link, layered.page, layered.index);
+    const thumb = target.closest<HTMLElement>("#thumbs .thumb");
+    if (thumb) return thumbMenu(Number(thumb.dataset.index));
+    const s = selectionOnPage();
+    if (s && target.closest("#pages")) return textMenu(s, x, y);
+    return null;
+  },
+  (target) => (target.closest(".thumb") ? "Page actions" : target.closest(".annot-box") ? "Markup actions" : "Actions"),
+);
 
 // ---- Editing page text ------------------------------------------------------------
 
@@ -1032,7 +1174,7 @@ window.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
-  if (document.querySelector("dialog[open]")) return;
+  if (document.querySelector("dialog[open], .context-menu")) return;
   if (mod && key === "o" && !e.shiftKey) {
     e.preventDefault();
     void chooseFiles();
@@ -1501,7 +1643,7 @@ async function showHelp(): Promise<void> {
 $("help-btn").addEventListener("click", () => void showHelp());
 
 window.addEventListener("keydown", (e) => {
-  if (document.querySelector("dialog[open]")) return;
+  if (document.querySelector("dialog[open], .context-menu")) return;
   const t = e.target as HTMLElement;
   const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable;
   const mod = e.ctrlKey || e.metaKey;
