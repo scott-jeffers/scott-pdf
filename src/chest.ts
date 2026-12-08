@@ -9,6 +9,8 @@ import { download } from "./util";
 export interface ChestTool {
   id: string;
   name: string;
+  /** A bar tool saved with its style: picking it draws with that tool and style. */
+  preset?: { tool: string; style: Record<string, unknown>; icon: string };
   /** Markups relative to the tool's centre. */
   specs: AnnotSpec[];
   w: number;
@@ -18,6 +20,8 @@ export interface ChestTool {
 export interface ChestHost {
   /** Start placing a tool (null stops). */
   start(tool: ChestTool | null): void;
+  /** Draw with a saved tool and style. */
+  preset(tool: ChestTool): void;
   toast(msg: string): void;
 }
 
@@ -53,7 +57,18 @@ export class ToolChest {
     this.main.setAttribute("aria-haspopup", "menu");
     this.main.setAttribute("aria-pressed", "false");
     this.main.innerHTML = `<svg viewBox="0 0 24 24"><path d="M3 9h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="currentColor" fill-opacity=".2"/><path d="M3 9l2-4h14l2 4M3 13h18M10 13v2h4v-2"/></svg>`;
-    this.wrap.append(this.main);
+    // A ▾ like the other families have; the chest button itself opens the menu too.
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "family-more";
+    more.setAttribute("aria-label", "Open the Tool Chest");
+    more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+    more.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (this.menu.hidden) this.open();
+      else this.close();
+    });
+    this.wrap.append(this.main, more);
     this.menu = document.createElement("div");
     this.menu.className = "tool-menu chest-menu";
     this.menu.dataset.family = "chest";
@@ -86,13 +101,13 @@ export class ToolChest {
     const list = this.tools
       .map(
         (t) => `<div class="chest-row${t.id === this.active ? " active" : ""}" data-id="${t.id}">
-          <button type="button" class="tool-item chest-pick" role="menuitem">${preview(t)}<span class="tool-name">${esc(t.name)}</span></button>
+          <button type="button" class="tool-item chest-pick" role="menuitem">${t.preset ? presetPreview(t) : preview(t)}<span class="tool-name">${esc(t.name)}</span></button>
           <button type="button" class="icon-btn chest-del" title="Remove from Tool Chest" aria-label="Remove ${esc(t.name)}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
         </div>`,
       )
       .join("");
     this.menu.innerHTML = `<div class="menu-heading">Tool Chest</div>
-      ${list || `<p class="chest-empty">Save any markup you use often: select it (or several), right-click and choose <b>Add to Tool Chest</b>. It stays in this browser.</p>`}
+      ${list || `<p class="chest-empty">Two ways to fill it:<br>• Right-click a tool on this bar and choose <b>Add to Tool Chest</b> to keep it with its colour and line.<br>• Right-click a markup on the page (or several) to keep a copy you can place again with a click.<br>It stays in this browser; Export to move it.</p>`}
       <div class="chest-foot">
         <button type="button" class="btn small" data-act="import">Import…</button>
         <button type="button" class="btn small" data-act="export" ${this.tools.length ? "" : "disabled"}>Export</button>
@@ -100,8 +115,13 @@ export class ToolChest {
     for (const row of this.menu.querySelectorAll<HTMLElement>(".chest-row")) {
       const t = this.tools.find((x) => x.id === row.dataset.id)!;
       row.querySelector(".chest-pick")!.addEventListener("click", () => {
-        this.active = t.id;
         this.close();
+        if (t.preset) {
+          this.active = null;
+          this.host.preset(t);
+          return;
+        }
+        this.active = t.id;
         this.host.start(t);
       });
       row.querySelector(".chest-del")!.addEventListener("click", () => {
@@ -158,6 +178,20 @@ export class ToolChest {
     });
     input.click();
     this.close();
+  }
+
+  /** Save a bar tool with its current style. */
+  async addPreset(tool: string, label: string, icon: string, style: Record<string, unknown>): Promise<void> {
+    const v = await openForm({
+      title: "Add to Tool Chest",
+      description: `Keep ${label.toLowerCase()} with its current colour, line and fill, to pick it again from the Tool Chest.`,
+      fields: [{ kind: "text", key: "name", label: "Name", value: label, required: true }],
+      submitLabel: "Save tool",
+    });
+    if (!v) return;
+    this.tools.push({ id: crypto.randomUUID(), name: String(v.name).trim(), specs: [], w: 0, h: 0, preset: { tool, style, icon } });
+    this.save();
+    this.host.toast(`Saved “${String(v.name).trim()}” in the Tool Chest.`);
   }
 
   /** Save the selected markups as one tool. */
@@ -237,4 +271,11 @@ function preview(t: ChestTool): string {
     })
     .join("");
   return `<svg class="chest-preview" viewBox="${vb}" preserveAspectRatio="xMidYMid meet">${body}</svg>`;
+}
+
+/** A saved bar tool: its icon in its colour. */
+function presetPreview(t: ChestTool): string {
+  const c = t.preset!.style.color as [number, number, number] | undefined;
+  const color = c ? css(c) : "currentColor";
+  return t.preset!.icon.replace("<svg", `<svg class="chest-preview" style="color:${color}"`);
 }

@@ -591,6 +591,18 @@ installContextMenu(
   document.body,
   (target, x, y) => {
     if (target.closest("#snap-btn")) return snapMenu();
+    // A tool on the Markup bar (or in one of its menus): keep it in the Tool Chest.
+    const toolEl = target.closest<HTMLElement>("#markup-bar .family-main[data-tool], .tool-menu .tool-btn[data-tool]");
+    if (toolEl && toolEl.dataset.tool !== "select") {
+      const tool = toolEl.dataset.tool as ToolId;
+      const btn = document.querySelector<HTMLElement>(`.tool-btn[data-tool="${tool}"]`);
+      const label = (btn?.getAttribute("aria-label") ?? tool).replace(/\s*\(.*\)\s*$/, "");
+      const icon = btn?.querySelector("svg")?.outerHTML ?? "";
+      return [
+        { label: `Use ${label}`, run: () => annotator.setTool(tool) },
+        { label: "Add to Tool Chest…", run: () => chest.addPreset(tool, label, icon, { ...annotator.styleFor(tool) }) },
+      ];
+    }
     const spTag = target.closest<HTMLElement>(".space-tag");
     if (spTag) return spaceMenu(Number(spTag.dataset.page), Number(spTag.dataset.index));
     const vpTag = target.closest<HTMLElement>(".viewport-tag");
@@ -901,9 +913,15 @@ const chest = new ToolChest({
     annotator.setTool("chest");
     $("markup-hint").textContent = `${tool.name}: click to place it · Esc when you're done`;
   },
+  preset: (t) => {
+    if (!t.preset) return;
+    setMarkup(true);
+    annotator.usePreset(t.preset.tool as ToolId, t.preset.style as Partial<Style>);
+  },
   toast: (m) => toast(m),
 });
-document.querySelector('.tool-family[data-family="stamp"]')?.after(chest.wrap);
+// The Tool Chest holds your own tools, so it comes after all the built-in families.
+document.querySelector('.tool-family[data-family="measure"]')?.after(chest.wrap);
 
 function showToolState(tool: ToolId, style: Style): void {
   for (const b of document.querySelectorAll<HTMLElement>(".tool-btn")) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));

@@ -217,6 +217,19 @@ export class Annotator {
     window.addEventListener("keydown", (e) => this.onKey(e), true);
   }
 
+  /** A tool's current style (colour, line, fill…). */
+  styleFor(tool: ToolId): Style {
+    return { ...this.styles[tool] };
+  }
+
+  /** Use a tool with a saved style (a Tool Chest preset). */
+  usePreset(tool: ToolId, style: Partial<Style>): void {
+    this.select(null);
+    Object.assign(this.styles[tool], style);
+    saveStyles(this.styles);
+    this.setTool(tool);
+  }
+
   get style(): Style {
     return this.styles[this.tool];
   }
