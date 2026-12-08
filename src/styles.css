@@ -1,4 +1,6 @@
 :root {
+  /* Native controls, dropdown menus and scrollbars follow the theme. */
+  color-scheme: light dark;
   --ink: #1c1b1a;
   --ink-2: #4a4744;
   --ink-3: #6b6661;
@@ -11,6 +13,9 @@
   --accent-soft: #f7e3df;
   /* Accent for text and icons on light fills (meets WCAG AA contrast). */
   --accent-text: #a5321f;
+  /* Text boxes and dropdowns. */
+  --field-bg: #ffffff;
+  --field-ink: #1c1b1a;
   --focus: #2f6fdb;
   --radius: 8px;
   --toolbar-h: 52px;
@@ -34,6 +39,8 @@
     --accent: #e2594a;
     --accent-soft: #3a2420;
     --accent-text: #ff8b7c;
+    --field-bg: #161514;
+    --field-ink: #f1eeea;
     --focus: #6b9bf0;
     --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 20px rgba(0, 0, 0, 0.35);
   }
@@ -188,18 +195,11 @@ body:not(.has-doc) .doc-only {
   padding: 0 4px;
   border: 1px solid var(--line);
   border-radius: 5px;
-  background: var(--paper);
+  background: var(--field-bg);
   color: var(--ink);
   text-align: center;
   font-variant-numeric: tabular-nums;
   box-sizing: content-box;
-}
-
-@media (prefers-color-scheme: dark) {
-  #page-input,
-  #zoom-select {
-    background: var(--desk);
-  }
 }
 
 #zoom-select {
@@ -207,10 +207,12 @@ body:not(.has-doc) .doc-only {
   padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: 5px;
-  background: var(--paper);
+  background: var(--field-bg);
+  color: var(--field-ink);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
+
 
 .doc-title {
   margin: 0;
@@ -633,8 +635,8 @@ dialog p {
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--paper);
-  color: #1c1b1a;
+  background: var(--field-bg);
+  color: var(--field-ink);
 }
 
 .dialog-actions {
@@ -1094,8 +1096,8 @@ body.organizing .view-only {
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--paper);
-  color: #1c1b1a;
+  background: var(--field-bg);
+  color: var(--field-ink);
 }
 
 .field input[type="file"] {
@@ -1109,7 +1111,7 @@ body.organizing .view-only {
   padding: 2px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--paper);
+  background: var(--field-bg);
 }
 
 .field-checkbox > label {
@@ -1265,8 +1267,8 @@ body.organizing .view-only {
   padding: 0 4px;
   border: 1px solid var(--line);
   border-radius: 5px;
-  background: var(--paper);
-  color: #1c1b1a;
+  background: var(--field-bg);
+  color: var(--field-ink);
 }
 
 .markup-hint {
@@ -1368,8 +1370,8 @@ body.organizing .view-only {
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 5px;
-  background: var(--paper);
-  color: #1c1b1a;
+  background: var(--field-bg);
+  color: var(--field-ink);
   min-width: 0;
 }
 
@@ -1404,8 +1406,8 @@ body.organizing .view-only {
   margin-bottom: 6px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--paper);
-  color: #1c1b1a;
+  background: var(--field-bg);
+  color: var(--field-ink);
 }
 
 .cm-main {
@@ -1541,8 +1543,8 @@ body.organizing .view-only {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--paper);
-  color: #1c1b1a;
+  background: var(--field-bg);
+  color: var(--field-ink);
   font: inherit;
   resize: vertical;
 }
@@ -1845,8 +1847,8 @@ body {
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--paper);
-  color: #1c1b1a;
+  background: var(--field-bg);
+  color: var(--field-ink);
   text-align: left;
   cursor: pointer;
 }
@@ -1940,8 +1942,8 @@ body {
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 5px;
-  background: var(--paper);
-  color: #1c1b1a;
+  background: var(--field-bg);
+  color: var(--field-ink);
 }
 
 #spread-btn[aria-pressed="true"] {
