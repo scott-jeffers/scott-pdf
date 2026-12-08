@@ -246,7 +246,31 @@ export function textQuads(doc: mupdf.PDFDocument, index: number, from: Pt, to: P
   const page = doc.loadPage(index);
   const [ox, oy] = origin(page);
   const st = page.toStructuredText("preserve-whitespace");
-  const quads = st.highlight([from[0] + ox, from[1] + oy], [to[0] + ox, to[1] + oy], 1000);
+  let a: Pt = [from[0] + ox, from[1] + oy];
+  let b: Pt = [to[0] + ox, to[1] + oy];
+  let quads = st.highlight(a, b, 1000);
+  if (!quads.length) {
+    // A drag in the gap between lines: move each end onto the nearest line close by.
+    const lines: mupdf.Rect[] = [];
+    st.walk({ beginLine: (bbox) => void lines.push(bbox) });
+    const snap = (p: Pt): Pt => {
+      let best: mupdf.Rect | null = null;
+      let bestD = 12; // points: farther than this, it wasn't meant for any line
+      for (const r of lines) {
+        const dx = p[0] < r[0] ? r[0] - p[0] : p[0] > r[2] ? p[0] - r[2] : 0;
+        const dy = p[1] < r[1] ? r[1] - p[1] : p[1] > r[3] ? p[1] - r[3] : 0;
+        if (dx > 40) continue;
+        if (dy < bestD) {
+          bestD = dy;
+          best = r;
+        }
+      }
+      return best ? [p[0], (best[1] + best[3]) / 2] : p;
+    };
+    a = snap(a);
+    b = snap(b);
+    quads = st.highlight(a, b, 1000);
+  }
   st.destroy();
   page.destroy();
   return quads.map((q) => q.map((v, i) => v - (i % 2 ? oy : ox)));

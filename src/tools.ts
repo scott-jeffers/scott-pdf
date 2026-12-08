@@ -565,8 +565,11 @@ export const TOOLS: Tool[] = [
         submitLabel: "Flatten",
         validate: (v) => (v.annots || v.forms ? null : "Choose something to flatten."),
       });
-      if (v && (await ctx.edit({ op: "flatten", annotations: !!v.annots, forms: !!v.forms })))
-        ctx.toast(`${v.annots && v.forms ? "Markup and form fields are" : v.annots ? "Markup is" : "Form fields are"} now part of the page. Undo with Ctrl+Z.`);
+      if (!v) return;
+      const info = (await ctx.edit({ op: "flatten", annotations: !!v.annots, forms: !!v.forms })) as { count?: number } | null;
+      if (!info) return;
+      const n = info.count ?? 0;
+      ctx.toast(`Flattened ${n} ${n === 1 ? "item" : "items"} into the page. Undo with Ctrl+Z.`);
     },
   },
 

@@ -269,7 +269,20 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       return "Import comments";
     }
     case "flatten": {
+      // Count what's there first, so "nothing to flatten" can be said plainly.
+      let markup = 0;
+      let fields = 0;
+      for (let i = 0, n = doc.countPages(); i < n; i++) {
+        const page = doc.loadPage(i);
+        if (op.annotations) markup += page.getAnnotations().filter((a) => !["Link", "Popup"].includes(a.getType())).length;
+        if (op.forms) fields += page.getWidgets().length;
+        page.destroy();
+      }
+      if (!markup && !fields) {
+        throw new Error(op.annotations && op.forms ? "There's no markup or form field to flatten." : op.annotations ? "There's no markup to flatten." : "There are no form fields to flatten.");
+      }
       doc.bake(op.annotations, op.forms);
+      lastCount = markup + fields;
       return "Flatten";
     }
     case "rotate": {
