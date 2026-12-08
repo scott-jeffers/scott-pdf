@@ -29,7 +29,23 @@ const PRESETS: [string, number, string][] = [
   ["1:1000", 1000 * 0.0254, "m"],
 ];
 
-const UNIT_LABEL: Record<string, string> = { ft: "feet", in: "inches", m: "metres", cm: "centimetres", mm: "millimetres" };
+const UNIT_LABEL: Record<string, string> = { ft: "feet", in: "inches", yd: "yards", mi: "miles", m: "metres", cm: "centimetres", mm: "millimetres", km: "kilometres" };
+
+/** Points per paper unit. */
+const PAPER: Record<string, number> = { in: 72, mm: 72 / 25.4, cm: 72 / 2.54, pt: 1 };
+const PAPER_LABEL: Record<string, string> = { in: "inches", mm: "millimetres", cm: "centimetres", pt: "points" };
+
+const trim = (n: number) => String(Number(n.toFixed(6)));
+
+/** A readable label for a custom scale, e.g. 1" = 20' or 1:75. */
+function customLabel(paper: number, paperUnit: string, real: number, realUnit: string): string {
+  // Same kind of unit on both sides: show as a ratio.
+  const metric: Record<string, number> = { mm: 1, cm: 10, m: 1000, km: 1e6 };
+  if (paperUnit in metric && realUnit in metric) return `1:${trim((real * metric[realUnit]) / (paper * metric[paperUnit]))}`;
+  const p = paperUnit === "in" ? `${trim(paper)}"` : `${trim(paper)} ${paperUnit}`;
+  const r = realUnit === "ft" ? `${trim(real)}'` : realUnit === "in" ? `${trim(real)}"` : `${trim(real)} ${realUnit}`;
+  return `${p} = ${r}`;
+}
 
 /** Paper with no scale set measures in inches at full size. */
 export const DEFAULT_SCALE: PageScale = { unitsPerPoint: 1 / 72, unit: "in", label: "Full size (no scale set)" };
@@ -98,11 +114,26 @@ export async function chooseScale(
           { kind: "checkbox", key: "all", label: "Use for all pages", value: true },
         ]
       : [
-          { kind: "select", key: "preset", label: "Scale", value: current ? "keep" : "1/4\" = 1'-0\"", options: [...(current ? [["keep", current.label] as [string, string]] : []), ...PRESETS.map(([l]) => [l, l] as [string, string]), ["none", "No scale (full size)"]] },
+          { kind: "select", key: "preset", label: "Scale", value: current ? "keep" : "1/4\" = 1'-0\"", options: [...(current ? [["keep", current.label] as [string, string]] : []), ["custom", "Custom scale…"], ...PRESETS.map(([l]) => [l, l] as [string, string]), ["none", "No scale (full size)"]] },
+          { kind: "note", text: "Custom: how much real distance one length on the paper stands for, e.g. 1 in = 20 ft, or 1 mm = 75 mm for 1:75." },
+          { kind: "row", fields: [
+            { kind: "number", key: "paper", label: "On paper", value: 1, min: 0.0001, step: 0.01 },
+            { kind: "select", key: "paperUnit", label: "Paper units", value: "in", options: Object.entries(PAPER_LABEL) },
+          ] },
+          { kind: "row", fields: [
+            { kind: "number", key: "real", label: "Equals in reality", value: 20, min: 0.0001, step: 0.01 },
+            { kind: "select", key: "realUnit", label: "Real units", value: "ft", options: Object.entries(UNIT_LABEL) },
+          ] },
           { kind: "checkbox", key: "all", label: "Use for all pages", value: true },
         ],
     submitLabel: "Set scale",
-    onChange: (_v, form) => known && showField(form, "unit", true),
+    onChange: (v, form) => {
+      if (known) return showField(form, "unit", true);
+      const custom = v.preset === "custom";
+      for (const k of ["paper", "paperUnit", "real", "realUnit"]) showField(form, k, custom);
+      form.querySelector<HTMLElement>(".form-note")!.hidden = !custom;
+    },
+    validate: (v) => (!known && v.preset === "custom" && !(Number(v.paper) > 0 && Number(v.real) > 0) ? "Enter lengths greater than zero." : null),
   });
   if (!v) return null;
   if (known) {
@@ -112,6 +143,13 @@ export async function chooseScale(
     return { scale, allPages: !!v.all };
   }
   if (v.preset === "keep") return { scale: current, allPages: !!v.all };
+  if (v.preset === "custom") {
+    const paper = Number(v.paper);
+    const real = Number(v.real);
+    const pu = String(v.paperUnit);
+    const ru = String(v.realUnit);
+    return { scale: { unitsPerPoint: real / (paper * PAPER[pu]), unit: ru, label: customLabel(paper, pu, real, ru) }, allPages: !!v.all };
+  }
   if (v.preset === "none") return { scale: null, allPages: !!v.all };
   const p = PRESETS.find(([l]) => l === v.preset)!;
   return { scale: { unitsPerPoint: p[1] / 72, unit: p[2], label: p[0] }, allPages: !!v.all };
