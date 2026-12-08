@@ -214,6 +214,7 @@ export type EditOp =
   | { op: "attachment-add"; name: string; mime: string; data: ArrayBuffer }
   | { op: "attachment-delete"; name: string }
   | { op: "layers"; visible: Record<number, boolean> }
+  | { op: "layers-flatten" }
   | { op: "image-delete"; page: number; rect: { x: number; y: number; width: number; height: number } }
   | { op: "image-place"; page: number; rect: { x: number; y: number; width: number; height: number }; data: ArrayBuffer; opacity: number; replace?: { x: number; y: number; width: number; height: number } }
   | { op: "image-stamp"; pages: number[]; data: ArrayBuffer; imgWidth: number; imgHeight: number; scale: number; position: StampPosition; opacity: number }

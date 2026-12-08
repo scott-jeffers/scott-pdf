@@ -93,7 +93,7 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Compare two PDFs: changed areas clouded, with words added and removed
 - [x] Compare: side-by-side and overlay views
 - [x] Layers: show and hide (saved as the default view)
-- [ ] Layers: flatten
+- [x] Layers: flatten (hidden layers deleted, the rest becomes ordinary content)
 - [x] PDF/A-2b conversion (best effort: embeds standard fonts, sRGB output intent, XMP, removes forbidden content)
 - [x] PDF/A and accessibility check (key requirements)
 - [ ] Full PDF/A validation (every rule, like veraPDF)

@@ -62,6 +62,8 @@ export function addAttachment(doc: mupdf.PDFDocument, name: string, mime: string
 // ---- Layers ---------------------------------------------------------------------------
 
 export function listLayers(doc: mupdf.PDFDocument): LayerInfo[] {
+  // MuPDF keeps its layer list from when the file opened; none once flattened.
+  if (!doc.getTrailer().get("Root").get("OCProperties").isDictionary()) return [];
   const n = doc.countLayers();
   const out: LayerInfo[] = [];
   for (let i = 0; i < n; i++) out.push({ index: i, name: doc.getLayerName(i) || `Layer ${i + 1}`, visible: doc.isLayerVisible(i) });
@@ -258,4 +260,226 @@ export function detectFields(doc: mupdf.PDFDocument, index: number): { kind: "te
     unique.push(f);
   }
   return unique;
+}
+
+// ---- Flattening layers -------------------------------------------------------------------
+
+const latin1 = (b: Uint8Array): string => {
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000) as unknown as number[]);
+  return s;
+};
+const bytes = (s: string): Uint8Array => {
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
+  return out;
+};
+
+const WS = " \t\r\n\f\0";
+const DELIM = "()<>[]{}/%";
+
+/**
+ * Remove marked content and drawn objects that belong to hidden layers from a
+ * content stream. `hiddenProps(name)` says whether /OC /name BDC is hidden;
+ * `hiddenXObject(name)` whether drawing /name Do is hidden. Visible layer
+ * markers are kept as plain marked content (/OC BMC) so nesting stays balanced.
+ */
+export function filterContent(src: string, hiddenProps: (name: string) => boolean, hiddenXObject: (name: string) => boolean): string {
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  let operands: { start: number; text: string }[] = [];
+  let segStart = 0; // start of the current operator's operands
+  const stack: boolean[] = []; // per marked-content level: hidden?
+  let hiddenDepth = 0;
+  const emit = (text: string) => {
+    if (!hiddenDepth) out += text;
+  };
+
+  const readToken = (): { text: string; kind: "op" | "operand" } | null => {
+    while (i < n) {
+      const c = src[i];
+      if (WS.includes(c)) i++;
+      else if (c === "%") {
+        while (i < n && src[i] !== "\n" && src[i] !== "\r") i++;
+      } else break;
+    }
+    if (i >= n) return null;
+    const start = i;
+    const c = src[i];
+    if (c === "(") {
+      let depth = 0;
+      for (; i < n; i++) {
+        if (src[i] === "\\") i++;
+        else if (src[i] === "(") depth++;
+        else if (src[i] === ")" && --depth === 0) {
+          i++;
+          break;
+        }
+      }
+      return { text: src.slice(start, i), kind: "operand" };
+    }
+    if (c === "<" && src[i + 1] === "<") {
+      // Dictionary: scan to the matching >>, skipping strings.
+      let depth = 0;
+      while (i < n) {
+        if (src[i] === "(") {
+          const save = i;
+          readStringAt();
+          if (i === save) i++;
+        } else if (src[i] === "<" && src[i + 1] === "<") {
+          depth++;
+          i += 2;
+        } else if (src[i] === ">" && src[i + 1] === ">") {
+          depth--;
+          i += 2;
+          if (!depth) break;
+        } else i++;
+      }
+      return { text: src.slice(start, i), kind: "operand" };
+    }
+    if (c === "<") {
+      i = src.indexOf(">", i) + 1 || n;
+      return { text: src.slice(start, i), kind: "operand" };
+    }
+    if (c === "[" || c === "]" || c === "{" || c === "}") {
+      i++;
+      return { text: c, kind: "operand" };
+    }
+    if (c === "/") {
+      i++;
+      while (i < n && !WS.includes(src[i]) && !DELIM.includes(src[i])) i++;
+      return { text: src.slice(start, i), kind: "operand" };
+    }
+    while (i < n && !WS.includes(src[i]) && !DELIM.includes(src[i])) i++;
+    if (i === start) i++; // a stray delimiter such as ")"
+    const text = src.slice(start, i);
+    return { text, kind: /^[+-]?(\d+\.?\d*|\.\d+)$/.test(text) || text === "true" || text === "false" || text === "null" ? "operand" : "op" };
+  };
+  function readStringAt(): void {
+    let depth = 0;
+    for (; i < n; i++) {
+      if (src[i] === "\\") i++;
+      else if (src[i] === "(") depth++;
+      else if (src[i] === ")" && --depth === 0) {
+        i++;
+        return;
+      }
+    }
+  }
+
+  for (;;) {
+    const tok = readToken();
+    if (!tok) break;
+    if (tok.kind === "operand") {
+      if (!operands.length) segStart = i - tok.text.length;
+      operands.push({ start: i - tok.text.length, text: tok.text });
+      continue;
+    }
+    const opStart = i - tok.text.length;
+    const from = operands.length ? segStart : opStart;
+    let text = src.slice(from, i);
+    const op = tok.text;
+    if (op === "ID") {
+      // Inline image data runs to "EI" after whitespace.
+      const m = /\sEI(?=[\s]|$)/g;
+      m.lastIndex = i + 1;
+      const hit = m.exec(src);
+      const end = hit ? hit.index + hit[0].length : n;
+      text = src.slice(from, end);
+      i = end;
+      emit(text + "\n");
+    } else if (op === "BDC" || op === "BMC") {
+      const hidden = op === "BDC" && operands[0]?.text === "/OC" && operands[1]?.text.startsWith("/") && hiddenProps(operands[1].text.slice(1));
+      const isOc = op === "BDC" && operands[0]?.text === "/OC";
+      stack.push(hidden);
+      if (hidden) hiddenDepth++;
+      else emit(isOc ? "/OC BMC\n" : text + "\n");
+    } else if (op === "EMC") {
+      const hidden = stack.pop();
+      if (hidden) hiddenDepth--;
+      else emit("EMC\n");
+    } else if (op === "Do" && operands[0]?.text.startsWith("/") && hiddenXObject(operands[0].text.slice(1))) {
+      // skip
+    } else emit(text + "\n");
+    operands = [];
+  }
+  return out;
+}
+
+/** Is an optional-content group or membership dictionary hidden right now? */
+function ocHidden(oc: mupdf.PDFObject, hiddenOcgs: Set<number>): boolean {
+  if (!oc.isDictionary()) return false;
+  const type = oc.get("Type").isName() ? oc.get("Type").asName() : "OCG";
+  if (type === "OCG") return oc.isIndirect() && hiddenOcgs.has(oc.asIndirect());
+  // OCMD: combine its groups with the visibility policy.
+  const groups = oc.get("OCGs");
+  const list: boolean[] = [];
+  if (groups.isArray()) for (let k = 0; k < groups.length; k++) list.push(ocHidden(groups.get(k), hiddenOcgs));
+  else if (groups.isDictionary()) list.push(ocHidden(groups, hiddenOcgs));
+  if (!list.length) return false;
+  const policy = oc.get("P").isName() ? oc.get("P").asName() : "AnyOn";
+  const on = list.map((h) => !h);
+  const visible = policy === "AllOn" ? on.every(Boolean) : policy === "AnyOff" ? on.some((x) => !x) : policy === "AllOff" ? on.every((x) => !x) : on.some(Boolean);
+  return !visible;
+}
+
+/**
+ * Make the current layer visibility permanent: hidden layers' content is
+ * deleted, visible content stays as ordinary content, and the layer list is
+ * removed. Returns how many layers were hidden (and so removed).
+ */
+export function flattenLayers(doc: mupdf.PDFDocument): number {
+  const root = doc.getTrailer().get("Root");
+  const oc = root.get("OCProperties");
+  if (!oc.isDictionary()) return 0;
+  const ocgs = oc.get("OCGs");
+  const hidden = new Set<number>();
+  const n = doc.countLayers();
+  if (ocgs.isArray()) for (let i = 0; i < Math.min(n, ocgs.length); i++) if (!doc.isLayerVisible(i) && ocgs.get(i).isIndirect()) hidden.add(ocgs.get(i).asIndirect());
+
+  const doneForms = new Set<number>();
+  const filterStream = (content: string, resources: mupdf.PDFObject): string => {
+    const props = resources.isDictionary() ? resources.get("Properties") : null;
+    const xobjs = resources.isDictionary() ? resources.get("XObject") : null;
+    const hiddenProps = (name: string) => !!props?.isDictionary() && ocHidden(props.get(name), hidden);
+    const hiddenXObject = (name: string) => {
+      const x = xobjs?.isDictionary() ? xobjs.get(name) : null;
+      if (!x || !x.isStream()) return false;
+      if (ocHidden(x.get("OC"), hidden)) return true;
+      // Filter visible form XObjects too (once each).
+      if (x.get("Subtype").isName() && x.get("Subtype").asName() === "Form" && x.isIndirect() && !doneForms.has(x.asIndirect())) {
+        doneForms.add(x.asIndirect());
+        const res = x.get("Resources").isDictionary() ? x.get("Resources") : resources;
+        const filtered = filterStream(latin1(x.readStream().asUint8Array()), res);
+        x.writeStream(bytes(filtered));
+      }
+      x.delete("OC");
+      return false;
+    };
+    return filterContent(content, hiddenProps, hiddenXObject);
+  };
+
+  const pages = doc.countPages();
+  for (let p = 0; p < pages; p++) {
+    const pageObj = doc.findPage(p);
+    const resources = pageObj.getInheritable("Resources");
+    const contents = pageObj.get("Contents");
+    let src = "";
+    if (contents.isArray()) for (let k = 0; k < contents.length; k++) src += latin1(contents.get(k).readStream().asUint8Array()) + "\n";
+    else if (contents.isStream()) src = latin1(contents.readStream().asUint8Array());
+    if (src) pageObj.put("Contents", doc.addStream(bytes(filterStream(src, resources)), doc.newDictionary()));
+    // Markups and fields on hidden layers go too; the rest lose their layer.
+    const annots = pageObj.get("Annots");
+    if (annots.isArray()) {
+      for (let k = annots.length - 1; k >= 0; k--) {
+        const a = annots.get(k);
+        if (!a.isDictionary() || a.get("OC").isNull()) continue;
+        if (ocHidden(a.get("OC"), hidden)) annots.delete(k);
+        else a.delete("OC");
+      }
+    }
+  }
+  root.delete("OCProperties");
+  return hidden.size;
 }

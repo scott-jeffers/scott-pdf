@@ -1020,7 +1020,7 @@ export const TOOLS: Tool[] = [
     label: "Layers",
     group: "File",
     icon: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
-    hint: "Show or hide layers",
+    hint: "Show, hide or flatten layers",
     async run(ctx) {
       const layers = await ctx.engine.call("layer-list", {});
       if (!layers.length) {
@@ -1030,11 +1030,20 @@ export const TOOLS: Tool[] = [
       const v = await openForm({
         title: "Layers",
         description: "Choose which layers show. This also becomes the default view when the file is opened elsewhere.",
-        fields: layers.map((l) => ({ kind: "checkbox" as const, key: `l${l.index}`, label: l.name, value: l.visible })),
+        fields: [
+          ...layers.map((l) => ({ kind: "checkbox" as const, key: `l${l.index}`, label: l.name, value: l.visible })),
+          { kind: "note" as const, text: "Flattening makes this permanent: content on hidden layers is deleted, and everything shown becomes ordinary page content with no layers. You can undo it until you close the file." },
+          { kind: "checkbox" as const, key: "flatten", label: "Flatten layers (make permanent)", value: false },
+        ],
         submitLabel: "Apply",
       });
       if (!v) return;
       await ctx.edit({ op: "layers", visible: Object.fromEntries(layers.map((l) => [l.index, !!v[`l${l.index}`]])) });
+      if (v.flatten) {
+        const info = (await ctx.edit({ op: "layers-flatten" })) as { count?: number } | null;
+        const removed = info?.count ?? 0;
+        ctx.toast(removed ? `Layers flattened. Removed ${removed} hidden ${removed === 1 ? "layer" : "layers"}.` : "Layers flattened. Everything shown is now ordinary page content.");
+      }
     },
   },
   {

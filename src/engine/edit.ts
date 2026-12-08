@@ -7,7 +7,7 @@ import { addAnnot, deleteAnnots, reorderAnnot, importAnnot, updateAnnot } from "
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
 import { findReplace, makePdfa, replaceText, searchRegex } from "./convert";
-import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers } from "./extras";
+import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers, flattenLayers } from "./extras";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField, recalculate } from "./forms";
 
 type Rect = [number, number, number, number];
@@ -119,6 +119,9 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
     case "layers":
       setLayers(doc, op.visible);
       return "Change layers";
+    case "layers-flatten":
+      lastCount = flattenLayers(doc);
+      return "Flatten layers";
     case "image-delete":
       removeImages(doc, op.page, op.rect);
       return "Delete image";

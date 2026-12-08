@@ -228,6 +228,8 @@ export class Viewer {
       if (!view) continue;
       view.wantedScale = 0;
       view.renderedScale = 0;
+      // Page text may have changed too (edited text, redaction, flattened layers).
+      if (view.textState === "done") this.loadText(view);
       const thumb = this.thumbs[i];
       if (thumb?.rendered) {
         const size = this.info!.pages[i];
