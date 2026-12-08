@@ -85,10 +85,19 @@ export class FormLayer {
     const el = this.shown.get(page);
     if (!el) return;
     this.fields.set(page, list);
-    // Keep the keyboard focus on the same field across a rebuild.
-    const focused = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.id : undefined;
-    el.replaceChildren(...links.map((l, i) => this.link(l, page, i)), ...list.map((f) => this.input(f)));
-    if (focused) el.querySelector<HTMLElement>(`[data-id="${focused}"]`)?.focus();
+    // The field being typed in is left exactly as it is (rebuilding it would
+    // drop what's being typed and the cursor); everything else is rebuilt.
+    const active = el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+    const typing = active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && !["checkbox", "radio", "date"].includes(active.type));
+    const keep = active && typing && !(active as HTMLInputElement).readOnly && list.some((f) => String(f.id) === active.dataset.id) ? active : null;
+    const nodes = [...links.map((l, i) => this.link(l, page, i)), ...list.map((f) => (keep && String(f.id) === keep.dataset.id ? keep : this.input(f)))];
+    for (const c of [...el.children]) if (c !== keep) c.remove();
+    let before = true;
+    for (const n of nodes) {
+      if (n === keep) before = false;
+      else if (keep && before) el.insertBefore(n, keep);
+      else el.append(n);
+    }
   }
 
   private input(f: WidgetData): HTMLElement {

@@ -507,9 +507,11 @@ export class Annotator {
       if (!box) {
         // On page text: leave it to the browser's text selection. Elsewhere: drag a box to select markups.
         const onText = !!target.closest(".text-layer span");
+        // Form fields, links and editors keep their own clicks; box select is a Markup-mode tool.
+        const interactive = !!target.closest(".form-layer > *, .pdf-link, .text-editor-box, input, textarea, select, button, a");
         const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
-        if (!e.shiftKey && !e.ctrlKey && !e.metaKey && this.selected) this.select(null);
-        if (onText || !hit) return;
+        if (!e.shiftKey && !e.ctrlKey && !e.metaKey && this.selected && !interactive) this.select(null);
+        if (onText || interactive || !hit || !document.body.classList.contains("marking")) return;
         e.preventDefault();
         window.getSelection()?.removeAllRanges();
         this.track(e, hit.page, "lasso");

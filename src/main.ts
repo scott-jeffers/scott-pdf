@@ -951,7 +951,8 @@ async function edit(op: EditOp): Promise<(DocumentInfo & { createdId?: number; c
     const transfer = op.op === "insert-file" ? [op.data] : [];
     const info = await busy("Working…", () => engine.call("edit", op, transfer));
     const pages =
-      op.op === "annot-add" || op.op === "annot-update" || op.op.startsWith("field-")
+      // Filling a field can recalculate fields on other pages, so those reload everything.
+      op.op === "annot-add" || op.op === "annot-update" || (op.op.startsWith("field-") && op.op !== "field-set" && op.op !== "field-update")
         ? [(op as { page: number }).page]
         : op.op === "annot-delete"
           ? [...new Set(op.items.map((i) => i.page))]

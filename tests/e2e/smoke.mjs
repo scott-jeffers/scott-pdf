@@ -60,10 +60,13 @@ await calcPage.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"
 await calcPage.goto(base);
 await calcPage.setInputFiles("#file-input", fixture("calc.pdf"));
 await calcPage.waitForSelector(".ff.calculated", { timeout: 30000 });
-await calcPage.fill('.ff[aria-label="Qty"]', "4");
-await calcPage.press('.ff[aria-label="Qty"]', "Tab");
-await calcPage.fill('.ff[aria-label="Unit Price"]', "2.5");
-await calcPage.press('.ff[aria-label="Unit Price"]', "Tab");
+// Click and type like a person: clicking must put the cursor in the field,
+// and typing straight into the next field must survive the form redrawing.
+await calcPage.click('.ff[aria-label="Qty"]');
+await calcPage.keyboard.type("4");
+await calcPage.keyboard.press("Tab");
+await calcPage.keyboard.type("2.5", { delay: 30 });
+await calcPage.keyboard.press("Tab");
 const calcLogs = [];
 calcPage.on("console", (m) => calcLogs.push(`${m.type()}: ${m.text()}`));
 const calculated = await calcPage
