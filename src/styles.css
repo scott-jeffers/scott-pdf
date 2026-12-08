@@ -2336,6 +2336,7 @@ body.presenting .tabbar {
 [data-family="draw"] { --tool: var(--c-shape); }
 [data-family="stamp"] { --tool: var(--c-sign); }
 [data-family="forms"] { --tool: var(--c-form); }
+[data-family="chest"] { --tool: var(--c-file); }
 [data-family="measure"],
 #scale-btn { --tool: var(--c-measure); }
 
@@ -3269,3 +3270,16 @@ body.marking .annot-box.locked:hover::after {
 }
 /* Grouped markups selected together share a dashed outline. */
 .annot-box.grouped.selected { outline-style: dashed; }
+
+/* ---- Tool Chest ---------------------------------------------------------------- */
+.chest-menu { width: 260px; }
+.chest-row { display: flex; align-items: center; border-radius: 6px; }
+.chest-row.active { background: color-mix(in srgb, var(--tool) 14%, transparent); }
+.chest-row .chest-pick { flex: 1; min-width: 0; height: 40px !important; }
+.chest-row .tool-name { overflow: hidden; text-overflow: ellipsis; }
+.chest-preview { width: 30px !important; height: 26px !important; flex: none; stroke-linecap: round; stroke-linejoin: round; }
+.chest-del { flex: none; width: 28px; height: 28px; color: var(--ink-3); opacity: 0; }
+.chest-row:hover .chest-del, .chest-del:focus-visible { opacity: 1; }
+@media (hover: none) { .chest-del { opacity: 0.7; } }
+.chest-empty { margin: 4px 10px 8px; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); }
+.chest-foot { display: flex; gap: 6px; padding: 8px 6px 2px; margin-top: 4px; border-top: 1px solid var(--line); }

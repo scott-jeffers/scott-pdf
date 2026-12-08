@@ -358,6 +358,10 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
       refreshMeasurements(doc, [op.page], op.id);
       return "Edit label";
     }
+    case "annot-add-many":
+      for (const spec of op.specs) lastCreatedId = addAnnot(doc, op.page, spec);
+      lastCount = op.specs.length;
+      return op.label ?? "Add markups";
     case "measure":
       lastCreatedId = addMeasurement(doc, op);
       return op.kind === "count" ? "Count" : `Measure ${op.kind}`;

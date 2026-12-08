@@ -6,6 +6,7 @@ import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId } f
 import { CommentsPanel } from "./comments";
 import { dynamicFill, invalidateFill } from "./dynfill";
 import { Overlay } from "./overlay";
+import { ToolChest } from "./chest";
 import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
 import { FormLayer, type FormHost } from "./formfields";
@@ -102,6 +103,18 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   notify: (text) => toast(text),
   parseLength: (page, text, at) => parseLength(text, scaleFor(page, at)),
   viewports: (page) => state.info?.viewports?.[page] ?? [],
+  async placeChest(page, at) {
+    const tool = chest.current;
+    if (!tool) return;
+    let specs = ToolChest.place(tool, at);
+    // A set of markups is placed as a group, so it moves as one.
+    if (specs.length > 1) {
+      const group = crypto.randomUUID().slice(0, 8);
+      specs = specs.map((s) => ({ ...s, group }));
+    }
+    const author = authorName();
+    await edit({ op: "annot-add-many", page, specs: specs.map((s) => ({ ...s, author: author || undefined })), label: `Place ${tool.name}` });
+  },
   async fill(page, at, style) {
     if (!state.info) return;
     document.body.classList.add("busy-fill");
@@ -169,6 +182,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   onToolChange: (tool, style) => {
     showToolState(tool, style);
     takeoff.toolChanged(tool);
+    chest.toolChanged(tool);
   },
   onSelect: (a, count = a ? 1 : 0) => {
     if (a)
@@ -330,6 +344,7 @@ function annotMenu(a: AnnotData): MenuEntry[] {
       ? [{ label: a.measure.subject ? `Takeoff item: ${a.measure.subject}…` : "Add to takeoff item…", disabled: !a.editable, run: () => takeoff.assign([{ page: a.page, id: a.id }], a.measure!.kind as TakeoffKind) }]
       : []),
     { label: "Copy text", disabled: !copyable, run: () => copyText(copyable) },
+    ...(a.measure ? [] : [{ label: "Add to Tool Chest…", disabled: !a.editable, run: () => chest.add(annotator.selections.length ? annotator.selections : [a]) }]),
     { label: "Duplicate", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
     ...(a.rotatable && !a.locked ? (["-", ...rotateEntries([{ page: a.page, id: a.id }], a.editable)] as MenuEntry[]) : []),
     "-",
@@ -392,6 +407,7 @@ function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
     grouped ? { label: "Ungroup", run: () => setGroup(sels, false) } : { label: `Group ${n}`, hint: "", disabled: !onePage, run: () => setGroup(sels, true) },
     { label: anyLocked ? "Unlock all" : "Lock all", run: () => setLocked(sels, !anyLocked) },
     ...(sels.some((a) => HATCHABLE.has(a.type)) ? [{ label: "Fill pattern…", run: () => chooseHatch(sels) }] : []),
+    { label: "Add to Tool Chest…", run: () => chest.add(sels) },
     "-",
     ...rotateEntries(items, !anyLocked),
     ...(measured ? (["-", { label: `Add ${n} to takeoff item…`, run: () => takeoff.assign(items) }] as MenuEntry[]) : []),
@@ -831,6 +847,7 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "m-diameter": "Drag from the centre to the edge",
   "m-arc": "Click the start, a point on the arc, then the end",
   "m-volume": "Click around the area · double-click or Enter, then give the depth",
+  chest: "Click to place the tool · Esc when you're done",
   "m-fill": "Click inside a room or space to measure its area · draw lines across doorways to close them",
   "m-viewport": "Drag a box around a detail or plan drawn at a different scale",
   "m-cutout": "Click around a hole inside an area measurement · double-click or Enter to cut it out",
@@ -857,6 +874,20 @@ const fromHex = (h: string): [number, number, number] => {
 
 // One button per tool family on the Markup bar (see toolgroups.ts).
 const showFamilyTool = groupTools($("markup-bar"), (tool) => annotator.setTool(tool as ToolId));
+
+const chest = new ToolChest({
+  start: (tool) => {
+    if (!tool) {
+      if (annotator.tool === "chest") annotator.setTool("select");
+      return;
+    }
+    annotator.select(null);
+    annotator.setTool("chest");
+    $("markup-hint").textContent = `${tool.name}: click to place it · Esc when you're done`;
+  },
+  toast: (m) => toast(m),
+});
+document.querySelector('.tool-family[data-family="stamp"]')?.after(chest.wrap);
 
 function showToolState(tool: ToolId, style: Style): void {
   for (const b of document.querySelectorAll<HTMLElement>(".tool-btn")) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));

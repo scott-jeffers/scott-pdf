@@ -13,7 +13,7 @@ export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig" | "field-button"
-  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "m-fill" | "edit-text" | "add-text"
+  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "m-fill" | "chest" | "edit-text" | "add-text"
   | "callout" | "link" | "edit-image" | "field-date" | "field-list" | "snapshot";
 
 export interface Style {
@@ -63,6 +63,8 @@ export interface AnnotatorHost {
   viewports(page: number): Viewport[];
   /** Dynamic Fill: measure the closed area around a point. */
   fill(page: number, at: Pt, style: Style): Promise<void>;
+  /** Place the Tool Chest tool being used. */
+  placeChest(page: number, at: Pt): void;
   /** A viewport was drawn: ask for its name and scale. */
   addViewport(page: number, rect: { x: number; y: number; width: number; height: number }): void;
   /** A short message to the user. */
@@ -153,6 +155,7 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "m-cutout": s({ color: [0.4, 0.4, 0.4], width: 1 }),
     "m-viewport": s({ color: [0.1, 0.45, 0.9], width: 1 }),
     "m-fill": s({ color: [0.1, 0.55, 0.3], width: 1.5 }),
+    chest: s({}),
     "edit-text": s({}),
     "add-text": s({ color: [0, 0, 0], fontSize: 11 }),
     callout: s({ color: [0.86, 0.15, 0.15], fontSize: 12 }),
@@ -588,28 +591,7 @@ export class Annotator {
 
   /** Copy a markup, offset a little, and select the copy. */
   async duplicate(a: AnnotData): Promise<void> {
-    const d = 12;
-    const shift = (p: Pt): Pt => [p[0] + d, p[1] + d];
-    const spec: AnnotSpec = {
-      type: a.type,
-      // Shapes defined by points take their bounds from those points.
-      rect: a.quads || a.vertices || a.ink || a.line ? undefined : { ...a.rect, x: a.rect.x + d, y: a.rect.y + d },
-      color: a.color,
-      interior: a.interior,
-      opacity: a.opacity,
-      borderWidth: a.borderWidth,
-      contents: a.contents,
-      quads: a.quads?.map((q) => q.map((v) => v + d)),
-      vertices: a.vertices?.map(shift),
-      ink: a.ink?.map((s) => s.map(shift)),
-      line: a.line ? [shift(a.line[0]), shift(a.line[1])] : undefined,
-      lineEnds: a.lineEnds,
-      cloudy: a.cloudy,
-      icon: a.icon,
-      fontSize: a.fontSize,
-      textColor: a.textColor ?? undefined,
-      author: this.host.author() || undefined,
-    };
+    const spec: AnnotSpec = { ...specOf(a, 12, 12), author: this.host.author() || undefined };
     const info = await this.host.edit({ op: "annot-add", page: a.page, spec });
     if (info?.createdId !== undefined) {
       await this.reload([a.page]);
@@ -743,6 +725,10 @@ export class Annotator {
     }
     if (this.tool === "edit-text" || this.tool === "add-text") {
       this.host.editText(hit.page, hit.x, hit.y, this.tool === "edit-text" ? "edit" : "add", this.style);
+      return;
+    }
+    if (this.tool === "chest") {
+      this.host.placeChest(hit.page, [hit.x, hit.y]);
       return;
     }
     if (this.tool === "m-fill") {
@@ -1402,6 +1388,32 @@ export function typeName(type: string): string {
     Ink: "Drawing", Stamp: "Stamp", Caret: "Insert text", FileAttachment: "Attachment", Redact: "Redaction",
   };
   return names[type] ?? type;
+}
+
+/** What it takes to draw a copy of a markup, moved by (dx, dy). */
+export function specOf(a: AnnotData, dx: number, dy: number): AnnotSpec {
+  const shift = (p: Pt): Pt => [p[0] + dx, p[1] + dy];
+  return {
+    type: a.type,
+    // Shapes defined by points take their bounds from those points.
+    rect: a.quads || a.vertices || a.ink || a.line ? undefined : { ...a.rect, x: a.rect.x + dx, y: a.rect.y + dy },
+    color: a.color,
+    interior: a.interior,
+    opacity: a.opacity,
+    borderWidth: a.borderWidth,
+    contents: a.contents,
+    quads: a.quads?.map((q) => q.map((v, i) => v + (i % 2 ? dy : dx))),
+    vertices: a.vertices?.map(shift),
+    ink: a.ink?.map((s) => s.map(shift)),
+    line: a.line ? [shift(a.line[0]), shift(a.line[1])] : undefined,
+    lineEnds: a.lineEnds,
+    cloudy: a.cloudy,
+    icon: a.icon,
+    fontSize: a.fontSize,
+    font: a.font,
+    textColor: a.textColor ?? undefined,
+    hatch: a.hatch,
+  };
 }
 
 function esc(t: string): string {

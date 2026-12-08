@@ -34,6 +34,7 @@ export const RELEASES: Release[] = [
       "Slip sheet (Tools): swap in a new revision's sheets, matched by sheet number or order. Your markups, measurements, scale and viewports move onto the new sheets.",
       "Tidy markups: select several and right-click to align them (left, centre, right, top, middle, bottom), space them evenly, group them so they select and move together, or lock them so they can't be moved or deleted by accident.",
       "Fill patterns: right-click a rectangle, ellipse, polygon or area to add a hatch (diagonal, crosshatch, grid, dots and more) in its line colour.",
+      "Tool Chest (on the Markup bar): select any markups, right-click and Add to Tool Chest, then place them again with a click in any document. A set is placed as a group. Export and import your chest to share it.",
       "Measurements stay live: changing the scale (or reshaping a measurement) recalculates every value and label. Labels can mix words with the value (“North wall: {value}”), and Edit label has a switch to show the calculated value again.",
       "Rotate markups from the right-click menu: 90° either way or any angle (lines, arrows, shapes, drawings, measurements, stamps and signatures); text boxes turn in quarter turns. Several selected turn together.",
       "PowerPoint files keep their slides: layout, pictures, shapes, tables, charts (bar, column, line, area, pie, doughnut) and SmartArt, with real searchable text.",

@@ -313,6 +313,8 @@ export type EditOp =
   | { op: "stamp"; pages: number[]; stamps: StampSpec[]; label: string }
   | { op: "compress-images"; maxDpi: number; quality: number }
   | { op: "annot-add"; page: number; spec: AnnotSpec }
+  /** Several markups at once (one undo step), e.g. a Tool Chest tool. */
+  | { op: "annot-add-many"; page: number; specs: AnnotSpec[]; label?: string }
   | { op: "annot-update"; page: number; id: number; spec: Partial<AnnotSpec>; move?: { dx: number; dy: number } }
   | { op: "annot-order"; page: number; id: number; to: "front" | "back" }
   | { op: "annot-update-many"; items: { page: number; id: number; spec: Partial<AnnotSpec>; move?: { dx: number; dy: number } }[] }
