@@ -2392,11 +2392,19 @@ body.presenting .tabbar {
 #organize-btn svg { color: var(--c-shape); }
 #tools-btn svg { color: var(--c-measure); }
 
-#snap-btn { color: var(--c-measure); }
+/* Snap: a red horseshoe magnet with silver tips when on, grey when off. */
+:root { --c-snap: #dc2626; --c-snap-tip: #9ca3af; }
+:root[data-theme="dark"] { --c-snap: #f87171; --c-snap-tip: #d1d5db; }
+#snap-btn { color: var(--ink-3); }
+#snap-btn .magnet-tip { fill: currentColor; fill-opacity: 0.35; }
 #snap-btn[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--c-measure) 16%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-measure) 45%, transparent);
+  color: var(--c-snap);
+  background: color-mix(in srgb, var(--c-snap) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-snap) 45%, transparent);
 }
+#snap-btn[aria-pressed="true"] .magnet-tip { fill: var(--c-snap-tip); fill-opacity: 1; }
+#snap-btn[aria-pressed="true"] + .family-more,
+.tool-family:has(#snap-btn[aria-pressed="true"]) .family-more { color: var(--c-snap); }
 
 /* ---- Save status ---------------------------------------------------------------- */
 
