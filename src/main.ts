@@ -109,6 +109,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   addSpace: (page, points) => void addSpace(page, points),
   addLegend: (page, at) => void edit({ op: "legend-add", page, at, title: "Legend" }).then((r) => r && toast("Legend added: it keeps itself up to date as markups change. Double-click it to change its title.")),
   visualSearch: (page, rect) => void runVisualSearch(page, rect),
+  signAndSeal: (page, rect) => void signAndSeal(page, rect),
   async placeChest(page, at) {
     const tool = chest.current;
     if (!tool) return;
@@ -863,6 +864,7 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "m-fill": "Click inside a room or space to measure its area · draw lines across doorways to close them",
   "m-space": "Click around a room or area · double-click or Enter to finish, then name it",
   legend: "Click where the legend's top-left corner goes",
+  seal: "Drag a box where your seal and digital signature go",
   "m-viewport": "Drag a box around a detail or plan drawn at a different scale",
   "m-cutout": "Click around a hole inside an area measurement · double-click or Enter to cut it out",
   "edit-text": "Click a line of text to change it · Enter to save · Esc to cancel",
@@ -3102,3 +3104,82 @@ $("pages").addEventListener("click", (e) => {
 });
 
 const split = new SplitView({ engine, info: () => state.info, name: () => state.name, toast: (m) => toast(m) });
+
+// ---- Sign & seal -------------------------------------------------------------------
+
+const SEAL_KEY = "scottpdf.seal";
+
+function savedSeal(): ArrayBuffer | null {
+  try {
+    const b64 = localStorage.getItem(SEAL_KEY);
+    if (!b64) return null;
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  } catch {
+    return null;
+  }
+}
+
+/** A professional seal placed on the page, then a digital ID signature beside it covering the sheet. */
+async function signAndSeal(page: number, rect: { x: number; y: number; width: number; height: number }): Promise<void> {
+  const have = savedSeal();
+  const v = await openForm({
+    title: "Sign & seal",
+    description:
+      "Place your professional seal (an image of your stamp) and sign with your digital ID. The seal becomes part of the page, so the signature shows if anything on the sheet changes afterwards.",
+    fields: [
+      { kind: "select", key: "use", label: "Seal", value: have ? "saved" : "new", options: [...(have ? ([["saved", "My saved seal"]] as [string, string][]) : []), ["new", "Choose a seal image…"], ["none", "No seal, signature only"]] },
+      { kind: "file", key: "file", label: "Seal image (PNG or JPEG)", accept: "image/png,image/jpeg" },
+      { kind: "checkbox", key: "remember", label: "Remember this seal in this browser", value: true },
+    ],
+    submitLabel: "Next: sign",
+    onChange: (vals, form) => {
+      showFieldEl(form, "file", vals.use === "new");
+      showFieldEl(form, "remember", vals.use === "new");
+    },
+    validate: (vals) => (vals.use === "new" && !(vals.file as File[]).length ? "Choose your seal image, or pick “No seal”." : null),
+  });
+  if (!v) return;
+  let seal: ArrayBuffer | null = null;
+  if (v.use === "saved") seal = have;
+  else if (v.use === "new") {
+    seal = await (v.file as File[])[0].arrayBuffer();
+    if (v.remember) {
+      try {
+        let bin = "";
+        const bytes = new Uint8Array(seal);
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        localStorage.setItem(SEAL_KEY, btoa(bin));
+      } catch {
+        toast("The seal is too big to remember in this browser, but it will still be placed.");
+      }
+    }
+  }
+  // Seal on the left (or top, in a tall box); the signature fills the rest.
+  let sigRect = rect;
+  if (seal) {
+    const { width, height } = await imageSize(seal);
+    const wide = rect.width >= rect.height;
+    const slot = wide ? { x: rect.x, y: rect.y, width: Math.min(rect.height, rect.width * 0.5), height: rect.height } : { x: rect.x, y: rect.y, width: rect.width, height: Math.min(rect.width, rect.height * 0.6) };
+    const k = Math.min(slot.width / width, slot.height / height);
+    const w = width * k;
+    const h = height * k;
+    const placed = await edit({ op: "image-place", page, rect: { x: slot.x + (slot.width - w) / 2, y: slot.y + (slot.height - h) / 2, width: w, height: h }, data: seal.slice(0), opacity: 1 });
+    if (!placed) return;
+    sigRect = wide ? { x: rect.x + slot.width + 4, y: rect.y, width: rect.width - slot.width - 4, height: rect.height } : { x: rect.x, y: rect.y + slot.height + 4, width: rect.width, height: rect.height - slot.height - 4 };
+    if (sigRect.width < 30 || sigRect.height < 14) sigRect = rect;
+  }
+  const made = await edit({ op: "field-add", page, field: { kind: "signature", rect: sigRect } });
+  const id = made?.createdId;
+  if (id === undefined) return;
+  const field = (await engine.call("widgets", { page })).find((w) => w.id === id);
+  if (!field) return toast("The signature field was added; click it to sign.");
+  await digitalSign(field, signingHost);
+}
+
+function showFieldEl(form: HTMLFormElement, key: string, show: boolean): void {
+  const el = form.querySelector<HTMLElement>(`[data-field="${key}"]`);
+  if (el) el.hidden = !show;
+}

@@ -13,7 +13,7 @@ export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig" | "field-button"
-  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "m-fill" | "m-space" | "legend" | "chest" | "vsearch" | "edit-text" | "add-text"
+  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "m-fill" | "m-space" | "legend" | "chest" | "vsearch" | "seal" | "edit-text" | "add-text"
   | "callout" | "link" | "edit-image" | "field-date" | "field-list" | "snapshot";
 
 export interface Style {
@@ -71,6 +71,8 @@ export interface AnnotatorHost {
   fill(page: number, at: Pt, style: Style): Promise<void>;
   /** Place the Tool Chest tool being used. */
   placeChest(page: number, at: Pt): void;
+  /** Sign & seal: a box for a seal and a digital signature was drawn. */
+  signAndSeal(page: number, rect: { x: number; y: number; width: number; height: number }): void;
   /** Visual search: the symbol to look for was boxed. */
   visualSearch(page: number, rect: { x: number; y: number; width: number; height: number }): void;
   /** A viewport was drawn: ask for its name and scale. */
@@ -109,7 +111,7 @@ const MARKUP_TYPES = new Set(["Highlight", "Underline", "StrikeOut", "Squiggly"]
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
-const ONE_SHOT = new Set<ToolId>(["legend", "vsearch", "m-viewport", "field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig", "field-button"]);
+const ONE_SHOT = new Set<ToolId>(["seal", "legend", "vsearch", "m-viewport", "field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig", "field-button"]);
 const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
   "field-text": "text",
   "field-check": "checkbox",
@@ -167,6 +169,7 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "m-space": s({ color: [0.45, 0.3, 0.75], width: 1 }),
     legend: s({}),
     vsearch: s({ color: [0.1, 0.45, 0.9] }),
+    seal: s({ color: [0.75, 0.1, 0.25] }),
     "edit-text": s({}),
     "add-text": s({ color: [0, 0, 0], fontSize: 11 }),
     callout: s({ color: [0.86, 0.15, 0.15], fontSize: 12 }),
@@ -1089,6 +1092,11 @@ export class Annotator {
       }
       case "snapshot":
         if (moved && box.width > 4 && box.height > 4) this.host.snapshot(g.page, box);
+        break;
+      case "seal":
+        this.setTool("select");
+        if (moved && box.width > 20 && box.height > 12) this.host.signAndSeal(g.page, box);
+        else this.host.notify("Drag a box where the seal and signature go.");
         break;
       case "vsearch":
         this.setTool("select");

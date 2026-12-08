@@ -16,7 +16,7 @@ export const FAMILIES: Family[] = [
   { id: "textmark", label: "Highlight", tools: ["highlight", "underline", "strikeout", "squiggly"] },
   { id: "comment", label: "Comment", tools: ["note", "text", "callout", "link", "legend"] },
   { id: "draw", label: "Draw", tools: ["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "ink"] },
-  { id: "stamp", label: "Stamp & sign", tools: ["stamp", "sign", "initials"] },
+  { id: "stamp", label: "Stamp & sign", tools: ["stamp", "sign", "initials", "seal"] },
   { id: "forms", label: "Form fields", tools: ["field-text", "field-check", "field-radio", "field-combo", "field-date", "field-list", "field-sig", "field-button"] },
   {
     id: "measure",
