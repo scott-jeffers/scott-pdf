@@ -3461,3 +3461,23 @@ body.split-open.sidebar-collapsed .workspace { grid-template-columns: 0 1fr 1fr;
 }
 /* No iPhone callouts (link previews, image save) anywhere in the app; text can still be selected. */
 body { -webkit-touch-callout: none; }
+
+/* Editing a shape's points: a square on each point, a small circle mid-side to add one */
+.vertex-handle,
+.vertex-mid {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--focus);
+  background: #fff;
+  cursor: move;
+  touch-action: none;
+  z-index: 2;
+}
+.vertex-handle { border-radius: 2px; }
+.vertex-mid {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--focus) 25%, #fff);
+  opacity: 0.85;
+  cursor: copy;
+}
+.vertex-handle:hover, .vertex-mid:hover { background: var(--focus); }

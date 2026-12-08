@@ -407,7 +407,9 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
       updateAnnot(doc, op.page, op.id, op.spec, op.move);
       // A reshaped measurement measures again.
       if (op.spec.line || op.spec.vertices || op.spec.rect) refreshMeasurements(doc, [op.page], op.id);
-      return op.move ? "Move markup" : "Edit markup";
+      if (op.move) return "Move markup";
+      const keys = Object.keys(op.spec);
+      return keys.length === 1 && (keys[0] === "vertices" || keys[0] === "line") ? "Reshape markup" : "Edit markup";
     }
     case "annot-update-many": {
       for (const it of op.items) {

@@ -592,6 +592,18 @@ installContextMenu(
   (target, x, y) => {
     // Dialogs and menus: only text boxes get a menu (cut, copy, paste).
     if (target.closest("dialog, .menu, .tool-menu, .context-menu")) return null;
+    // A point on a shape: delete it.
+    const vertex = target.closest<HTMLElement>(".vertex-handle");
+    const vbox = vertex?.closest<HTMLElement>(".annot-box");
+    if (vertex && vbox) {
+      const pg = Number(vbox.dataset.page);
+      const vid = Number(vbox.dataset.id);
+      const va = annotator.find(pg, vid);
+      if (va && va.type !== "Line") {
+        const n = annotator.editablePoints(va)?.length ?? 0;
+        return [{ label: "Delete point", danger: true, disabled: n <= (va.type === "Polygon" ? 3 : 2), run: () => annotator.deletePoint(pg, vid, Number(vertex.dataset.v)) }];
+      }
+    }
     const docTab = target.closest<HTMLElement>(".doc-tab");
     if (docTab) return tabMenu(docTab.dataset.id ?? "");
     if (target.closest("#snap-btn")) return snapMenu();

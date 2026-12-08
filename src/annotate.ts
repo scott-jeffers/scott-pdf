@@ -614,6 +614,37 @@ export class Annotator {
             box.append(h);
           }
         }
+        // Shapes made of points: a handle on each point to move it, and one in the
+        // middle of each side to add a point there.
+        const pts = this.editablePoints(a);
+        if (pts && !this.extra.size && !a.locked) {
+          const size = 11 / this.viewer.scale;
+          const place = (h: HTMLElement, p: Pt, k: number) => {
+            h.style.left = `${p[0] - a.rect.x - (size * k) / 2}px`;
+            h.style.top = `${p[1] - a.rect.y - (size * k) / 2}px`;
+            h.style.width = h.style.height = `${size * k}px`;
+            h.style.borderWidth = `${1.5 / this.viewer.scale}px`;
+          };
+          const closed = a.type === "Polygon";
+          const sides = closed ? pts.length : pts.length - 1;
+          for (let i = 0; i < sides; i++) {
+            const q = pts[(i + 1) % pts.length];
+            const m = document.createElement("span");
+            m.className = "vertex-mid";
+            m.dataset.mid = String(i);
+            m.title = "Drag to add a point";
+            place(m, [(pts[i][0] + q[0]) / 2, (pts[i][1] + q[1]) / 2], 0.75);
+            box.append(m);
+          }
+          pts.forEach((p, i) => {
+            const h = document.createElement("span");
+            h.className = "vertex-handle";
+            h.dataset.v = String(i);
+            h.title = "Drag to move this point · right-click (or hold) to delete it";
+            place(h, p, 1);
+            box.append(h);
+          });
+        }
       }
       frag.append(box);
     }
@@ -753,6 +784,94 @@ export class Annotator {
 
   // ---- Pointer handling -----------------------------------------------------
 
+  /** The points of a markup that can be edited one by one (polygons, polylines, lines). */
+  editablePoints(a: AnnotData): Pt[] | null {
+    if ((a.type === "Polygon" || a.type === "PolyLine") && a.vertices && a.vertices.length >= 2) return a.vertices;
+    if (a.type === "Line" && a.line) return [a.line[0], a.line[1]];
+    return null;
+  }
+
+  /** Drag one point of a shape (snapping as when drawing); `insert` adds a point after `index`. */
+  private dragPoint(e: PointerEvent, a: AnnotData, index: number, insert: boolean): void {
+    e.preventDefault();
+    e.stopPropagation();
+    const page = a.page;
+    const start = this.editablePoints(a)!;
+    const pts: Pt[] = start.map((p) => [p[0], p[1]]);
+    let at = index;
+    if (insert) {
+      const q = pts[(index + 1) % pts.length];
+      pts.splice(index + 1, 0, [(pts[index][0] + q[0]) / 2, (pts[index][1] + q[1]) / 2]);
+      at = index + 1;
+    }
+    const layer = this.viewer.pageLayer(page);
+    if (!layer) return;
+    const size = this.viewer.document!.pages[page];
+    const svg = document.createElementNS(SVG, "svg");
+    svg.classList.add("draw-preview");
+    svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
+    svg.style.width = `${size.width}px`;
+    svg.style.height = `${size.height}px`;
+    layer.append(svg);
+    const closed = a.type === "Polygon";
+    const color = a.color ? css(a.color) : "#1a73e8";
+    const w = 1.5 / this.viewer.scale;
+    const draw = (kind: SnapKind) => {
+      const ring = closed ? [...pts, pts[0]] : pts;
+      svg.innerHTML =
+        `<polyline points="${ring.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-dasharray="${4 * w} ${3 * w}"/>` +
+        `<circle cx="${pts[at][0]}" cy="${pts[at][1]}" r="${5 / this.viewer.scale}" fill="#fff" stroke="${color}" stroke-width="${w}"/>` +
+        (kind !== "none" ? this.marker(pts[at], kind) : "");
+    };
+    draw("none");
+    this.pagesEl.setPointerCapture(e.pointerId);
+    let moved = insert;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
+      moved = true;
+      const hit = this.viewer.pageFromPoint(ev.clientX, ev.clientY);
+      if (!hit || hit.page !== page) return;
+      // Snap like the drawing tools (Alt turns it off; Shift keeps angles to 15°).
+      const others = pts.filter((_, i) => i !== at);
+      const prev = pts[at - 1] ?? (closed ? pts[pts.length - 1] : undefined);
+      let s: { pt: Pt; kind: SnapKind } = { pt: [hit.x, hit.y], kind: "none" };
+      if (!ev.altKey) {
+        this.snapper.prepare(page);
+        s = this.snapper.snap(page, [hit.x, hit.y], 9 / this.viewer.scale, { from: prev, angle: ev.shiftKey && !!prev, extra: others });
+      }
+      pts[at] = s.pt;
+      draw(s.kind);
+    };
+    const up = async (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      this.pagesEl.removeEventListener("pointermove", move);
+      this.pagesEl.removeEventListener("pointerup", up);
+      this.pagesEl.removeEventListener("pointercancel", up);
+      svg.remove();
+      if (!moved || ev.type === "pointercancel") return;
+      const spec: Partial<AnnotSpec> = a.type === "Line" ? { line: [pts[0], pts[1]] } : { vertices: pts };
+      await this.host.edit({ op: "annot-update", page, id: a.id, spec });
+      await this.reload([page]);
+    };
+    this.pagesEl.addEventListener("pointermove", move);
+    this.pagesEl.addEventListener("pointerup", up);
+    this.pagesEl.addEventListener("pointercancel", up);
+  }
+
+  /** Remove one point from a polygon or polyline. */
+  async deletePoint(page: number, id: number, index: number): Promise<void> {
+    const a = this.find(page, id);
+    const pts = a && this.editablePoints(a);
+    if (!a || !pts || a.type === "Line") return;
+    const min = a.type === "Polygon" ? 3 : 2;
+    if (pts.length <= min) return this.host.notify(`A ${a.type === "Polygon" ? "shape needs at least 3" : "line needs at least 2"} points.`);
+    await this.host.edit({ op: "annot-update", page, id, spec: { vertices: pts.filter((_, i) => i !== index) } });
+    await this.reload([page]);
+  }
+
   /** Abandon the drawing in progress (a second finger touched down). */
   private cancelGesture: (() => void) | null = null;
 
@@ -792,6 +911,11 @@ export class Annotator {
       if (this.selections.some((a) => a.locked)) {
         this.host.onSelect(this.selection, this.selectedItems.length);
         return;
+      }
+      // A point handle: move that point (or add one, from a side's middle).
+      if (!this.extra.size && (target.dataset.v !== undefined || target.dataset.mid !== undefined)) {
+        const a = this.find(page, id);
+        if (a) return this.dragPoint(e, a, Number(target.dataset.v ?? target.dataset.mid), target.dataset.mid !== undefined);
       }
       const corner = this.extra.size ? undefined : target.dataset.corner;
       const selBox = this.pagesEl.querySelector<HTMLElement>(`.annot-box[data-id="${id}"][data-page="${page}"]`)!;
