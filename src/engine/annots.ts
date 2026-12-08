@@ -66,6 +66,9 @@ export function readAnnots(doc: mupdf.PDFDocument, index: number): AnnotData[] {
       replyTo: irt && irt.isIndirect() ? irt.asIndirect() : null,
       rotatable: canRotate(a),
       ...measureInfo(a),
+      ...(obj.get("SPDFHatch").isName() ? { hatch: obj.get("SPDFHatch").asName() as AnnotData["hatch"] } : {}),
+      ...(a.getFlags() & 128 ? { locked: true } : {}),
+      ...(obj.get("SPDFGroup").isString() ? { group: obj.get("SPDFGroup").asString() } : {}),
       state: obj.get("State").isString() ? obj.get("State").asString() : null,
     };
     if (a.hasQuadPoints()) data.quads = a.getQuadPoints().map((q) => q.map((v, i) => v - (i % 2 ? oy : ox)));
@@ -144,6 +147,15 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
   if (spec.replyTo !== undefined && spec.replyTo !== null) {
     a.getObject().put("IRT", doc.newIndirect(spec.replyTo));
   }
+  if (spec.hatch !== undefined) {
+    if (spec.hatch) a.getObject().put("SPDFHatch", doc.newName(spec.hatch));
+    else a.getObject().delete("SPDFHatch");
+  }
+  if (spec.locked !== undefined) a.setFlags(spec.locked ? a.getFlags() | 128 : a.getFlags() & ~128);
+  if (spec.group !== undefined) {
+    if (spec.group) a.getObject().put("SPDFGroup", doc.newString(spec.group));
+    else a.getObject().delete("SPDFGroup");
+  }
   if (spec.state !== undefined && spec.state !== null) {
     a.getObject().put("State", doc.newString(spec.state));
     a.getObject().put("StateModel", doc.newString("Review"));
@@ -158,6 +170,57 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
 export function finishAppearance(doc: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
   if (stampTurn(a)) applyStampTurn(page, a);
   else if (a.getObject().get("SPDFCutouts").isArray()) applyCutouts(doc, page, a);
+  if (a.getObject().get("SPDFHatch").isName()) applyHatch(doc, page, a);
+}
+
+/** Draw a hatch pattern inside a closed shape, on top of what MuPDF drew. */
+function applyHatch(_doc: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
+  const o = a.getObject();
+  const type = a.getType();
+  if (type !== "Square" && type !== "Circle" && type !== "Polygon") return;
+  const ap = o.get("AP").get("N");
+  if (!ap.isStream()) return;
+  const pattern = o.get("SPDFHatch").asName();
+  const f = (n: number) => String(Math.round(n * 1000) / 1000);
+  const w = safe(() => a.getBorderWidth(), 1);
+  const r = o.get("Rect");
+  const [x0, y0, x1, y1] = [0, 1, 2, 3].map((i) => r.get(i).asNumber());
+  const inset = w / 2;
+  // The outline to clip to, in PDF space.
+  let clip: string;
+  if (type === "Polygon" && a.hasVertices()) {
+    const inv = mupdf.Matrix.invert(page.getTransform());
+    const pdf = ([x, y]: Pt): Pt => [inv[0] * x + inv[2] * y + inv[4], inv[1] * x + inv[3] * y + inv[5]];
+    const ring = (pts: Pt[]) => pts.map((p, i) => `${pdf(p).map(f).join(" ")} ${i ? "l" : "m"}`).join(" ") + " h";
+    clip = [a.getVertices() as Pt[], ...cutoutsOf(page, a)].map(ring).join(" ");
+  } else if (type === "Circle") {
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    const rx = (x1 - x0) / 2 - inset;
+    const ry = (y1 - y0) / 2 - inset;
+    const k = 0.5523;
+    clip = `${f(cx + rx)} ${f(cy)} m ${f(cx + rx)} ${f(cy + ry * k)} ${f(cx + rx * k)} ${f(cy + ry)} ${f(cx)} ${f(cy + ry)} c ${f(cx - rx * k)} ${f(cy + ry)} ${f(cx - rx)} ${f(cy + ry * k)} ${f(cx - rx)} ${f(cy)} c ${f(cx - rx)} ${f(cy - ry * k)} ${f(cx - rx * k)} ${f(cy - ry)} ${f(cx)} ${f(cy - ry)} c ${f(cx + rx * k)} ${f(cy - ry)} ${f(cx + rx)} ${f(cy - ry * k)} ${f(cx + rx)} ${f(cy)} c h`;
+  } else clip = `${f(x0 + inset)} ${f(y0 + inset)} ${f(x1 - x0 - 2 * inset)} ${f(y1 - y0 - 2 * inset)} re`;
+  const gap = Math.max(4, Math.min(10, Math.min(x1 - x0, y1 - y0) / 6));
+  const lines: string[] = [];
+  const W = x1 - x0;
+  const H = y1 - y0;
+  const span = W + H;
+  if (pattern === "horizontal" || pattern === "grid") for (let y = y0 + gap / 2; y < y1; y += gap) lines.push(`${f(x0)} ${f(y)} m ${f(x1)} ${f(y)} l`);
+  if (pattern === "vertical" || pattern === "grid") for (let x = x0 + gap / 2; x < x1; x += gap) lines.push(`${f(x)} ${f(y0)} m ${f(x)} ${f(y1)} l`);
+  if (pattern === "diagonal" || pattern === "crosshatch") for (let t = gap / 2; t < span; t += gap) lines.push(`${f(x0 + t - H)} ${f(y0)} m ${f(x0 + t)} ${f(y1)} l`);
+  if (pattern === "back-diagonal" || pattern === "crosshatch") for (let t = gap / 2; t < span; t += gap) lines.push(`${f(x0 + t)} ${f(y0)} m ${f(x0 + t - H)} ${f(y1)} l`);
+  let dots = "";
+  if (pattern === "dots") {
+    const s = 0.7;
+    for (let y = y0 + gap / 2; y < y1; y += gap) for (let x = x0 + gap / 2 + ((Math.round((y - y0) / gap) % 2) * gap) / 2; x < x1; x += gap) dots += `${f(x - s)} ${f(y - s)} ${f(2 * s)} ${f(2 * s)} re `;
+  }
+  const c = (a.getColor() as number[]) ?? [0, 0, 0];
+  const rgb = c.length >= 3 ? c.slice(0, 3).map(f).join(" ") : "0 0 0";
+  const hatch = `\nq ${clip} W* n ${rgb} RG ${rgb} rg 0.6 w ${lines.length ? lines.join(" ") + " S" : ""} ${dots ? dots + "f" : ""} Q\n`;
+  const old = ap.readStream().asString();
+  // Keep the opacity MuPDF set up, if any, by drawing inside the same graphics state.
+  ap.writeStream(old + hatch);
 }
 
 /** Holes cut out of an area measurement, in page (fitz) space. */

@@ -340,7 +340,60 @@ export class Annotator {
   async nudge(dx: number, dy: number): Promise<void> {
     const items = this.selectedItems;
     if (!items.length) return;
+    if (this.selections.some((a) => a.locked)) return this.host.notify("Locked markups don't move. Right-click to unlock.");
     await this.host.edit(items.length === 1 ? { op: "annot-update", ...items[0], spec: {}, move: { dx, dy } } : { op: "annot-update-many", items: items.map((t) => ({ ...t, spec: {}, move: { dx, dy } })) });
+  }
+
+  /**
+   * Line up or space out the selected markups on the current page. A group
+   * moves as one piece; locked markups stay where they are.
+   */
+  async arrange(how: "left" | "center" | "right" | "top" | "middle" | "bottom" | "across" | "down"): Promise<void> {
+    const page = this.selected?.page;
+    if (page === undefined) return;
+    const units = new Map<string, { items: AnnotData[]; x0: number; y0: number; x1: number; y1: number }>();
+    for (const a of this.selections) {
+      if (a.page !== page || a.locked) continue;
+      const k = a.group ?? `#${a.id}`;
+      const u = units.get(k) ?? { items: [], x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      u.items.push(a);
+      u.x0 = Math.min(u.x0, a.rect.x);
+      u.y0 = Math.min(u.y0, a.rect.y);
+      u.x1 = Math.max(u.x1, a.rect.x + a.rect.width);
+      u.y1 = Math.max(u.y1, a.rect.y + a.rect.height);
+      units.set(k, u);
+    }
+    const list = [...units.values()];
+    if (list.length < 2) return this.host.notify("Select two or more markups (that aren't locked) to line up.");
+    const X0 = Math.min(...list.map((u) => u.x0));
+    const X1 = Math.max(...list.map((u) => u.x1));
+    const Y0 = Math.min(...list.map((u) => u.y0));
+    const Y1 = Math.max(...list.map((u) => u.y1));
+    const moves = new Map<(typeof list)[number], { dx: number; dy: number }>();
+    if (how === "across" || how === "down") {
+      if (list.length < 3) return this.host.notify("Select three or more markups to space them evenly.");
+      const h = how === "across";
+      const sorted = [...list].sort((a, b) => (h ? a.x0 + a.x1 - b.x0 - b.x1 : a.y0 + a.y1 - b.y0 - b.y1));
+      const size = (u: (typeof list)[number]) => (h ? u.x1 - u.x0 : u.y1 - u.y0);
+      const first = sorted[0];
+      const last = sorted[sorted.length - 1];
+      const room = (h ? last.x1 - first.x0 : last.y1 - first.y0) - sorted.reduce((t, u) => t + size(u), 0);
+      const gap = room / (sorted.length - 1);
+      let at = h ? first.x0 : first.y0;
+      for (const u of sorted) {
+        const d = at - (h ? u.x0 : u.y0);
+        moves.set(u, h ? { dx: d, dy: 0 } : { dx: 0, dy: d });
+        at += size(u) + gap;
+      }
+    } else {
+      for (const u of list) {
+        const dx = how === "left" ? X0 - u.x0 : how === "right" ? X1 - u.x1 : how === "center" ? (X0 + X1) / 2 - (u.x0 + u.x1) / 2 : 0;
+        const dy = how === "top" ? Y0 - u.y0 : how === "bottom" ? Y1 - u.y1 : how === "middle" ? (Y0 + Y1) / 2 - (u.y0 + u.y1) / 2 : 0;
+        moves.set(u, { dx, dy });
+      }
+    }
+    const items = [...moves].flatMap(([u, m]) => (Math.abs(m.dx) > 0.01 || Math.abs(m.dy) > 0.01 ? u.items.map((a) => ({ page, id: a.id, spec: {}, move: m })) : []));
+    if (items.length) await this.host.edit({ op: "annot-update-many", items });
   }
 
   /** The signature image waiting to be placed by the Sign tools. */
@@ -460,7 +513,7 @@ export class Annotator {
     for (const a of this.annots.get(page) ?? []) {
       if (a.replyTo !== null || !a.editable) continue;
       const box = document.createElement("div");
-      box.className = MARKUP_TYPES.has(a.type) ? "annot-box text-markup" : "annot-box";
+      box.className = (MARKUP_TYPES.has(a.type) ? "annot-box text-markup" : "annot-box") + (a.locked ? " locked" : "") + (a.group ? " grouped" : "");
       box.dataset.id = String(a.id);
       box.dataset.page = String(page);
       const pad = 2;
@@ -471,7 +524,7 @@ export class Annotator {
       box.title = [a.author, a.contents].filter(Boolean).join(": ") || typeName(a.type);
       if (this.isSelected(page, a.id)) {
         box.classList.add("selected");
-        if (RECT_TYPES.has(a.type) && !this.extra.size) {
+        if (RECT_TYPES.has(a.type) && !this.extra.size && !a.locked) {
           for (const corner of ["nw", "ne", "sw", "se"]) {
             const h = document.createElement("span");
             h.className = `annot-handle ${corner}`;
@@ -489,9 +542,14 @@ export class Annotator {
     const pages = new Set(this.selectedItems.map((t) => t.page));
     this.extra.clear();
     this.selected = target;
-    if (target) pages.add(target.page);
+    if (target) {
+      pages.add(target.page);
+      // A grouped markup brings the rest of its group.
+      const g = this.find(target.page, target.id)?.group;
+      if (g) for (const a of this.annots.get(target.page) ?? []) if (a.group === g && a.id !== target.id) this.extra.add(`${target.page}:${a.id}`);
+    }
     for (const p of pages) this.renderBoxes(p);
-    this.host.onSelect(this.selection, target ? 1 : 0);
+    this.host.onSelect(this.selection, this.selectedItems.length);
   }
 
   /** Select a markup that may be on a page not yet on screen. */
@@ -560,7 +618,9 @@ export class Annotator {
   }
 
   async deleteSelected(): Promise<void> {
-    const items = this.selectedItems;
+    const all = this.selectedItems;
+    const items = all.filter((t) => !this.find(t.page, t.id)?.locked);
+    if (items.length < all.length) this.host.notify(items.length ? "Locked markups were kept. Unlock them to delete them." : "That markup is locked. Right-click it to unlock it.");
     if (!items.length) return;
     this.select(null);
     await this.host.edit({ op: "annot-delete", items });
@@ -663,6 +723,11 @@ export class Annotator {
         this.extra.delete(`${page}:${id}`);
         if (this.selected) this.extra.add(`${this.selected.page}:${this.selected.id}`);
         this.selected = { page, id };
+      }
+      // Locked markups can be selected, not moved or resized.
+      if (this.selections.some((a) => a.locked)) {
+        this.host.onSelect(this.selection, this.selectedItems.length);
+        return;
       }
       const corner = this.extra.size ? undefined : target.dataset.corner;
       const selBox = this.pagesEl.querySelector<HTMLElement>(`.annot-box[data-id="${id}"][data-page="${page}"]`)!;

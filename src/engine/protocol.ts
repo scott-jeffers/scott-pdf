@@ -133,6 +133,9 @@ export interface AnnotData {
   /** Can be turned (lines, shapes, drawings, stamps, text boxes). */
   rotatable?: boolean;
   /** A measurement: its kind and label template ({value} = the calculated value). */
+  hatch?: HatchPattern;
+  locked?: boolean;
+  group?: string;
   measure?: { kind: string; template: string; value: number; unit: string; depth?: number; slope?: number; slopeText?: string; cutouts?: number; subject?: string; cost?: number };
   quads?: number[][];
   vertices?: Pt[];
@@ -175,7 +178,15 @@ export interface AnnotSpec {
   kindLabel?: string;
   /** Image bytes for a custom stamp. */
   image?: ArrayBuffer;
+  /** Closed shapes: a hatch pattern over the fill (null removes it). */
+  hatch?: HatchPattern | null;
+  /** Locked markups can't be moved, resized or deleted until unlocked. */
+  locked?: boolean;
+  /** Markups in the same group are selected and moved together (null ungroups). */
+  group?: string | null;
 }
+
+export type HatchPattern = "diagonal" | "back-diagonal" | "crosshatch" | "horizontal" | "vertical" | "grid" | "dots";
 
 // ---- Slides (PowerPoint), laid out in the page and drawn by the engine ----------
 

@@ -14,7 +14,7 @@ import { prepareForPdf, sourceKind } from "./convert";
 import * as session from "./session";
 import { preparePrint, printRoute } from "./print";
 import { openForm, type FormValues } from "./dialog";
-import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, OutlineInput, PageScale, Pt, WidgetData } from "./engine/protocol";
+import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, HatchPattern, OutlineInput, PageScale, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
 import { groupTools } from "./toolgroups";
 import type { SnapSettings } from "./snap";
@@ -331,28 +331,76 @@ function annotMenu(a: AnnotData): MenuEntry[] {
       : []),
     { label: "Copy text", disabled: !copyable, run: () => copyText(copyable) },
     { label: "Duplicate", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
-    ...(a.rotatable ? (["-", ...rotateEntries([{ page: a.page, id: a.id }], a.editable)] as MenuEntry[]) : []),
+    ...(a.rotatable && !a.locked ? (["-", ...rotateEntries([{ page: a.page, id: a.id }], a.editable)] as MenuEntry[]) : []),
     "-",
+    ...(HATCHABLE.has(a.type) ? [{ label: a.hatch ? "Fill pattern: " + HATCH_NAMES[a.hatch] + "…" : "Fill pattern…", disabled: !a.editable || a.locked, run: () => chooseHatch([a]) }] : []),
+    { label: a.locked ? "Unlock" : "Lock", disabled: !a.editable, run: () => setLocked([a], !a.locked) },
     { label: "Bring to front", run: () => edit({ op: "annot-order", page: a.page, id: a.id, to: "front" }).then(() => annotator.reload([a.page])) },
     { label: "Send to back", run: () => edit({ op: "annot-order", page: a.page, id: a.id, to: "back" }).then(() => annotator.reload([a.page])) },
     "-",
-    { label: `Delete ${kind}`, hint: "Del", danger: true, run: () => annotator.deleteSelected() },
+    { label: `Delete ${kind}`, hint: "Del", danger: true, disabled: a.locked, run: () => annotator.deleteSelected() },
   ];
+}
+
+const HATCHABLE = new Set(["Square", "Circle", "Polygon"]);
+const HATCH_NAMES: Record<HatchPattern, string> = { diagonal: "Diagonal", "back-diagonal": "Back diagonal", crosshatch: "Crosshatch", horizontal: "Horizontal", vertical: "Vertical", grid: "Grid", dots: "Dots" };
+
+async function chooseHatch(list: AnnotData[]): Promise<void> {
+  const shapes = list.filter((a) => HATCHABLE.has(a.type) && a.editable && !a.locked);
+  if (!shapes.length) return;
+  const v = await openForm({
+    title: "Fill pattern",
+    description: "A hatch drawn inside the shape in its line colour, over any fill. Good for showing walls, demolition or materials.",
+    fields: [{ kind: "select", key: "hatch", label: "Pattern", value: shapes[0].hatch ?? "diagonal", options: [["none", "None"], ...(Object.entries(HATCH_NAMES) as [string, string][])] }],
+    submitLabel: "Apply",
+  });
+  if (!v) return;
+  const hatch = v.hatch === "none" ? null : (v.hatch as HatchPattern);
+  await edit({ op: "annot-update-many", items: shapes.map((a) => ({ page: a.page, id: a.id, spec: { hatch } })) });
+}
+
+async function setLocked(list: AnnotData[], locked: boolean): Promise<void> {
+  const items = list.filter((a) => a.editable).map((a) => ({ page: a.page, id: a.id, spec: { locked } }));
+  if (items.length) await edit({ op: "annot-update-many", items });
+}
+
+async function setGroup(list: AnnotData[], group: boolean): Promise<void> {
+  const id = group ? crypto.randomUUID().slice(0, 8) : null;
+  const items = list.filter((a) => a.editable).map((a) => ({ page: a.page, id: a.id, spec: { group: id } }));
+  if (items.length && (await edit({ op: "annot-update-many", items }))) toast(group ? `Grouped ${items.length} markups: they select and move together.` : "Ungrouped.");
 }
 
 function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
   const n = items.length;
   const pages = [...new Set(items.map((t) => t.page))];
   const measured = items.every((t) => annotator.find(t.page, t.id)?.measure);
+  const sels = annotator.selections;
+  const onePage = pages.length === 1;
+  const anyLocked = sels.some((a) => a.locked);
+  const grouped = sels.length > 1 && sels.every((a) => a.group && a.group === sels[0].group);
+  const free = sels.filter((a) => !a.locked).length;
   return [
-    ...rotateEntries(items, true),
+    { label: "Align left", disabled: !onePage || free < 2, run: () => annotator.arrange("left") },
+    { label: "Align centre", disabled: !onePage || free < 2, run: () => annotator.arrange("center") },
+    { label: "Align right", disabled: !onePage || free < 2, run: () => annotator.arrange("right") },
+    { label: "Align top", disabled: !onePage || free < 2, run: () => annotator.arrange("top") },
+    { label: "Align middle", disabled: !onePage || free < 2, run: () => annotator.arrange("middle") },
+    { label: "Align bottom", disabled: !onePage || free < 2, run: () => annotator.arrange("bottom") },
+    { label: "Space evenly across", disabled: !onePage || free < 3, run: () => annotator.arrange("across") },
+    { label: "Space evenly down", disabled: !onePage || free < 3, run: () => annotator.arrange("down") },
+    "-",
+    grouped ? { label: "Ungroup", run: () => setGroup(sels, false) } : { label: `Group ${n}`, hint: "", disabled: !onePage, run: () => setGroup(sels, true) },
+    { label: anyLocked ? "Unlock all" : "Lock all", run: () => setLocked(sels, !anyLocked) },
+    ...(sels.some((a) => HATCHABLE.has(a.type)) ? [{ label: "Fill pattern…", run: () => chooseHatch(sels) }] : []),
+    "-",
+    ...rotateEntries(items, !anyLocked),
     ...(measured ? (["-", { label: `Add ${n} to takeoff item…`, run: () => takeoff.assign(items) }] as MenuEntry[]) : []),
     "-",
     { label: "Bring to front", run: () => edit({ op: "annot-order-many", items, to: "front" }).then(() => annotator.reload(pages)) },
     { label: "Send to back", run: () => edit({ op: "annot-order-many", items, to: "back" }).then(() => annotator.reload(pages)) },
     { label: "Select all on this page", hint: "Ctrl+A", run: () => annotator.selectAllOnPage(items[items.length - 1].page) },
     "-",
-    { label: `Delete ${n} markups`, hint: "Del", danger: true, run: () => annotator.deleteSelected() },
+    { label: `Delete ${n} markups`, hint: "Del", danger: true, disabled: anyLocked && free === 0, run: () => annotator.deleteSelected() },
   ];
 }
 
