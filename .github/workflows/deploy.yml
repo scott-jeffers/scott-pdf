@@ -27,17 +27,13 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-        env:
-          BASE_PATH: /${{ github.event.repository.name }}/
       - name: End-to-end smoke test (Chromium)
         run: |
           npm install --no-save playwright@1
           npx playwright install --with-deps chromium
           npx vite preview --port 4173 --strictPort &
           sleep 3
-          BASE_URL=http://localhost:4173/${{ github.event.repository.name }}/ npm run test:e2e
-        env:
-          BASE_PATH: /${{ github.event.repository.name }}/
+          npm run test:e2e
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:

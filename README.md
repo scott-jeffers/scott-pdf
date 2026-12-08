@@ -9,7 +9,7 @@
 
 > **Status:** in active development. Viewing, page tools, markup, forms, signatures, redaction, OCR, measuring and comparing all work today. See the [roadmap](ROADMAP.md).
 
-Try it: **https://scott-jeffers.github.io/scott-pdf/**
+Try it: **https://scottpdf.com**
 
 ## Why ScottPDF exists
 
