@@ -2,11 +2,16 @@
 
 import type { Engine } from "./engine/client";
 import type { EditOp, LinkData, WidgetData } from "./engine/protocol";
-import { openForm } from "./dialog";
+import { openForm, showField } from "./dialog";
+import { checkFormula, checkValue, formatValue, specialName, type CalcOp, type CalcSpec, type FormatSpec } from "./engine/formcalc";
 import type { Viewer } from "./viewer";
 
 export interface FormHost {
   edit(op: EditOp): Promise<unknown>;
+  /** Run a push button's action (print, reset, open a link, go to a page). */
+  pressButton(f: WidgetData): void;
+  /** Tell the person something briefly. */
+  notify(message: string): void;
   sign(field: WidgetData): void;
   goTo(page: number): void;
   deleteLink(page: number, index: number, label: string): void;
@@ -104,9 +109,34 @@ export class FormLayer {
         }
         const t = f.multiline ? document.createElement("textarea") : document.createElement("input");
         if (t instanceof HTMLInputElement) t.type = f.password ? "password" : "text";
-        t.value = f.value;
+        // Formatted fields show "$1,234.50" but are edited as the plain value.
+        const shown = () => formatValue(f.value, f.format);
+        t.value = shown();
         if (f.maxLen > 0) t.maxLength = f.maxLen;
-        t.addEventListener("change", () => commit(t.value));
+        if (f.format && (f.format.kind === "number" || f.format.kind === "percent")) t.inputMode = "decimal";
+        if (f.calc) {
+          t.readOnly = true;
+          t.classList.add("calculated");
+        }
+        t.addEventListener("focus", () => {
+          if (!f.calc && f.format && f.format.kind !== "percent") t.value = f.value;
+          t.removeAttribute("aria-invalid");
+        });
+        t.addEventListener("blur", () => {
+          if (t.value === f.value && !t.hasAttribute("aria-invalid")) t.value = shown();
+        });
+        t.addEventListener("change", () => {
+          if (f.calc) return;
+          const r = checkValue(t.value, f.format, f.validate);
+          if ("error" in r) {
+            t.setAttribute("aria-invalid", "true");
+            this.host.notify(`${f.label || f.name}: ${r.error}`);
+            t.value = shown();
+            setTimeout(() => t.removeAttribute("aria-invalid"), 2500);
+            return;
+          }
+          commit(r.value);
+        });
         t.addEventListener("keydown", (e) => {
           if ((e as KeyboardEvent).key === "Enter" && t instanceof HTMLInputElement) t.blur();
         });
@@ -146,6 +176,14 @@ export class FormLayer {
         el = b;
         break;
       }
+      case "button": {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = f.caption ?? "";
+        b.addEventListener("click", () => this.host.pressButton(f));
+        el = b;
+        break;
+      }
       default: {
         el = document.createElement("div");
       }
@@ -155,6 +193,11 @@ export class FormLayer {
     el.title = f.label || f.name;
     el.setAttribute("aria-label", f.label || f.name);
     if (f.readOnly && "disabled" in el) (el as HTMLInputElement).disabled = true;
+    if (f.required) {
+      el.setAttribute("aria-required", "true");
+      el.classList.add("required");
+    }
+    if (f.calc) el.title = `${f.label || f.name} (calculated)`;
     if (f.signed) {
       el.classList.add("signed");
       el.title = "Digitally signed. Click to check the signature.";
@@ -193,27 +236,195 @@ export class FormLayer {
     return a;
   }
 
-  /** Field properties (right-click a field). */
+  /** Field properties: name, choices, format, calculation, checks, button action. */
   async properties(f: WidgetData): Promise<void> {
+    const text = f.kind === "text";
+    const button = f.kind === "button";
+    const names = text ? new Set((await this.engine.call("form-data", {})).map((x) => x.name)) : new Set<string>();
+    const fmt = f.format;
+    const fmtKey = !fmt
+      ? "none"
+      : fmt.kind === "number"
+        ? fmt.currency
+          ? "currency"
+          : "number"
+        : fmt.kind === "percent"
+          ? "percent"
+          : fmt.kind === "date"
+            ? "date"
+            : `special${fmt.which}`;
+    const calc = f.calc;
+    const calcKey = !calc ? "none" : calc.kind === "formula" ? "formula" : calc.op;
+    const action = f.action ?? { kind: "none" };
     const v = await openForm({
-      title: "Form field properties",
+      title: button ? "Button properties" : "Form field properties",
       fields: [
-        { kind: "text", key: "name", label: "Name", value: f.name, required: true, hint: "Fields with the same name share a value." },
+        { kind: "text", key: "name", label: "Name", value: f.name, required: true, hint: text ? "Calculations refer to fields by name. Fields with the same name share a value." : "Fields with the same name share a value." },
         ...(f.kind === "combo" || f.kind === "list"
           ? [{ kind: "textarea" as const, key: "options", label: "Choices (one per line)", value: f.options.join("\n"), rows: 5 }]
           : []),
-        ...(f.kind === "text" ? [{ kind: "checkbox" as const, key: "multiline", label: "Multiple lines", value: f.multiline }] : []),
-        ...(f.kind === "text" || f.kind === "combo" || f.kind === "list"
+        ...(button
+          ? [
+              { kind: "text" as const, key: "caption", label: "Label", value: f.caption ?? "" },
+              {
+                kind: "select" as const,
+                key: "action",
+                label: "When clicked",
+                value: action.kind,
+                options: [
+                  ["print", "Print the document"],
+                  ["reset", "Clear the form"],
+                  ["url", "Open a web page"],
+                  ["page", "Go to a page"],
+                  ["none", "Do nothing"],
+                ] as [string, string][],
+              },
+              { kind: "text" as const, key: "url", label: "Web address", value: action.kind === "url" ? action.url : "https://", placeholder: "https://example.com" },
+              { kind: "number" as const, key: "page", label: "Page", value: action.kind === "page" ? action.page + 1 : 1, min: 1 },
+            ]
+          : []),
+        ...(text
+          ? [
+              {
+                kind: "select" as const,
+                key: "format",
+                label: "Format",
+                value: fmtKey,
+                options: [
+                  ["none", "None (any text)"],
+                  ["number", "Number"],
+                  ["currency", "Currency"],
+                  ["percent", "Percent"],
+                  ["date", "Date"],
+                  ["special0", specialName(0)],
+                  ["special1", specialName(1)],
+                  ["special2", specialName(2)],
+                  ["special3", specialName(3)],
+                ] as [string, string][],
+              },
+              {
+                kind: "row" as const,
+                fields: [
+                  { kind: "number" as const, key: "decimals", label: "Decimal places", value: fmt && fmt.kind !== "date" && fmt.kind !== "special" ? fmt.decimals : 2, min: 0, max: 10 },
+                  { kind: "text" as const, key: "symbol", label: "Currency symbol", value: fmt?.kind === "number" && fmt.currency ? fmt.currency : "$" },
+                ],
+              },
+              {
+                kind: "select" as const,
+                key: "datePattern",
+                label: "Date format",
+                value: fmt?.kind === "date" ? fmt.pattern : f.dateFormat ?? "mm/dd/yyyy",
+                options: [
+                  ["mm/dd/yyyy", "12/31/2026"],
+                  ["dd/mm/yyyy", "31/12/2026"],
+                  ["yyyy-mm-dd", "2026-12-31"],
+                  ["mm/dd/yy", "12/31/26"],
+                ] as [string, string][],
+              },
+              {
+                kind: "select" as const,
+                key: "calc",
+                label: "Calculate",
+                value: calcKey,
+                options: [
+                  ["none", "Nothing (people type the value)"],
+                  ["SUM", "Sum of fields"],
+                  ["PRD", "Product of fields"],
+                  ["AVG", "Average of fields"],
+                  ["MIN", "Smallest of fields"],
+                  ["MAX", "Largest of fields"],
+                  ["formula", "Formula"],
+                ] as [string, string][],
+              },
+              { kind: "text" as const, key: "fields", label: "Fields", value: calc?.kind === "simple" ? calc.fields.join(", ") : "", placeholder: "e.g. Line 1, Line 2, Line 3", hint: "Field names separated by commas. A group name like “Line” includes Line.1, Line.2…" },
+              { kind: "text" as const, key: "formula", label: "Formula", value: calc?.kind === "formula" ? calc.expr : "", placeholder: "e.g. Qty * Price - Discount", hint: "Use + − * / and brackets. Put a backslash before spaces in names: Unit\\ Price." },
+              {
+                kind: "row" as const,
+                fields: [
+                  { kind: "text" as const, key: "min", label: "Smallest allowed", value: f.validate?.min !== undefined ? String(f.validate.min) : "", placeholder: "No limit" },
+                  { kind: "text" as const, key: "max", label: "Largest allowed", value: f.validate?.max !== undefined ? String(f.validate.max) : "", placeholder: "No limit" },
+                ],
+              },
+            ]
+          : []),
+        ...(f.kind === "text" && !f.dateFormat ? [{ kind: "checkbox" as const, key: "multiline", label: "Multiple lines", value: f.multiline }] : []),
+        ...(!button && f.kind !== "signature" ? [{ kind: "checkbox" as const, key: "required", label: "Required", value: !!f.required }] : []),
+        ...(f.kind === "text" || f.kind === "combo" || f.kind === "list" || button
           ? [{ kind: "number" as const, key: "fontSize", label: "Font size (0 = fit)", value: f.fontSize, min: 0, max: 72 }]
           : []),
         { kind: "checkbox", key: "delete", label: "Delete this field", value: false },
       ],
       submitLabel: "Save",
+      onChange(values, form) {
+        if (button) {
+          showField(form, "url", values.action === "url");
+          showField(form, "page", values.action === "page");
+        }
+        if (text) {
+          const fm = String(values.format);
+          showField(form, "decimals", fm === "number" || fm === "currency" || fm === "percent");
+          showField(form, "symbol", fm === "currency");
+          showField(form, "datePattern", fm === "date");
+          const c = String(values.calc);
+          showField(form, "fields", c !== "none" && c !== "formula");
+          showField(form, "formula", c === "formula");
+          const numeric = fm === "number" || fm === "currency" || fm === "percent" || fm === "none";
+          showField(form, "min", numeric);
+          showField(form, "max", numeric);
+        }
+      },
+      validate(values) {
+        if (values.delete) return null;
+        if (text) {
+          const c = String(values.calc);
+          if (c === "formula") {
+            const err = checkFormula(String(values.formula), new Set([...names].filter((n) => n !== f.name)));
+            if (err) return err;
+          } else if (c !== "none") {
+            const list = String(values.fields).split(",").map((x) => x.trim()).filter(Boolean);
+            if (!list.length) return "List the fields to calculate from.";
+            const missing = list.filter((n) => ![...names].some((x) => x === n || x.startsWith(n + ".")));
+            if (missing.length) return `No field named ${missing.map((m) => `“${m}”`).join(", ")}. Names are case-sensitive.`;
+          }
+          for (const k of ["min", "max"]) if (String(values[k]).trim() && !Number.isFinite(Number(values[k]))) return "Limits must be numbers.";
+        }
+        if (button && values.action === "url" && !/^(https?:|mailto:)/i.test(String(values.url))) return "Enter a web address starting with https://";
+        return null;
+      },
     });
     if (!v) return;
     if (v.delete) {
       await this.host.edit({ op: "field-delete", page: f.page, id: f.id });
       return;
+    }
+    let format: FormatSpec | null | undefined;
+    let calcOut: CalcSpec | null | undefined;
+    let validate: { min?: number; max?: number } | null | undefined;
+    if (text) {
+      const fm = String(v.format);
+      const decimals = Math.max(0, Math.min(10, Number(v.decimals) || 0));
+      format =
+        fm === "number"
+          ? { kind: "number", decimals, separator: 0, negative: 0, currency: "", currencyFirst: true }
+          : fm === "currency"
+            ? { kind: "number", decimals, separator: 0, negative: 0, currency: String(v.symbol), currencyFirst: true }
+            : fm === "percent"
+              ? { kind: "percent", decimals, separator: 0 }
+              : fm === "date"
+                ? { kind: "date", pattern: String(v.datePattern) }
+                : fm.startsWith("special")
+                  ? { kind: "special", which: Number(fm.slice(7)) as 0 }
+                  : null;
+      const c = String(v.calc);
+      calcOut =
+        c === "none"
+          ? null
+          : c === "formula"
+            ? { kind: "formula", expr: String(v.formula).trim() }
+            : { kind: "simple", op: c as CalcOp, fields: String(v.fields).split(",").map((x) => x.trim()).filter(Boolean) };
+      const min = String(v.min).trim();
+      const max = String(v.max).trim();
+      validate = min || max ? { ...(min ? { min: Number(min) } : {}), ...(max ? { max: Number(max) } : {}) } : null;
     }
     await this.host.edit({
       op: "field-update",
@@ -223,7 +434,20 @@ export class FormLayer {
         name: String(v.name),
         options: v.options !== undefined ? String(v.options).split("\n").map((s) => s.trim()).filter(Boolean) : undefined,
         multiline: v.multiline !== undefined ? !!v.multiline : undefined,
+        required: v.required !== undefined ? !!v.required : undefined,
         fontSize: v.fontSize !== undefined ? Number(v.fontSize) : undefined,
+        ...(text ? { format, calc: calcOut, validate } : {}),
+        ...(button
+          ? {
+              caption: String(v.caption),
+              action:
+                v.action === "url"
+                  ? { kind: "url" as const, url: String(v.url) }
+                  : v.action === "page"
+                    ? { kind: "page" as const, page: Math.max(0, Number(v.page) - 1) }
+                    : { kind: v.action as "print" | "reset" | "none" },
+            }
+          : {}),
       },
     });
   }

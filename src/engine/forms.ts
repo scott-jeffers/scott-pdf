@@ -2,6 +2,22 @@
 
 import * as mupdf from "mupdf";
 import type { FieldKind, FieldSpec, RedactSearch, SanitizeOptions, WidgetData } from "./protocol";
+import {
+  calcInputs,
+  calcScript,
+  formatScripts,
+  formatValue,
+  numberString,
+  parseCalc,
+  parseFormat,
+  parseValidate,
+  runCalc,
+  toNumber,
+  validateScript,
+  type ButtonAction,
+  type CalcSpec,
+  type FormatSpec,
+} from "./formcalc";
 
 // ---- Form fields --------------------------------------------------------------
 
@@ -49,10 +65,147 @@ export function readWidgets(doc: mupdf.PDFDocument, index: number): WidgetData[]
       fontSize: fontSizeOf(obj),
       dateFormat: kind === "text" ? dateFormatOf(obj) : undefined,
       signed: kind === "signature" ? isSigned(obj) : undefined,
+      required: (fieldFlags(obj) & 2) !== 0,
+      ...(kind === "text" || kind === "combo"
+        ? {
+            calc: parseCalc(script(obj, "C")) ?? undefined,
+            format: parseFormat(script(obj, "F")) ?? undefined,
+            validate: parseValidate(script(obj, "V")) ?? undefined,
+          }
+        : {}),
+      ...(kind === "button" ? { caption: captionOf(obj), action: actionOf(doc, obj) } : {}),
     });
   }
   page.destroy();
   return out;
+}
+
+/** The terminal field dictionary (the one with the name) for a widget. */
+function fieldDict(obj: mupdf.PDFObject): mupdf.PDFObject {
+  let f = obj;
+  for (let n = 0; n < 32 && !f.get("T").isString() && f.get("Parent").isDictionary(); n++) f = f.get("Parent");
+  return f;
+}
+
+function fieldFlags(obj: mupdf.PDFObject): number {
+  const ff = obj.getInheritable("Ff");
+  return ff.isNumber() ? ff.asNumber() : 0;
+}
+
+function jsText(action: mupdf.PDFObject): string {
+  if (!action.isDictionary()) return "";
+  const js = action.get("JS");
+  return js.isString() ? js.asString() : js.isStream() ? js.readStream().asString() : "";
+}
+
+/** A field's script for an event (C calculate, F format, K keystroke, V validate). */
+function script(obj: mupdf.PDFObject, key: string): string | undefined {
+  for (let f = obj, n = 0; n < 32 && f.isDictionary(); n++, f = f.get("Parent")) {
+    const aa = f.get("AA");
+    if (aa.isDictionary() && aa.get(key).isDictionary()) return jsText(aa.get(key));
+  }
+  return undefined;
+}
+
+function captionOf(obj: mupdf.PDFObject): string {
+  const ca = obj.get("MK").get("CA");
+  return ca.isString() ? ca.asString() : "";
+}
+
+function actionOf(doc: mupdf.PDFDocument, obj: mupdf.PDFObject): ButtonAction {
+  let a = obj.get("A");
+  if (!a.isDictionary()) a = obj.get("AA").get("U");
+  if (!a.isDictionary()) return { kind: "none" };
+  const s = a.get("S").isName() ? a.get("S").asName() : "";
+  if (s === "ResetForm") return { kind: "reset" };
+  if (s === "Named" && a.get("N").isName() && a.get("N").asName() === "Print") return { kind: "print" };
+  if (s === "URI" && a.get("URI").isString()) return { kind: "url", url: a.get("URI").asString() };
+  if (s === "GoTo") {
+    const d = a.get("D");
+    const ref = d.isArray() ? d.get(0) : null;
+    if (ref?.isIndirect()) {
+      const n = doc.countPages();
+      for (let i = 0; i < n; i++) if (doc.findPage(i).asIndirect() === ref.asIndirect()) return { kind: "page", page: i };
+    } else if (ref?.isNumber()) return { kind: "page", page: ref.asNumber() };
+  }
+  if (s === "JavaScript") {
+    const js = jsText(a);
+    if (/\bprint\s*\(/.test(js)) return { kind: "print" };
+    if (/resetForm\s*\(/.test(js)) return { kind: "reset" };
+  }
+  return { kind: "none" };
+}
+
+function writeAction(doc: mupdf.PDFDocument, obj: mupdf.PDFObject, action: ButtonAction): void {
+  if (action.kind === "none") {
+    obj.delete("A");
+    return;
+  }
+  const a = doc.newDictionary();
+  a.put("Type", doc.newName("Action"));
+  switch (action.kind) {
+    case "print":
+      a.put("S", doc.newName("Named"));
+      a.put("N", doc.newName("Print"));
+      break;
+    case "reset":
+      a.put("S", doc.newName("ResetForm"));
+      break;
+    case "url":
+      a.put("S", doc.newName("URI"));
+      a.put("URI", doc.newString(action.url));
+      break;
+    case "page": {
+      a.put("S", doc.newName("GoTo"));
+      const dest = doc.newArray();
+      dest.push(doc.findPage(Math.max(0, Math.min(doc.countPages() - 1, action.page))));
+      dest.push(doc.newName("Fit"));
+      a.put("D", dest);
+      break;
+    }
+  }
+  obj.put("A", a);
+}
+
+function setScript(doc: mupdf.PDFDocument, field: mupdf.PDFObject, key: string, code: string | null): void {
+  let aa = field.get("AA");
+  if (!aa.isDictionary()) {
+    if (code === null) return;
+    field.put("AA", doc.newDictionary());
+    aa = field.get("AA");
+  }
+  if (code === null) aa.delete(key);
+  else {
+    const a = doc.newDictionary();
+    a.put("S", doc.newName("JavaScript"));
+    a.put("JS", doc.newString(code));
+    aa.put(key, a);
+  }
+}
+
+/** Keep the AcroForm's calculation order (/CO) in step with fields that calculate. */
+function setCalcOrder(doc: mupdf.PDFDocument, field: mupdf.PDFObject, on: boolean): void {
+  const af = ensureAcroForm(doc);
+  let co = af.get("CO");
+  if (!co.isArray()) {
+    if (!on) return;
+    af.put("CO", doc.newArray());
+    co = af.get("CO");
+  }
+  const id = field.asIndirect();
+  for (let i = co.length - 1; i >= 0; i--) if (co.get(i).asIndirect() === id) co.delete(i);
+  if (on) co.push(field);
+}
+
+/**
+ * Set a text field's value, showing it with the field's format (e.g. "$1,234.50")
+ * while storing the plain value ("1234.5"), the way Acrobat does.
+ */
+function writeText(doc: mupdf.PDFDocument, w: mupdf.PDFWidget, value: string, format: FormatSpec | null): void {
+  const shown = formatValue(value, format);
+  w.setTextValue(shown);
+  w.update();
+  if (shown !== value) fieldDict(w.getObject()).put("V", doc.newString(value));
 }
 
 function isSigned(obj: mupdf.PDFObject): boolean {
@@ -103,11 +256,93 @@ export function setField(doc: mupdf.PDFDocument, index: number, id: number, valu
   } else if (kind === "combo" || kind === "list") {
     w.setChoiceValue(value);
   } else if (kind === "text") {
-    w.setTextValue(value);
+    writeText(doc, w, value, parseFormat(script(w.getObject(), "F")));
+    page.update();
+    page.destroy();
+    return;
   }
   w.update();
   page.update();
   page.destroy();
+}
+
+/**
+ * Work out every calculated field from the fields it reads, in the form's
+ * calculation order, repeating so chains of calculations settle.
+ * Returns the pages whose fields changed.
+ */
+export function recalculate(doc: mupdf.PDFDocument): number[] {
+  type Entry = { page: number; id: number; name: string; kind: FieldKind; value: string; calc?: CalcSpec; format?: FormatSpec };
+  const root = doc.getTrailer().get("Root");
+  const af = root.isDictionary() ? root.get("AcroForm") : null;
+  if (!af?.isDictionary()) return [];
+  const all: Entry[] = [];
+  const n = doc.countPages();
+  for (let i = 0; i < n; i++) {
+    const pageObj = doc.findPage(i);
+    const annots = pageObj.get("Annots");
+    let hasWidget = false;
+    if (annots.isArray()) for (let k = 0; k < annots.length && !hasWidget; k++) hasWidget = annots.get(k).get("Subtype").isName() && annots.get(k).get("Subtype").asName() === "Widget";
+    if (!hasWidget) continue;
+    for (const w of readWidgets(doc, i)) all.push(w);
+  }
+  const calcs = all.filter((e) => e.calc && e.kind === "text");
+  if (!calcs.length) return [];
+  // Calculation order: /CO first, then any others.
+  const co = af.get("CO");
+  const order: number[] = [];
+  if (co.isArray()) for (let i = 0; i < co.length; i++) if (co.get(i).isIndirect()) order.push(co.get(i).asIndirect());
+  const rank = (e: Entry) => {
+    const i = order.indexOf(e.id);
+    return i < 0 ? order.length : i;
+  };
+  calcs.sort((a, b) => rank(a) - rank(b));
+
+  const byName = (name: string) => all.filter((e) => e.name === name || e.name.startsWith(name + "."));
+  const numbers = (name: string) => {
+    const seen = new Set<string>();
+    const out: number[] = [];
+    for (const e of byName(name)) {
+      if (e.kind === "checkbox" || e.kind === "radio") {
+        if (e.value && e.value !== "Off") {
+          const v = toNumber(e.value);
+          out.push(v ?? 0);
+        }
+        continue;
+      }
+      if (seen.has(e.name)) continue; // widgets of one field share a value
+      seen.add(e.name);
+      out.push(toNumber(e.value) ?? 0);
+    }
+    return out;
+  };
+  const changed = new Set<number>();
+  for (let pass = 0; pass < 5; pass++) {
+    let any = false;
+    for (const e of calcs) {
+      let result: string;
+      try {
+        result = numberString(runCalc(e.calc!, numbers));
+      } catch {
+        continue;
+      }
+      if (calcInputs(e.calc!).every((name) => byName(name).every((x) => x.value === ""))) result = "";
+      const siblings = all.filter((x) => x.name === e.name);
+      if (siblings.every((x) => x.value === result)) continue;
+      for (const x of siblings) {
+        const page = doc.loadPage(x.page);
+        const w = findWidget(page, x.id);
+        writeText(doc, w, result, x.format ?? null);
+        page.update();
+        page.destroy();
+        x.value = result;
+        changed.add(x.page);
+      }
+      any = true;
+    }
+    if (!any) break;
+  }
+  return [...changed];
 }
 
 function ensureAcroForm(doc: mupdf.PDFDocument): mupdf.PDFObject {
@@ -243,6 +478,14 @@ export function addField(doc: mupdf.PDFDocument, index: number, f: NewField): nu
       widget.update();
       widget.toggle();
     }
+    if (f.kind === "button") {
+      const o = widget.getObject();
+      o.get("MK").put("CA", doc.newString(f.caption ?? "Button"));
+      const bg = doc.newArray();
+      for (const v of [0.9, 0.9, 0.9]) bg.push(v);
+      o.get("MK").put("BG", bg);
+      if (f.action) writeAction(doc, o, f.action);
+    }
     widget.update();
   }
   page.update();
@@ -267,6 +510,31 @@ export function updateField(doc: mupdf.PDFDocument, index: number, id: number, f
     o.put("Ff", flags);
   }
   if (f.fontSize !== undefined) o.put("DA", doc.newString(`/Helv ${f.fontSize} Tf 0 g`));
+  const field = fieldDict(o);
+  if (f.calc !== undefined) {
+    setScript(doc, field, "C", f.calc ? calcScript(f.calc) : null);
+    if (field.isIndirect()) setCalcOrder(doc, field, !!f.calc);
+  }
+  if (f.format !== undefined) {
+    const scripts = f.format ? formatScripts(f.format) : null;
+    setScript(doc, field, "F", scripts?.F ?? null);
+    setScript(doc, field, "K", scripts?.K ?? null);
+  }
+  if (f.validate !== undefined) setScript(doc, field, "V", f.validate ? validateScript(f.validate) : null);
+  if (f.caption !== undefined) {
+    let mk = o.get("MK");
+    if (!mk.isDictionary()) {
+      o.put("MK", doc.newDictionary());
+      mk = o.get("MK");
+    }
+    mk.put("CA", doc.newString(f.caption));
+  }
+  if (f.action) writeAction(doc, o, f.action);
+  if (f.format !== undefined && w.isText()) {
+    // Redraw the current value in the new format.
+    const raw = String(safe(() => w.getValue(), ""));
+    writeText(doc, w, raw, f.format ?? null);
+  }
   if (f.rect) {
     const [ox, oy] = page.getBounds();
     w.setRect([f.rect.x + ox, f.rect.y + oy, f.rect.x + ox + f.rect.width, f.rect.y + oy + f.rect.height]);

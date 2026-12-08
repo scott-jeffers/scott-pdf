@@ -124,6 +124,17 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
 });
 
 const formHost: FormHost = {
+  notify: (message) => toast(message),
+  async pressButton(f) {
+    const a = f.action ?? { kind: "none" };
+    if (a.kind === "print") void printDoc();
+    else if (a.kind === "reset") await edit({ op: "form-reset" });
+    else if (a.kind === "page") viewer.goTo(Math.min(a.page, (state.info?.pageCount ?? 1) - 1));
+    else if (a.kind === "url") {
+      if (!/^(https?:|mailto:)/i.test(a.url)) return toast("This button's link wasn't opened for safety.");
+      if (await confirmDialog("Open this link?", `The button opens ${a.url}`, "Open")) window.open(a.url, "_blank", "noopener,noreferrer");
+    }
+  },
   edit: (op) => edit(op),
   goTo: (page) => viewer.goTo(page),
   async deleteLink(page, index, label) {
@@ -437,6 +448,7 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "field-radio": "Click where the option goes · give options in a group the same name",
   "field-combo": "Drag a box for the dropdown",
   "field-sig": "Drag a box for the signature field",
+  "field-button": "Click or drag where the button goes",
   "field-date": "Drag a box for the date field",
   "field-list": "Drag a box for the list",
   "m-scale": "Draw along a dimension you know the length of",

@@ -1,0 +1,187 @@
+%PDF-1.7
+%µ¶
+% Written by MuPDF 1.28.6
+
+1 0 obj
+<</Type/Catalog/Pages 2 0 R/Info<</Producer(MuPDF 1.28.6)>>/AcroForm<</Fields[7 0 R 9 0 R 11 0 R 13 0 R]/DA(/Helv 0 Tf 0 g)/DR<</Font<</Helv 5 0 R/ZaDb 6 0 R>>>>/CO[11 0 R]>>>>
+endobj
+
+2 0 obj
+<</Type/Pages/Count 1/Kids[4 0 R]>>
+endobj
+
+3 0 obj
+<<>>
+endobj
+
+4 0 obj
+<</Type/Page/MediaBox[0 0 612 792]/Rotate 0/Resources 3 0 R/Parent 2 0 R/Annots[7 0 R 9 0 R 11 0 R 13 0 R]>>
+endobj
+
+5 0 obj
+<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>
+endobj
+
+6 0 obj
+<</Type/Font/Subtype/Type1/BaseFont/ZapfDingbats/Encoding/WinAnsiEncoding>>
+endobj
+
+7 0 obj
+<</Type/Annot/Subtype/Widget/P 4 0 R/F 4/Rect[50 722 150 742]/T(Qty)/DA(/Helv 0 Tf 0 g)/FT/Tx/MK<</BC[.6 .6 .6]>>/AP<</N 8 0 R>>/AA<</V<</S/JavaScript/JS(AFRange_Validate\(true, 1, true, 100\);)>>>>>>
+endobj
+
+8 0 obj
+<</Type/XObject/Subtype/Form/BBox[0 0 100 20]/Matrix[1 0 0 1 0 0]/Resources<</Font<</Helv 5 0 R>>>>/Length 91>>
+stream
+/Tx BMC
+q
+1 w
+.6 .6 .6 RG
+.5 .5 99 19 re
+s
+1 1 98 18 re
+W
+n
+BT
+0 g
+2 6.3999998 Td
+ET
+Q
+EMC
+
+endstream
+endobj
+
+9 0 obj
+<</Type/Annot/Subtype/Widget/P 4 0 R/F 4/Rect[50 692 150 712]/T(Unit Price)/DA(/Helv 0 Tf 0 g)/FT/Tx/MK<</BC[.6 .6 .6]>>/AP<</N 10 0 R>>/AA<</F<</S/JavaScript/JS(AFNumber_Format\(2, 0, 0, 0, "$", true\);)>>/K<</S/JavaScript/JS(AFNumber_Keystroke\(2, 0, 0, 0, "$", true\);)>>>>>>
+endobj
+
+10 0 obj
+<</Type/XObject/Subtype/Form/BBox[0 0 100 20]/Matrix[1 0 0 1 0 0]/Resources<</Font<</Helv 5 0 R>>>>/Length 91>>
+stream
+/Tx BMC
+q
+1 w
+.6 .6 .6 RG
+.5 .5 99 19 re
+s
+1 1 98 18 re
+W
+n
+BT
+0 g
+2 6.3999998 Td
+ET
+Q
+EMC
+
+endstream
+endobj
+
+11 0 obj
+<</Type/Annot/Subtype/Widget/P 4 0 R/F 4/Rect[50 662 150 682]/T(Total)/DA(/Helv 0 Tf 0 g)/FT/Tx/MK<</BC[.6 .6 .6]>>/AP<</N 12 0 R>>/AA<</C<</S/JavaScript/JS(/** BVCALC Qty * Unit\\ Price EVCALC **/ event.value = AFMakeNumber\(getField\("Qty"\).value\) * AFMakeNumber\(getField\("Unit Price"\).value\);)>>/F<</S/JavaScript/JS(AFNumber_Format\(2, 0, 0, 0, "$", true\);)>>/K<</S/JavaScript/JS(AFNumber_Keystroke\(2, 0, 0, 0, "$", true\);)>>>>>>
+endobj
+
+12 0 obj
+<</Type/XObject/Subtype/Form/BBox[0 0 100 20]/Matrix[1 0 0 1 0 0]/Resources<</Font<</Helv 5 0 R>>>>/Length 91>>
+stream
+/Tx BMC
+q
+1 w
+.6 .6 .6 RG
+.5 .5 99 19 re
+s
+1 1 98 18 re
+W
+n
+BT
+0 g
+2 6.3999998 Td
+ET
+Q
+EMC
+
+endstream
+endobj
+
+13 0 obj
+<</Type/Annot/Subtype/Widget/P 4 0 R/F 4/Rect[50 628 150 652]/T(ResetBtn)/DA(/Helv 0 Tf 0 g)/FT/Btn/MK<</BC[.6 .6 .6]/CA(Clear form)/BG[.9 .9 .9]>>/Ff 65536/A<</Type/Action/S/ResetForm>>/AP<</N 14 0 R/D 15 0 R>>>>
+endobj
+
+14 0 obj
+<</Type/XObject/Subtype/Form/BBox[0 0 100 24]/Matrix[1 0 0 1 0 0]/Resources<</Font<</Helv 5 0 R>>>>/Length 232>>
+stream
+q
+1 w
+.9 .9 .9 rg
+0 0 0 100 re
+f
+.6 .6 .6 RG
+.5 .5 99 23 re
+S
+.95 .95 .95 rg
+1 1 m 1 23 l 99 23 l 97 21 l 3 21 l 3 3 l f
+.45 .45 .45 rg
+1 1 m 3 3 l 97 3 l 97 21 l 99 23 l 99 1 l f
+BT
+0 g
+26.665 9 Td
+/Helv 10 Tf
+(Clear form) Tj
+ET
+Q
+
+endstream
+endobj
+
+15 0 obj
+<</Type/XObject/Subtype/Form/BBox[0 0 100 24]/Matrix[1 0 0 1 0 0]/Resources<</Font<</Helv 5 0 R>>>>/Length 248>>
+stream
+q
+1 w
+.9 .9 .9 rg
+0 0 0 100 re
+f
+.6 .6 .6 RG
+.5 .5 99 23 re
+S
+.45 .45 .45 rg
+1 1 m 1 23 l 99 23 l 97 21 l 3 21 l 3 3 l f
+.95 .95 .95 rg
+1 1 m 3 3 l 97 3 l 97 21 l 99 23 l 99 1 l f
+1 0 0 1 2 -2 cm
+BT
+0 g
+26.665 9 Td
+/Helv 10 Tf
+(Clear form) Tj
+ET
+Q
+
+endstream
+endobj
+
+xref
+0 16
+0000000000 65535 f 
+0000000042 00000 n 
+0000000235 00000 n 
+0000000287 00000 n 
+0000000308 00000 n 
+0000000433 00000 n 
+0000000522 00000 n 
+0000000614 00000 n 
+0000000831 00000 n 
+0000001068 00000 n 
+0000001363 00000 n 
+0000001601 00000 n 
+0000002060 00000 n 
+0000002298 00000 n 
+0000002529 00000 n 
+0000002909 00000 n 
+
+trailer
+<</Size 16/Root 1 0 R>>
+startxref
+3305
+%%EOF

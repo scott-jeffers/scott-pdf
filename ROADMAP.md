@@ -62,9 +62,9 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Fill any AcroForm; tab between fields
 - [x] Create forms: text, checkbox, radio, dropdown, signature fields
 - [x] Create list boxes and date fields (date picker when filling)
-- [ ] Create push buttons
+- [x] Create push buttons (print, clear form, open a link, go to a page)
 - [x] Auto-detect fields on flat forms (blank lines, underlines, boxes)
-- [ ] Form calculations and validation
+- [x] Form calculations (sum, product, average, min, max, formulas), number/currency/percent/date/phone/ZIP/SSN formats, range checks, required fields; compatible with Acrobat's standard scripts
 - [x] Export and import form data (XFDF/CSV/JSON)
 - [x] Fill-and-sign: draw, type or upload a signature; saved signatures; initials; date
 - [x] Certificate-based digital signatures: sign with a .p12/.pfx digital ID (or make one), check signatures on open
@@ -121,6 +121,9 @@ High-fidelity Office conversion is the hardest problem on this list. The goal is
 - [x] Edit bookmarks
 - [x] Search: match case, whole words, find & replace
 - [x] Keyboard shortcuts help
+- [x] Right-click menus (text, markup, fields, links, pages)
+- [x] Snapshot tool
+- [x] Rotate view
 - [x] Interface passes an automated accessibility audit (axe): contrast, landmarks, headings
 
 ## Later

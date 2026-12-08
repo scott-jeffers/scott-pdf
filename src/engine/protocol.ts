@@ -1,6 +1,9 @@
 // Messages shared by the UI thread and the engine worker.
 // Every request carries an id; the worker answers with the same id.
 
+import type { ButtonAction, CalcSpec, FormatSpec, ValidateSpec } from "./formcalc";
+export type { ButtonAction, CalcSpec, FormatSpec, ValidateSpec } from "./formcalc";
+
 export interface PageSize {
   /** Width in PDF points (1/72 inch), after the page's own rotation. */
   width: number;
@@ -322,6 +325,13 @@ export interface WidgetData {
   dateFormat?: string;
   /** Signature fields: already holds a digital signature. */
   signed?: boolean;
+  required?: boolean;
+  calc?: CalcSpec;
+  format?: FormatSpec;
+  validate?: ValidateSpec;
+  /** Push buttons. */
+  caption?: string;
+  action?: ButtonAction;
 }
 
 export interface FieldSpec {
@@ -332,6 +342,13 @@ export interface FieldSpec {
   multiline?: boolean;
   fontSize?: number;
   required?: boolean;
+  /** null removes it. */
+  calc?: CalcSpec | null;
+  format?: FormatSpec | null;
+  validate?: ValidateSpec | null;
+  /** Push buttons. */
+  caption?: string;
+  action?: ButtonAction;
 }
 
 export interface RedactSearch {

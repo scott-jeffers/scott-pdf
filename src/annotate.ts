@@ -2,15 +2,15 @@
 // Everything is saved as standard PDF annotations, so other PDF apps show it.
 
 import type { Engine } from "./engine/client";
-import type { AnnotData, AnnotSpec, DocumentInfo, EditOp, FieldKind, Pt, RGB } from "./engine/protocol";
+import type { AnnotData, AnnotSpec, ButtonAction, DocumentInfo, EditOp, FieldKind, Pt, RGB } from "./engine/protocol";
 import { imageSize } from "./sign";
-import { openForm } from "./dialog";
+import { openForm, showField } from "./dialog";
 import type { Viewer } from "./viewer";
 
 export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
-  | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig"
+  | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig" | "field-button"
   | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "edit-text" | "add-text"
   | "callout" | "link" | "edit-image" | "field-date" | "field-list" | "snapshot";
 
@@ -48,7 +48,7 @@ export interface AnnotatorHost {
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
-const ONE_SHOT = new Set<ToolId>(["field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig"]);
+const ONE_SHOT = new Set<ToolId>(["field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig", "field-button"]);
 const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
   "field-text": "text",
   "field-check": "checkbox",
@@ -57,6 +57,7 @@ const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
   "field-sig": "signature",
   "field-date": "date",
   "field-list": "list",
+  "field-button": "button",
 };
 
 const DEFAULTS: Record<ToolId, Style> = (() => {
@@ -87,6 +88,7 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "field-radio": s({}),
     "field-combo": s({}),
     "field-sig": s({}),
+    "field-button": s({}),
     "m-scale": s({ color: [0.85, 0.1, 0.6] }),
     "m-distance": s({ color: [0.85, 0.1, 0.1], width: 1 }),
     "m-perimeter": s({ color: [0.1, 0.45, 0.9], width: 1.5 }),
@@ -550,7 +552,7 @@ export class Annotator {
     const fieldKind = FIELD_KINDS[this.tool];
     if (fieldKind) {
       const small = fieldKind === "checkbox" || fieldKind === "radio";
-      const def = small ? { width: 14, height: 14 } : fieldKind === "signature" ? { width: 180, height: 40 } : { width: 160, height: 22 };
+      const def = small ? { width: 14, height: 14 } : fieldKind === "signature" ? { width: 180, height: 40 } : fieldKind === "button" ? { width: 90, height: 24 } : { width: 160, height: 22 };
       const r = moved && box.width > 6 ? box : { x: sx, y: sy - def.height / 2, ...def };
       let options: string[] | undefined;
       if (fieldKind === "combo" || fieldKind === "list") {
@@ -559,8 +561,42 @@ export class Annotator {
         options = String(v.o).split("\n").map((x) => x.trim()).filter(Boolean);
         if (fieldKind === "list" && r.height < 40) r.height = Math.min(120, options.length * 14 + 4);
       }
+      let caption: string | undefined;
+      let action: ButtonAction | undefined;
+      if (fieldKind === "button") {
+        const v = await openForm({
+          title: "Add a button",
+          fields: [
+            { kind: "text", key: "caption", label: "Label", value: "Print" },
+            {
+              kind: "select",
+              key: "action",
+              label: "When clicked",
+              value: "print",
+              options: [
+                ["print", "Print the document"],
+                ["reset", "Clear the form"],
+                ["url", "Open a web page"],
+                ["page", "Go to a page"],
+              ],
+            },
+            { kind: "text", key: "url", label: "Web address", value: "https://" },
+            { kind: "number", key: "page", label: "Page", value: 1, min: 1 },
+          ],
+          submitLabel: "Add button",
+          onChange(values, form) {
+            showField(form, "url", values.action === "url");
+            showField(form, "page", values.action === "page");
+          },
+          validate: (values) => (values.action === "url" && !/^(https?:|mailto:)/i.test(String(values.url)) ? "Enter a web address starting with https://" : null),
+        });
+        if (!v) return;
+        caption = String(v.caption);
+        action =
+          v.action === "url" ? { kind: "url", url: String(v.url) } : v.action === "page" ? { kind: "page", page: Math.max(0, Number(v.page) - 1) } : { kind: v.action as "print" | "reset" };
+      }
       this.setTool("select");
-      await this.host.edit({ op: "field-add", page: g.page, field: { kind: fieldKind, rect: r, options } });
+      await this.host.edit({ op: "field-add", page: g.page, field: { kind: fieldKind, rect: r, options, caption, action } });
       return;
     }
     if ((this.tool === "sign" || this.tool === "initials") && this.pendingSignature) {

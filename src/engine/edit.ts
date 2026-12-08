@@ -8,7 +8,7 @@ import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
 import { findReplace, makePdfa, replaceText, searchRegex } from "./convert";
 import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers } from "./extras";
-import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField } from "./forms";
+import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField, recalculate } from "./forms";
 
 type Rect = [number, number, number, number];
 
@@ -172,21 +172,26 @@ export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
     }
     case "field-set":
       setField(doc, op.page, op.id, op.value);
+      recalculate(doc);
       return "Fill form field";
     case "field-add":
       lastCreatedId = addField(doc, op.page, op.field);
       return "Add form field";
     case "field-update":
       updateField(doc, op.page, op.id, op.field);
+      recalculate(doc);
       return "Edit form field";
     case "field-delete":
       deleteField(doc, op.page, op.id);
+      recalculate(doc);
       return "Delete form field";
     case "form-fill":
       lastCount = fillForm(doc, op.values);
+      recalculate(doc);
       return "Import form data";
     case "form-reset":
       resetForm(doc);
+      recalculate(doc);
       return "Clear form";
     case "redact-mark":
       lastCount = markRedactions(doc, op.search);
