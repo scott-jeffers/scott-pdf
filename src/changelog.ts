@@ -28,6 +28,7 @@ export const RELEASES: Release[] = [
       "Viewports: drag a box around a detail or inset plan and give it its own scale. Measurements that start inside it use that scale; click its tag to rename it, change its scale, or calibrate inside it.",
       "Takeoff panel (a new sidebar tab): make items like “Interior wall” or “Concrete slab” with a kind, colour, unit cost and depth. Click one to measure with it; quantities and costs total live, grouped by item. Right-click measurements to add them to an item. Export to Excel (with formulas) or CSV.",
       "Dynamic Fill: click inside a room on a drawing and its area is traced and measured for you. Draw a line across a doorway to close it first.",
+      "Clearer Markup bar: redrawn tool icons, and each tool family has its own colour (softened until you pick it), in light and dark. On phones the tools fit on one row.",
       "Measurements stay live: changing the scale (or reshaping a measurement) recalculates every value and label. Labels can mix words with the value (“North wall: {value}”), and Edit label has a switch to show the calculated value again.",
       "Rotate markups from the right-click menu: 90° either way or any angle (lines, arrows, shapes, drawings, measurements, stamps and signatures); text boxes turn in quarter turns. Several selected turn together.",
       "PowerPoint files keep their slides: layout, pictures, shapes, tables, charts (bar, column, line, area, pie, doughnut) and SmartArt, with real searchable text.",

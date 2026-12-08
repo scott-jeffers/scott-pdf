@@ -84,6 +84,7 @@ export function groupTools(bar: HTMLElement, pick: (tool: string) => void): (too
     more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
     const menu = document.createElement("div");
     menu.className = "tool-menu";
+    menu.dataset.family = fam.id;
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", fam.label);
     menu.hidden = true;

@@ -2327,33 +2327,43 @@ body.presenting .tabbar {
     --c-view: #a5b4fc;
   }
 
-.tool-btn[data-tool="snapshot"],
-.tool-btn[data-tool="edit-text"],
-.tool-btn[data-tool="add-text"] { --tool: var(--c-edit); }
-.tool-btn[data-tool="highlight"],
-.tool-btn[data-tool="underline"],
-.tool-btn[data-tool="strikeout"],
-.tool-btn[data-tool="squiggly"] { --tool: var(--c-mark); }
-.tool-btn[data-tool="note"],
-.tool-btn[data-tool="text"],
-.tool-btn[data-tool="callout"],
-.tool-btn[data-tool="link"],
-.tool-btn[data-tool="edit-image"],
-.tool-btn[data-tool="stamp"] { --tool: var(--c-note); }
-.tool-btn[data-tool="line"],
-.tool-btn[data-tool="arrow"],
-.tool-btn[data-tool="rect"],
-.tool-btn[data-tool="ellipse"],
-.tool-btn[data-tool="polygon"],
-.tool-btn[data-tool="polyline"],
-.tool-btn[data-tool="cloud"],
-.tool-btn[data-tool="ink"] { --tool: var(--c-shape); }
-.tool-btn[data-tool="sign"],
-.tool-btn[data-tool="initials"],
-.tool-btn[data-tool="redact"] { --tool: var(--c-sign); }
-.tool-btn[data-tool^="field-"] { --tool: var(--c-form); }
-.tool-btn[data-tool^="m-"],
+/* One colour per tool family, shared by its bar button and every tool in its menu. */
+[data-family="edit"] { --tool: var(--c-view); }
+[data-family="textmark"] { --tool: var(--c-mark); }
+[data-family="comment"] { --tool: var(--c-note); }
+[data-family="draw"] { --tool: var(--c-shape); }
+[data-family="stamp"] { --tool: var(--c-sign); }
+[data-family="forms"] { --tool: var(--c-form); }
+[data-family="measure"],
 #scale-btn { --tool: var(--c-measure); }
+
+/* At rest the family colour is softened toward the text colour, so it guides
+   the eye without competing with the colour swatches; the chosen tool is full colour. */
+.tool-family .family-main {
+  color: color-mix(in srgb, var(--tool) 72%, var(--ink));
+}
+.tool-family .family-main:hover {
+  color: var(--tool);
+  background: color-mix(in srgb, var(--tool) 10%, transparent);
+}
+.tool-family .family-main[aria-pressed="true"] {
+  color: var(--tool);
+  background: color-mix(in srgb, var(--tool) 17%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tool) 50%, transparent);
+}
+.tool-family:has(.family-main[aria-pressed="true"]) .family-more {
+  color: var(--tool);
+}
+.tool-menu[data-family] .tool-item[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--tool) 16%, transparent);
+  color: var(--tool);
+}
+.tool-menu[data-family] .tool-item[aria-pressed="true"] .tool-name {
+  font-weight: 600;
+}
+.tool-menu .menu-heading {
+  color: var(--tool);
+}
 
 .tool-btn[data-tool]:not([data-tool="select"]),
 #scale-btn {
@@ -3063,7 +3073,7 @@ body.dragging .dropzone {
   flex: none;
 }
 .tool-menu .tool-item[aria-checked="true"],
-.tool-menu .tool-item[aria-pressed="true"] {
+.tool-menu[data-family] .tool-item[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -3110,7 +3120,9 @@ body.dragging .dropzone {
     overflow-x: visible !important;
     -webkit-mask-image: none !important;
     mask-image: none !important;
-    padding-right: 6px !important;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+    column-gap: 0;
     row-gap: 4px;
   }
   .markup-bar .style-controls {
