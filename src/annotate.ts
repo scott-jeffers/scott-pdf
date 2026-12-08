@@ -13,7 +13,7 @@ export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
   | "line" | "arrow" | "rect" | "ellipse" | "polygon" | "polyline" | "cloud" | "ink" | "stamp"
   | "redact" | "sign" | "initials" | "field-text" | "field-check" | "field-radio" | "field-combo" | "field-sig" | "field-button"
-  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "edit-text" | "add-text"
+  | "m-scale" | "m-distance" | "m-perimeter" | "m-area" | "m-count" | "m-angle" | "m-radius" | "m-diameter" | "m-arc" | "m-volume" | "m-cutout" | "m-viewport" | "m-fill" | "edit-text" | "add-text"
   | "callout" | "link" | "edit-image" | "field-date" | "field-list" | "snapshot";
 
 export interface Style {
@@ -61,6 +61,8 @@ export interface AnnotatorHost {
   parseLength(page: number, text: string, at?: Pt): number | null;
   /** Viewports on a page, drawn as labelled frames while marking up. */
   viewports(page: number): Viewport[];
+  /** Dynamic Fill: measure the closed area around a point. */
+  fill(page: number, at: Pt, style: Style): Promise<void>;
   /** A viewport was drawn: ask for its name and scale. */
   addViewport(page: number, rect: { x: number; y: number; width: number; height: number }): void;
   /** A short message to the user. */
@@ -150,6 +152,7 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     "m-volume": s({ color: [0.55, 0.35, 0.1], width: 1.5 }),
     "m-cutout": s({ color: [0.4, 0.4, 0.4], width: 1 }),
     "m-viewport": s({ color: [0.1, 0.45, 0.9], width: 1 }),
+    "m-fill": s({ color: [0.1, 0.55, 0.3], width: 1.5 }),
     "edit-text": s({}),
     "add-text": s({ color: [0, 0, 0], fontSize: 11 }),
     callout: s({ color: [0.86, 0.15, 0.15], fontSize: 12 }),
@@ -675,6 +678,10 @@ export class Annotator {
     }
     if (this.tool === "edit-text" || this.tool === "add-text") {
       this.host.editText(hit.page, hit.x, hit.y, this.tool === "edit-text" ? "edit" : "add", this.style);
+      return;
+    }
+    if (this.tool === "m-fill") {
+      void this.host.fill(hit.page, [hit.x, hit.y], this.style);
       return;
     }
     if (this.tool === "m-count") {

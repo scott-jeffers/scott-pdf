@@ -4,6 +4,7 @@ import "./styles.css";
 import { afterStart, install, updateIfIdle, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
 import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId } from "./annotate";
 import { CommentsPanel } from "./comments";
+import { dynamicFill, invalidateFill } from "./dynfill";
 import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
 import { FormLayer, type FormHost } from "./formfields";
@@ -100,6 +101,28 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   notify: (text) => toast(text),
   parseLength: (page, text, at) => parseLength(text, scaleFor(page, at)),
   viewports: (page) => state.info?.viewports?.[page] ?? [],
+  async fill(page, at, style) {
+    if (!state.info) return;
+    document.body.classList.add("busy-fill");
+    let r;
+    try {
+      r = await dynamicFill(engine, page, state.info.pages[page], at);
+    } finally {
+      document.body.classList.remove("busy-fill");
+    }
+    if (!r.ok) {
+      toast(
+        r.reason === "open"
+          ? "That space isn't closed, so it can't be filled. Draw a line across any gaps (like doorways), then click again."
+          : r.reason === "wall"
+            ? "That's on a line. Click inside the space you want to measure."
+            : "That space is too small to fill.",
+      );
+      return;
+    }
+    const kind = takeoff.current?.kind === "volume" ? "volume" : "area";
+    await this.measure(page, kind, r.points, style);
+  },
   addViewport: (page, rect) => void addViewport(page, rect),
   async measure(page, kind, pts, style) {
     if (!state.info) return;
@@ -759,6 +782,7 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "m-diameter": "Drag from the centre to the edge",
   "m-arc": "Click the start, a point on the arc, then the end",
   "m-volume": "Click around the area · double-click or Enter, then give the depth",
+  "m-fill": "Click inside a room or space to measure its area · draw lines across doorways to close them",
   "m-viewport": "Drag a box around a detail or plan drawn at a different scale",
   "m-cutout": "Click around a hole inside an area measurement · double-click or Enter to cut it out",
   "edit-text": "Click a line of text to change it · Enter to save · Esc to cancel",
@@ -1194,6 +1218,7 @@ $("home-btn").addEventListener("click", () => void goHome());
 function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): void {
   const before = state.info;
   state.info = info;
+  invalidateFill();
   if (reloadViews) {
     const samePages =
       !!before && before.pageCount === info.pageCount && before.pages.every((p, i) => p.width === info.pages[i].width && p.height === info.pages[i].height && p.x0 === info.pages[i].x0 && p.y0 === info.pages[i].y0);

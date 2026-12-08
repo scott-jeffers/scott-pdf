@@ -116,7 +116,7 @@ export class TakeoffPanel {
   /** The measuring tool changed elsewhere: stop using an item that no longer matches. */
   toolChanged(tool: string): void {
     const cur = this.current;
-    if (cur && tool !== `m-${cur.kind}`) {
+    if (cur && tool !== `m-${cur.kind}` && !(tool === "m-fill" && (cur.kind === "area" || cur.kind === "volume"))) {
       this.active = null;
       this.renderItems();
     }

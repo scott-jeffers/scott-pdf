@@ -3190,3 +3190,4 @@ body.marking .viewport-box { display: block; }
 .to-mark span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .to-sum { width: 100%; }
 .to-row.open > .to-sum { background: var(--hover, rgb(127 127 127 / 0.1)); }
+body.busy-fill #pages { cursor: progress; }
