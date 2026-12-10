@@ -607,10 +607,17 @@ export class Annotator {
       if (this.isSelected(page, a.id)) {
         box.classList.add("selected");
         if (RECT_TYPES.has(a.type) && !this.extra.size && !a.locked) {
+          // A callout's corners are on its text box, not around the arrow too.
+          const t = a.textRect;
           for (const corner of ["nw", "ne", "sw", "se"]) {
             const h = document.createElement("span");
             h.className = `annot-handle ${corner}`;
             h.dataset.corner = corner;
+            if (t) {
+              h.style.right = h.style.bottom = "auto";
+              h.style.left = `calc(${t.x - a.rect.x + pad + (corner.includes("e") ? t.width : 0)}px - 4px)`;
+              h.style.top = `calc(${t.y - a.rect.y + pad + (corner.includes("s") ? t.height : 0)}px - 4px)`;
+            }
             box.append(h);
           }
         }
@@ -626,7 +633,9 @@ export class Annotator {
             h.style.borderWidth = `${1.5 / this.viewer.scale}px`;
           };
           const closed = a.type === "Polygon";
-          const sides = closed ? pts.length : pts.length - 1;
+          const callout = a.type === "FreeText";
+          // A callout's leader line keeps its shape: no points added, and the end on the box stays put.
+          const sides = callout ? 0 : closed ? pts.length : pts.length - 1;
           for (let i = 0; i < sides; i++) {
             const q = pts[(i + 1) % pts.length];
             const m = document.createElement("span");
@@ -637,10 +646,11 @@ export class Annotator {
             box.append(m);
           }
           pts.forEach((p, i) => {
+            if (callout && i === pts.length - 1) return;
             const h = document.createElement("span");
-            h.className = "vertex-handle";
+            h.className = callout ? "vertex-handle callout-handle" : "vertex-handle";
             h.dataset.v = String(i);
-            h.title = "Drag to move this point · right-click (or hold) to delete it";
+            h.title = callout ? (i === 0 ? "Drag to move the arrow's tip" : "Drag to move the arrow's bend") : "Drag to move this point · right-click (or hold) to delete it";
             place(h, p, 1);
             box.append(h);
           });
@@ -784,10 +794,11 @@ export class Annotator {
 
   // ---- Pointer handling -----------------------------------------------------
 
-  /** The points of a markup that can be edited one by one (polygons, polylines, lines). */
+  /** The points of a markup that can be edited one by one (polygons, polylines, lines, a callout's arrow). */
   editablePoints(a: AnnotData): Pt[] | null {
     if ((a.type === "Polygon" || a.type === "PolyLine") && a.vertices && a.vertices.length >= 2) return a.vertices;
     if (a.type === "Line" && a.line) return [a.line[0], a.line[1]];
+    if (a.type === "FreeText" && a.callout && a.callout.length >= 2) return a.callout;
     return null;
   }
 
@@ -852,7 +863,7 @@ export class Annotator {
       this.pagesEl.removeEventListener("pointercancel", up);
       svg.remove();
       if (!moved || ev.type === "pointercancel") return;
-      const spec: Partial<AnnotSpec> = a.type === "Line" ? { line: [pts[0], pts[1]] } : { vertices: pts };
+      const spec: Partial<AnnotSpec> = a.type === "Line" ? { line: [pts[0], pts[1]] } : a.type === "FreeText" ? { callout: pts } : { vertices: pts };
       await this.host.edit({ op: "annot-update", page, id: a.id, spec });
       await this.reload([page]);
     };
@@ -865,7 +876,7 @@ export class Annotator {
   async deletePoint(page: number, id: number, index: number): Promise<void> {
     const a = this.find(page, id);
     const pts = a && this.editablePoints(a);
-    if (!a || !pts || a.type === "Line") return;
+    if (!a || !pts || a.type === "Line" || a.type === "FreeText") return;
     const min = a.type === "Polygon" ? 3 : 2;
     if (pts.length <= min) return this.host.notify(`A ${a.type === "Polygon" ? "shape needs at least 3" : "line needs at least 2"} points.`);
     await this.host.edit({ op: "annot-update", page, id, spec: { vertices: pts.filter((_, i) => i !== index) } });
@@ -1052,6 +1063,8 @@ export class Annotator {
     if (g.mode === "resize" && g.box) {
       const r = this.resizedRect(g);
       if (r) {
+        // A callout's box shrinks to its text box while resizing: corners back to the box's corners.
+        if (this.selection?.textRect) for (const h of g.box.querySelectorAll<HTMLElement>(".annot-handle, .vertex-handle")) h.style.cssText = h.classList.contains("annot-handle") ? "" : "display:none";
         g.box.style.left = `${r.x - 2}px`;
         g.box.style.top = `${r.y - 2}px`;
         g.box.style.width = `${r.width + 4}px`;
@@ -1124,7 +1137,7 @@ export class Annotator {
     const [ex, ey] = g.points[g.points.length - 1];
     const dx = ex - sx;
     const dy = ey - sy;
-    let { x, y, width, height } = a.rect;
+    let { x, y, width, height } = a.textRect ?? a.rect;
     if (g.corner?.includes("w")) {
       x += dx;
       width -= dx;

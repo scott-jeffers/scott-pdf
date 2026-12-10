@@ -599,7 +599,7 @@ installContextMenu(
       const pg = Number(vbox.dataset.page);
       const vid = Number(vbox.dataset.id);
       const va = annotator.find(pg, vid);
-      if (va && va.type !== "Line") {
+      if (va && va.type !== "Line" && va.type !== "FreeText") {
         const n = annotator.editablePoints(va)?.length ?? 0;
         return [{ label: "Delete point", danger: true, disabled: n <= (va.type === "Polygon" ? 3 : 2), run: () => annotator.deletePoint(pg, vid, Number(vertex.dataset.v)) }];
       }

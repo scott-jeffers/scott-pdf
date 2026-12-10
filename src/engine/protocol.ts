@@ -157,6 +157,10 @@ export interface AnnotData {
   fontSize?: number;
   font?: string;
   textColor?: RGB | null;
+  /** Callout text boxes: the leader line, [arrow tip, knee, box edge] (or [tip, box edge]). */
+  callout?: Pt[];
+  /** Callout text boxes: the box the text sits in (`rect` also takes in the arrow). */
+  textRect?: { x: number; y: number; width: number; height: number };
 }
 
 /** What to create or change. */
