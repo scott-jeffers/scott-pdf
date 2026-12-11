@@ -33,9 +33,16 @@ function calloutLine(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): Pt[] | null {
   return out;
 }
 
-/** Where a callout's line meets its box: the point of the box nearest the knee. */
-function edgeFor(knee: Pt, [x0, y0, x1, y1]: number[]): Pt {
-  return [Math.min(Math.max(knee[0], x0), x1), Math.min(Math.max(knee[1], y0), y1)];
+/**
+ * A callout's line after its box changes from `from` to `to`: the tip and bend stay put, and
+ * the end on the box keeps its place on the box (a corner stays that corner, a side's middle
+ * stays that side's middle).
+ */
+function refitLine(line: Pt[], [x0, y0, x1, y1]: number[], [u0, v0, u1, v1]: number[]): Pt[] {
+  const [ex, ey] = line[line.length - 1];
+  const fx = x1 > x0 ? Math.min(Math.max((ex - x0) / (x1 - x0), 0), 1) : 0;
+  const fy = y1 > y0 ? Math.min(Math.max((ey - y0) / (y1 - y0), 0), 1) : 0;
+  return [...line.slice(0, -1), [u0 + fx * (u1 - u0), v0 + fy * (v1 - v0)]];
 }
 
 function rgb(c: mupdf.AnnotColor): [number, number, number] | null {
@@ -154,11 +161,12 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
   if (spec.ink) a.setInkList(spec.ink.map((s) => s.map(abs)));
   if (spec.rect) {
     // MuPDF redraws a callout's line from scratch when its box changes (dropping the bend),
-    // so keep the tip and bend where they were and meet the box at its nearest point.
+    // so keep the tip and bend where they were and the end on the box at its place on the box.
     const line = spec.callout ? null : safe(() => calloutLine(page, a), null);
+    const was = a.getRect();
     const r = [spec.rect.x + ox, spec.rect.y + oy, spec.rect.x + ox + spec.rect.width, spec.rect.y + oy + spec.rect.height];
     a.setRect(r as mupdf.Rect);
-    if (line) a.setCalloutLine(line.length === 3 ? [line[0], line[1], edgeFor(line[1], r)] : [line[0], edgeFor(line[0], r)]);
+    if (line) a.setCalloutLine(refitLine(line, was, r));
   }
   if (spec.color !== undefined && spec.type !== "FreeText") a.setColor(spec.color ?? []);
   if (spec.interior !== undefined && a.hasInteriorColor()) a.setInteriorColor(spec.interior ?? []);
@@ -229,7 +237,7 @@ function fitText(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
   const setBox = (bottom: number) => {
     a.setRect([x0, y0, x1, bottom]);
     // Changing the box redraws a callout's line without its bend: put it back.
-    if (line) a.setCalloutLine(line.length === 3 ? [line[0], line[1], edgeFor(line[1], [x0, y0, x1, bottom])] : [line[0], edgeFor(line[0], [x0, y0, x1, bottom])]);
+    if (line) a.setCalloutLine(refitLine(line, [x0, y0, x1, y1], [x0, y0, x1, bottom]));
     a.update();
   };
   setBox(y0 + 10000);
