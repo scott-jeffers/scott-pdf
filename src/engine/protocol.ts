@@ -159,6 +159,8 @@ export interface AnnotData {
   textColor?: RGB | null;
   /** Callout text boxes: the leader line, [arrow tip, knee, box edge] (or [tip, box edge]). */
   callout?: Pt[];
+  /** Callouts: where the arrow meets the box was set by hand, so it no longer follows the tip. */
+  calloutPinned?: boolean;
   /** Callout text boxes: the box the text sits in (`rect` also takes in the arrow). */
   textRect?: { x: number; y: number; width: number; height: number };
 }
@@ -186,6 +188,8 @@ export interface AnnotSpec {
   textColor?: RGB;
   /** Leader line for a callout text box: [arrow tip, knee, box edge]. */
   callout?: Pt[];
+  /** Callouts: keep the arrow's end on the box where it was put by hand (false: follow the tip). */
+  calloutPinned?: boolean;
   replyTo?: number | null;
   state?: string | null;
   /** What to call it in Undo ("signature"), when its type alone would mislead. */

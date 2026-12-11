@@ -34,15 +34,17 @@ function calloutLine(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): Pt[] | null {
 }
 
 /**
- * A callout's line after its box changes from `from` to `to`: the tip and bend stay put, and
- * the end on the box keeps its place on the box (a corner stays that corner, a side's middle
- * stays that side's middle).
+ * A callout's line after its box changes from `from` to `to`: the tip stays put, the end on
+ * the box keeps its place on the box (a corner stays that corner, a side's middle stays that
+ * side's middle), and the bend moves with the end so the step off the box keeps its shape.
  */
 function refitLine(line: Pt[], [x0, y0, x1, y1]: number[], [u0, v0, u1, v1]: number[]): Pt[] {
   const [ex, ey] = line[line.length - 1];
   const fx = x1 > x0 ? Math.min(Math.max((ex - x0) / (x1 - x0), 0), 1) : 0;
   const fy = y1 > y0 ? Math.min(Math.max((ey - y0) / (y1 - y0), 0), 1) : 0;
-  return [...line.slice(0, -1), [u0 + fx * (u1 - u0), v0 + fy * (v1 - v0)]];
+  const end: Pt = [u0 + fx * (u1 - u0), v0 + fy * (v1 - v0)];
+  if (line.length < 3) return [line[0], end];
+  return [line[0], [line[1][0] + end[0] - ex, line[1][1] + end[1] - ey], end];
 }
 
 function rgb(c: mupdf.AnnotColor): [number, number, number] | null {
@@ -124,6 +126,7 @@ export function readAnnots(doc: mupdf.PDFDocument, index: number): AnnotData[] {
         data.callout = cl.map(rel);
         const [tx0, ty0, tx1, ty1] = a.getRect();
         data.textRect = { x: tx0 - ox, y: ty0 - oy, width: tx1 - tx0, height: ty1 - ty0 };
+        if (obj.get("SPDFPinned").isBoolean()) data.calloutPinned = true;
       }
     }
     out.push(data);
@@ -213,12 +216,69 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
     a.getObject().put("State", doc.newString(spec.state));
     a.getObject().put("StateModel", doc.newString("Review"));
   }
+  if (spec.calloutPinned !== undefined) {
+    if (spec.calloutPinned) a.getObject().put("SPDFPinned", true);
+    else a.getObject().delete("SPDFPinned");
+  }
   a.setModificationDate(now());
-  a.update();
+  if (a.getType() === "FreeText") updateText(doc, a);
+  else a.update();
   // Text boxes and callouts wrap their text; make the box tall enough to show all of it.
-  if (a.getType() === "FreeText" && (spec.contents !== undefined || spec.rect || spec.fontSize !== undefined || spec.font !== undefined)) fitText(page, a);
+  if (a.getType() === "FreeText" && (spec.contents !== undefined || spec.rect || spec.fontSize !== undefined || spec.font !== undefined)) fitText(doc, page, a);
   if (turned) applyStampTurn(page, a);
   else finishAppearance(doc, page, a);
+}
+
+const BASE14: Record<string, string> = { Helv: "Helvetica", TiRo: "Times-Roman", Cour: "Courier" };
+const fonts: Record<string, mupdf.Font> = {};
+
+/**
+ * Redraw a text box. MuPDF only wraps text at spaces, so a word wider than the box (a long
+ * part number, a URL, "yyyyyyyy…") ran out past its right edge. For the drawing only, such
+ * words get line breaks where they reach the edge; the text itself (/Contents) stays as typed.
+ */
+function updateText(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation): void {
+  const text = safe(() => a.getContents(), "");
+  const broken = text ? safe(() => breakLongWords(a, text), text) : text;
+  if (broken === text) {
+    a.update();
+    return;
+  }
+  a.setContents(broken);
+  a.update();
+  // Put the typed text back without redrawing (a raw write doesn't mark the markup changed).
+  a.getObject().put("Contents", doc.newString(text));
+}
+
+function breakLongWords(a: mupdf.PDFAnnotation, text: string): string {
+  const [x0, , x1] = a.getRect();
+  const bw = safe(() => (a.hasBorder() ? a.getBorderWidth() : 0), 0);
+  // A little narrower than MuPDF's own limit, so each piece surely fits on its line.
+  const room = x1 - x0 - 2 * bw - 6;
+  if (room <= 0) return text;
+  const da = safe(() => a.getDefaultAppearance(), { font: "Helv", size: 12, color: [0] as mupdf.AnnotColor });
+  const size = da.size || 12;
+  const name = BASE14[da.font] ?? "Helvetica";
+  const font = (fonts[name] ??= new mupdf.Font(name));
+  const width = (ch: string) => font.advanceGlyph(font.encodeCharacter(ch.codePointAt(0)!)) * size;
+  const breakWord = (word: string): string => {
+    let out = "";
+    let w = 0;
+    for (const ch of word) {
+      const cw = width(ch);
+      if (w + cw > room && w > 0) {
+        out += "\n";
+        w = 0;
+      }
+      out += ch;
+      w += cw;
+    }
+    return out;
+  };
+  return text
+    .split("\n")
+    .map((line) => line.split(" ").map((word) => (word.length > 1 ? breakWord(word) : word)).join(" "))
+    .join("\n");
 }
 
 /**
@@ -227,7 +287,7 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
  * the text out in a very tall box, see where the last line ends, and size the box to that.
  * Never shrinks a box someone made taller on purpose.
  */
-function fitText(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
+function fitText(doc: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
   const o = a.getObject();
   if (o.get("Rotate").isNumber() && o.get("Rotate").asNumber() % 360 !== 0) return;
   const text = safe(() => a.getContents(), "");
@@ -238,7 +298,7 @@ function fitText(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
     a.setRect([x0, y0, x1, bottom]);
     // Changing the box redraws a callout's line without its bend: put it back.
     if (line) a.setCalloutLine(refitLine(line, [x0, y0, x1, y1], [x0, y0, x1, bottom]));
-    a.update();
+    updateText(doc, a);
   };
   setBox(y0 + 10000);
   let bottom = y0;
