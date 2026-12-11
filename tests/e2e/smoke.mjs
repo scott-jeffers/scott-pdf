@@ -145,6 +145,18 @@ const tip2 = await handleAt('.annot-box.selected .callout-handle[data-v="0"]');
 const textCorner2 = await handleAt(".annot-box.selected .annot-handle.nw");
 check(Math.abs(tip2[0] - tip[0] - 20) < 3 && Math.abs(tip2[1] - tip[1] - 30) < 3 && Math.hypot(textCorner2[0] - textCorner[0], textCorner2[1] - textCorner[1]) < 2, "moves a callout's arrow tip on its own");
 
+// Dragging a callout's text box moves the box; the arrow keeps pointing where it did.
+await markPage.mouse.move(textCorner2[0] + 10, textCorner2[1] + 6);
+await markPage.mouse.down();
+await markPage.mouse.move(textCorner2[0] + 10 - 25, textCorner2[1] + 6 - 20, { steps: 5 });
+await markPage.mouse.up();
+await markPage.waitForTimeout(800);
+await markPage.mouse.click(textCorner2[0] - 15 + 10, textCorner2[1] - 20 + 6);
+await markPage.waitForTimeout(400);
+const tip3 = await handleAt('.annot-box.selected .callout-handle[data-v="0"]');
+const textCorner3 = await handleAt(".annot-box.selected .annot-handle.nw");
+check(Math.hypot(tip3[0] - tip2[0], tip3[1] - tip2[1]) < 2 && Math.abs(textCorner3[0] - textCorner2[0] + 25) < 3 && Math.abs(textCorner3[1] - textCorner2[1] + 20) < 3, "moves a callout's text box and keeps its arrow's tip");
+
 // Long text in a text box wraps, and the box grows to show every line instead of cutting it off.
 await markPage.click(commentFamily);
 await markPage.click(commentFamily);

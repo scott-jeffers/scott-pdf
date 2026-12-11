@@ -184,6 +184,31 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
 
 const SVG = "http://www.w3.org/2000/svg";
 
+type Box = { x: number; y: number; width: number; height: number };
+
+/**
+ * A callout's leader line, the way Bluebeam draws it: from the tip to the middle of the box's
+ * side that faces the tip, with a short step straight out from that side as the bend. While
+ * the line stays on the same side, a bend someone moved keeps its place relative to the end.
+ * A tip inside the box leaves the line as it was.
+ */
+function leadTo(r: Box, tip: Pt, prev: Pt[]): Pt[] {
+  const x1 = r.x + r.width, y1 = r.y + r.height;
+  const side = tip[0] < r.x ? "l" : tip[0] > x1 ? "r" : tip[1] < r.y ? "t" : tip[1] > y1 ? "b" : null;
+  if (!side) return [tip, ...prev.slice(1)];
+  const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+  const edge: Pt = side === "l" ? [r.x, cy] : side === "r" ? [x1, cy] : side === "t" ? [cx, r.y] : [cx, y1];
+  const out: Pt = side === "l" ? [-1, 0] : side === "r" ? [1, 0] : side === "t" ? [0, -1] : [0, 1];
+  const [ex, ey] = prev[prev.length - 1];
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
+  const prevSide = near(ex, r.x) ? "l" : near(ex, x1) ? "r" : near(ey, r.y) ? "t" : near(ey, y1) ? "b" : null;
+  const knee: Pt =
+    prev.length === 3 && prevSide === side
+      ? [edge[0] + prev[1][0] - ex, edge[1] + prev[1][1] - ey]
+      : [edge[0] + out[0] * 16, edge[1] + out[1] * 16];
+  return [tip, knee, edge];
+}
+
 /**
  * The point on a box's outline nearest `p`, snapping to a corner or the middle of a side
  * when within `snap` of one.
@@ -892,6 +917,8 @@ export class Annotator {
         s = this.snapper.snap(page, [hit.x, hit.y], 9 / this.viewer.scale, { from: prev, angle: ev.shiftKey && !!prev, extra: others });
       }
       pts[at] = s.pt;
+      // Unless its end was put on the box by hand, a callout's line follows its tip round the box.
+      if (a.type === "FreeText" && a.textRect && !a.calloutPinned && at === 0) pts.splice(0, pts.length, ...leadTo(a.textRect, pts[0], pts));
       draw(s.kind);
     };
     const up = async (ev: PointerEvent) => {
@@ -901,8 +928,63 @@ export class Annotator {
       this.pagesEl.removeEventListener("pointercancel", up);
       svg.remove();
       if (!moved || ev.type === "pointercancel") return;
-      const spec: Partial<AnnotSpec> = a.type === "Line" ? { line: [pts[0], pts[1]] } : a.type === "FreeText" ? { callout: pts } : { vertices: pts };
+      const spec: Partial<AnnotSpec> =
+        a.type === "Line" ? { line: [pts[0], pts[1]] } : a.type === "FreeText" ? { callout: pts, ...(onBox ? { calloutPinned: true } : {}) } : { vertices: pts };
       await this.host.edit({ op: "annot-update", page, id: a.id, spec });
+      await this.reload([page]);
+    };
+    this.pagesEl.addEventListener("pointermove", move);
+    this.pagesEl.addEventListener("pointerup", up);
+    this.pagesEl.addEventListener("pointercancel", up);
+  }
+
+  /** Drag a callout's text box; the arrow's tip stays put and the rest of the line follows the box. */
+  private dragCalloutBox(e: PointerEvent, a: AnnotData): void {
+    e.preventDefault();
+    e.stopPropagation();
+    const page = a.page;
+    const t = a.textRect!;
+    const line = a.callout!;
+    const layer = this.viewer.pageLayer(page);
+    if (!layer) return;
+    const size = this.viewer.document!.pages[page];
+    const svg = document.createElementNS(SVG, "svg");
+    svg.classList.add("draw-preview");
+    svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
+    svg.style.width = `${size.width}px`;
+    svg.style.height = `${size.height}px`;
+    layer.append(svg);
+    const start = this.viewer.pointOnPage(page, e.clientX, e.clientY);
+    const color = a.textColor ? css(a.textColor) : "#1a73e8";
+    const w = 1.5 / this.viewer.scale;
+    let rect: Box = t;
+    let pts: Pt[] = line;
+    const place = (dx: number, dy: number) => {
+      rect = { ...t, x: t.x + dx, y: t.y + dy };
+      // The bend and the end on the box come along; the tip stays.
+      const moved: Pt[] = [line[0], ...line.slice(1).map((p): Pt => [p[0] + dx, p[1] + dy])];
+      pts = a.calloutPinned ? moved : leadTo(rect, line[0], moved);
+      svg.innerHTML =
+        `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" fill="none" stroke="${color}" stroke-width="${w}" stroke-dasharray="${4 * w} ${3 * w}"/>` +
+        `<polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-dasharray="${4 * w} ${3 * w}"/>`;
+    };
+    this.pagesEl.setPointerCapture(e.pointerId);
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 3) return;
+      moved = true;
+      const p = this.viewer.pointOnPage(page, ev.clientX, ev.clientY);
+      place(clamp(p.x, 0, size.width) - start.x, clamp(p.y, 0, size.height) - start.y);
+    };
+    const up = async (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      this.pagesEl.removeEventListener("pointermove", move);
+      this.pagesEl.removeEventListener("pointerup", up);
+      this.pagesEl.removeEventListener("pointercancel", up);
+      svg.remove();
+      if (!moved || ev.type === "pointercancel") return;
+      await this.host.edit({ op: "annot-update", page, id: a.id, spec: { rect, callout: pts } });
       await this.reload([page]);
     };
     this.pagesEl.addEventListener("pointermove", move);
@@ -965,6 +1047,13 @@ export class Annotator {
       if (!this.extra.size && (target.dataset.v !== undefined || target.dataset.mid !== undefined)) {
         const a = this.find(page, id);
         if (a) return this.dragPoint(e, a, Number(target.dataset.v ?? target.dataset.mid), target.dataset.mid !== undefined);
+      }
+      // A callout's text box moves on its own, Bluebeam style: the arrow keeps pointing where it did.
+      if (!this.extra.size && !target.dataset.corner) {
+        const a = this.find(page, id);
+        const p = this.viewer.pointOnPage(page, e.clientX, e.clientY);
+        const t = a?.textRect;
+        if (a && t && a.callout && p.x >= t.x && p.x <= t.x + t.width && p.y >= t.y && p.y <= t.y + t.height) return this.dragCalloutBox(e, a);
       }
       const corner = this.extra.size ? undefined : target.dataset.corner;
       const selBox = this.pagesEl.querySelector<HTMLElement>(`.annot-box[data-id="${id}"][data-page="${page}"]`)!;
