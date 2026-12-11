@@ -184,6 +184,36 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
 
 const SVG = "http://www.w3.org/2000/svg";
 
+/**
+ * The point on a box's outline nearest `p`, snapping to a corner or the middle of a side
+ * when within `snap` of one.
+ */
+function onBoxEdge(r: { x: number; y: number; width: number; height: number }, p: Pt, snap: number): { pt: Pt; kind: SnapKind } {
+  const x0 = r.x, y0 = r.y, x1 = r.x + r.width, y1 = r.y + r.height;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const spots: [Pt, SnapKind][] = [
+    [[x0, y0], "point"], [[x1, y0], "point"], [[x0, y1], "point"], [[x1, y1], "point"],
+    [[cx, y0], "mid"], [[cx, y1], "mid"], [[x0, cy], "mid"], [[x1, cy], "mid"],
+  ];
+  let best: { pt: Pt; kind: SnapKind } | null = null;
+  let bestD = snap;
+  for (const [q, kind] of spots) {
+    const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (d <= bestD) {
+      bestD = d;
+      best = { pt: q, kind };
+    }
+  }
+  if (best) return best;
+  // Otherwise the nearest point on the nearest side.
+  const x = Math.min(Math.max(p[0], x0), x1);
+  const y = Math.min(Math.max(p[1], y0), y1);
+  const sides: Pt[] = [[x, y0], [x, y1], [x0, y], [x1, y]];
+  let pt = sides[0];
+  for (const q of sides) if (Math.hypot(q[0] - p[0], q[1] - p[1]) < Math.hypot(pt[0] - p[0], pt[1] - p[1])) pt = q;
+  return { pt, kind: "none" };
+}
+
 export class Annotator {
   tool: ToolId = "select";
   private styles: Record<ToolId, Style> = loadStyles();
@@ -646,11 +676,16 @@ export class Annotator {
             box.append(m);
           }
           pts.forEach((p, i) => {
-            if (callout && i === pts.length - 1) return;
             const h = document.createElement("span");
             h.className = callout ? "vertex-handle callout-handle" : "vertex-handle";
             h.dataset.v = String(i);
-            h.title = callout ? (i === 0 ? "Drag to move the arrow's tip" : "Drag to move the arrow's bend") : "Drag to move this point · right-click (or hold) to delete it";
+            h.title = callout
+              ? i === 0
+                ? "Drag to move the arrow's tip"
+                : i === pts.length - 1
+                  ? "Drag to move where the arrow meets the box (snaps to corners and the middle of each side)"
+                  : "Drag to move the arrow's bend"
+              : "Drag to move this point · right-click (or hold) to delete it";
             place(h, p, 1);
             box.append(h);
           });
@@ -825,6 +860,8 @@ export class Annotator {
     svg.style.height = `${size.height}px`;
     layer.append(svg);
     const closed = a.type === "Polygon";
+    // A callout's end on its box slides along the box's sides.
+    const onBox = a.type === "FreeText" && a.textRect && at === pts.length - 1 ? a.textRect : null;
     const color = a.color ? css(a.color) : "#1a73e8";
     const w = 1.5 / this.viewer.scale;
     const draw = (kind: SnapKind) => {
@@ -849,7 +886,8 @@ export class Annotator {
       const others = pts.filter((_, i) => i !== at);
       const prev = pts[at - 1] ?? (closed ? pts[pts.length - 1] : undefined);
       let s: { pt: Pt; kind: SnapKind } = { pt: [hit.x, hit.y], kind: "none" };
-      if (!ev.altKey) {
+      if (onBox) s = onBoxEdge(onBox, [hit.x, hit.y], ev.altKey ? 0 : 9 / this.viewer.scale);
+      else if (!ev.altKey) {
         this.snapper.prepare(page);
         s = this.snapper.snap(page, [hit.x, hit.y], 9 / this.viewer.scale, { from: prev, angle: ev.shiftKey && !!prev, extra: others });
       }
