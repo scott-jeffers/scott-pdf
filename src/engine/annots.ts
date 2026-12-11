@@ -282,14 +282,17 @@ function breakLongWords(a: mupdf.PDFAnnotation, text: string): string {
 }
 
 /**
- * Grow a text box (or callout) downwards until its wrapped text fits. MuPDF wraps the text
- * at the box's width but cuts off whatever falls below its bottom edge, so we let MuPDF lay
- * the text out in a very tall box, see where the last line ends, and size the box to that.
- * Never shrinks a box someone made taller on purpose.
+ * Fit a text box's (or callout's) height to its wrapped text, as Bluebeam's auto-size does:
+ * the width is whatever was set, and the box grows or shrinks from its top edge as text is
+ * added or deleted. MuPDF wraps the text at the box's width but cuts off whatever falls below
+ * its bottom edge, so we let MuPDF lay the text out in a very tall box, see where the last
+ * line ends, and size the box to that.
  */
 function fitText(doc: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
   const o = a.getObject();
   if (o.get("Rotate").isNumber() && o.get("Rotate").asNumber() % 360 !== 0) return;
+  // Measurement labels are placed and sized by their measurement.
+  if (o.get("IRT").isIndirect()) return;
   const text = safe(() => a.getContents(), "");
   if (!text.trim()) return;
   const [x0, y0, x1, y1] = a.getRect();
@@ -305,7 +308,7 @@ function fitText(doc: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnnota
   const st = a.toDisplayList().toStructuredText("preserve-whitespace");
   for (const b of JSON.parse(st.asJSON()).blocks ?? []) for (const l of b.lines ?? []) bottom = Math.max(bottom, l.bbox.y + l.bbox.h);
   st.destroy?.();
-  setBox(Math.max(y1, Math.ceil(bottom + 2)));
+  setBox(Math.max(y0 + 8, Math.ceil(bottom + 2)));
 }
 
 /** After MuPDF redraws a markup: put back what it doesn't know about (cutouts, turned stamps). */
