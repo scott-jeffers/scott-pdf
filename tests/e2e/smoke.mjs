@@ -172,6 +172,16 @@ const wrapped = await markPage.$eval(".annot-box.selected", (b) => b.getBounding
 // Compared with the page, so it holds at a phone's zoom too: one line of 12pt text is about 0.04 of this page.
 check(wrapped / box.height > 0.065, "grows a text box to fit its wrapped text");
 
+// Deleting text shrinks the box back to fit, as Bluebeam's auto-size does.
+const boxId = await markPage.$eval(".annot-box.selected", (b) => b.dataset.id);
+await markPage.click(".annot-box.selected", { button: "right", position: { x: 8, y: 6 } });
+await markPage.click('.context-menu :text-is("Edit text")');
+await markPage.fill("dialog[open] textarea", "Short");
+await markPage.click('dialog[open] button:has-text("Save")');
+await markPage.waitForTimeout(800);
+const shrunk = await markPage.$eval(`.annot-box[data-id="${boxId}"]`, (b) => b.getBoundingClientRect().height).catch(() => null);
+check(shrunk !== null && shrunk < wrapped / 2, "shrinks a text box when its text gets shorter");
+
 // A PowerPoint file becomes one page per slide, with its text and chart drawn.
 const deckPage = await browser.newPage(pageOptions);
 deckPage.on("pageerror", (e) => errors.push(e.message));
