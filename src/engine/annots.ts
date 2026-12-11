@@ -207,8 +207,37 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
   }
   a.setModificationDate(now());
   a.update();
+  // Text boxes and callouts wrap their text; make the box tall enough to show all of it.
+  if (a.getType() === "FreeText" && (spec.contents !== undefined || spec.rect || spec.fontSize !== undefined || spec.font !== undefined)) fitText(page, a);
   if (turned) applyStampTurn(page, a);
   else finishAppearance(doc, page, a);
+}
+
+/**
+ * Grow a text box (or callout) downwards until its wrapped text fits. MuPDF wraps the text
+ * at the box's width but cuts off whatever falls below its bottom edge, so we let MuPDF lay
+ * the text out in a very tall box, see where the last line ends, and size the box to that.
+ * Never shrinks a box someone made taller on purpose.
+ */
+function fitText(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
+  const o = a.getObject();
+  if (o.get("Rotate").isNumber() && o.get("Rotate").asNumber() % 360 !== 0) return;
+  const text = safe(() => a.getContents(), "");
+  if (!text.trim()) return;
+  const [x0, y0, x1, y1] = a.getRect();
+  const line = safe(() => calloutLine(page, a), null);
+  const setBox = (bottom: number) => {
+    a.setRect([x0, y0, x1, bottom]);
+    // Changing the box redraws a callout's line without its bend: put it back.
+    if (line) a.setCalloutLine(line.length === 3 ? [line[0], line[1], edgeFor(line[1], [x0, y0, x1, bottom])] : [line[0], edgeFor(line[0], [x0, y0, x1, bottom])]);
+    a.update();
+  };
+  setBox(y0 + 10000);
+  let bottom = y0;
+  const st = a.toDisplayList().toStructuredText("preserve-whitespace");
+  for (const b of JSON.parse(st.asJSON()).blocks ?? []) for (const l of b.lines ?? []) bottom = Math.max(bottom, l.bbox.y + l.bbox.h);
+  st.destroy?.();
+  setBox(Math.max(y1, Math.ceil(bottom + 2)));
 }
 
 /** After MuPDF redraws a markup: put back what it doesn't know about (cutouts, turned stamps). */
