@@ -14,6 +14,30 @@ function origin(page: mupdf.PDFPage): Pt {
   return [x0, y0];
 }
 
+/**
+ * A callout's leader line in page space ([tip, knee, box edge] or [tip, box edge]), or null.
+ * Read from /CL ourselves: mupdf.js 1.28's getCalloutLine() reads the points at the wrong
+ * offsets, so its second point is garbage and the third is lost.
+ */
+function calloutLine(page: mupdf.PDFPage, a: mupdf.PDFAnnotation): Pt[] | null {
+  if (a.getType() !== "FreeText" || safe(() => a.getIntent(), "") !== "FreeTextCallout") return null;
+  const cl = a.getObject().get("CL");
+  if (!cl.isArray() || cl.length < 4) return null;
+  const [m0, m1, m2, m3, m4, m5] = page.getTransform();
+  const out: Pt[] = [];
+  for (let i = 0; i + 1 < cl.length && out.length < 3; i += 2) {
+    const x = cl.get(i).asNumber();
+    const y = cl.get(i + 1).asNumber();
+    out.push([m0 * x + m2 * y + m4, m1 * x + m3 * y + m5]);
+  }
+  return out;
+}
+
+/** Where a callout's line meets its box: the point of the box nearest the knee. */
+function edgeFor(knee: Pt, [x0, y0, x1, y1]: number[]): Pt {
+  return [Math.min(Math.max(knee[0], x0), x1), Math.min(Math.max(knee[1], y0), y1)];
+}
+
 function rgb(c: mupdf.AnnotColor): [number, number, number] | null {
   if (!c || c.length === 0) return null;
   if (c.length === 1) return [c[0], c[0], c[0]];
@@ -88,6 +112,12 @@ export function readAnnots(doc: mupdf.PDFDocument, index: number): AnnotData[] {
         data.font = da.font;
         data.textColor = rgb(da.color as mupdf.AnnotColor);
       }
+      const cl = safe(() => calloutLine(page, a), null);
+      if (cl) {
+        data.callout = cl.map(rel);
+        const [tx0, ty0, tx1, ty1] = a.getRect();
+        data.textRect = { x: tx0 - ox, y: ty0 - oy, width: tx1 - tx0, height: ty1 - ty0 };
+      }
     }
     out.push(data);
   }
@@ -122,7 +152,14 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
   if (spec.lineEnds && a.hasLineEndingStyles()) a.setLineEndingStyles(spec.lineEnds[0] as mupdf.PDFAnnotationLineEndingStyle, spec.lineEnds[1] as mupdf.PDFAnnotationLineEndingStyle);
   if (spec.vertices) a.setVertices(spec.vertices.map(abs));
   if (spec.ink) a.setInkList(spec.ink.map((s) => s.map(abs)));
-  if (spec.rect) a.setRect([spec.rect.x + ox, spec.rect.y + oy, spec.rect.x + ox + spec.rect.width, spec.rect.y + oy + spec.rect.height]);
+  if (spec.rect) {
+    // MuPDF redraws a callout's line from scratch when its box changes (dropping the bend),
+    // so keep the tip and bend where they were and meet the box at its nearest point.
+    const line = spec.callout ? null : safe(() => calloutLine(page, a), null);
+    const r = [spec.rect.x + ox, spec.rect.y + oy, spec.rect.x + ox + spec.rect.width, spec.rect.y + oy + spec.rect.height];
+    a.setRect(r as mupdf.Rect);
+    if (line) a.setCalloutLine(line.length === 3 ? [line[0], line[1], edgeFor(line[1], r)] : [line[0], edgeFor(line[0], r)]);
+  }
   if (spec.color !== undefined && spec.type !== "FreeText") a.setColor(spec.color ?? []);
   if (spec.interior !== undefined && a.hasInteriorColor()) a.setInteriorColor(spec.interior ?? []);
   if (spec.opacity !== undefined) a.setOpacity(spec.opacity);
@@ -139,10 +176,14 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
     a.setDefaultAppearance(font, spec.fontSize ?? cur.size, color as mupdf.AnnotColor);
   }
   if (spec.callout && a.getType() === "FreeText") {
-    a.setIntent("FreeTextCallout");
+    // A new callout gets the default look; moving its arrow later keeps whatever style it has.
+    const fresh = safe(() => a.getIntent(), "") !== "FreeTextCallout";
+    if (fresh) a.setIntent("FreeTextCallout");
     a.setCalloutLine(spec.callout.map(abs));
-    a.setCalloutStyle("OpenArrow");
-    a.setBorderWidth(1);
+    if (fresh) {
+      a.setCalloutStyle("OpenArrow");
+      a.setBorderWidth(1);
+    }
   }
   if (spec.replyTo !== undefined && spec.replyTo !== null) {
     a.getObject().put("IRT", doc.newIndirect(spec.replyTo));
@@ -601,6 +642,8 @@ export function rotateAnnots(doc: mupdf.PDFDocument, items: { page: number; id: 
 
 function moveAnnot(a: mupdf.PDFAnnotation, dx: number, dy: number, place?: { doc: mupdf.PDFDocument; page: mupdf.PDFPage }): void {
   const shift = ([x, y]: Pt): Pt => [x + dx, y + dy];
+  // Read before the box moves: MuPDF redraws the line (without its bend) when the box changes.
+  const callout = place ? safe(() => calloutLine(place.page, a), null) : null;
   if (place && a.getObject().get("SPDFCutouts").isArray()) setCutouts(place.doc, place.page, a, cutoutsOf(place.page, a).map((h) => h.map(shift)));
   if (a.hasQuadPoints()) a.setQuadPoints(a.getQuadPoints().map((q) => q.map((v, i) => v + (i % 2 ? dy : dx)) as mupdf.Quad));
   if (a.hasVertices()) a.setVertices(a.getVertices().map(shift));
@@ -609,14 +652,11 @@ function moveAnnot(a: mupdf.PDFAnnotation, dx: number, dy: number, place?: { doc
     const [p, q] = a.getLine();
     a.setLine(shift(p), shift(q));
   }
-  if (a.getType() === "FreeText") {
-    const line = safe(() => a.getCalloutLine(), null);
-    if (line && line.length) a.setCalloutLine(line.map(shift));
-  }
   if (a.hasRect()) {
     const [x0, y0, x1, y1] = a.getRect();
     a.setRect([x0 + dx, y0 + dy, x1 + dx, y1 + dy]);
   }
+  if (callout) a.setCalloutLine(callout.map(shift));
   const popup = safe(() => a.getPopup(), null);
   if (popup && popup[2] > popup[0]) a.setPopup([popup[0] + dx, popup[1] + dy, popup[2] + dx, popup[3] + dy]);
 }

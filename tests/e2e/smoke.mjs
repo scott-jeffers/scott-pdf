@@ -118,6 +118,33 @@ await markPage.mouse.up();
 await markPage.waitForTimeout(800);
 check((await markPage.getAttribute("#undo-btn", "title")).includes("rectangle"), "draws with a tool from a family menu");
 
+// A callout's arrow tip has its own handle: dragging it moves the tip, not the text box.
+const commentFamily = '.tool-family[data-family="comment"] .family-main';
+await markPage.click(commentFamily);
+await markPage.click(commentFamily);
+await markPage.click('.tool-menu:not([hidden]) [data-tool="callout"]');
+// Inside the page on a phone too: positions relative to the page's size.
+await markPage.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.5);
+await markPage.mouse.down();
+await markPage.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.4, { steps: 5 });
+await markPage.mouse.up();
+await markPage.fill("dialog[open] textarea", "Callout");
+await markPage.click('dialog[open] button:has-text("Add callout")');
+await markPage.waitForTimeout(800);
+const handleAt = (sel) => markPage.$eval(sel, (h) => { const r = h.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+const textCorner = await handleAt(".annot-box.selected .annot-handle.nw");
+const tip = await handleAt('.annot-box.selected .callout-handle[data-v="0"]');
+await markPage.mouse.move(tip[0], tip[1]);
+await markPage.mouse.down();
+await markPage.mouse.move(tip[0] + 20, tip[1] + 30, { steps: 5 });
+await markPage.mouse.up();
+await markPage.waitForTimeout(800);
+await markPage.mouse.click(textCorner[0] + 10, textCorner[1] + 6);
+await markPage.waitForTimeout(400);
+const tip2 = await handleAt('.annot-box.selected .callout-handle[data-v="0"]');
+const textCorner2 = await handleAt(".annot-box.selected .annot-handle.nw");
+check(Math.abs(tip2[0] - tip[0] - 20) < 3 && Math.abs(tip2[1] - tip[1] - 30) < 3 && Math.hypot(textCorner2[0] - textCorner[0], textCorner2[1] - textCorner[1]) < 2, "moves a callout's arrow tip on its own");
+
 // A PowerPoint file becomes one page per slide, with its text and chart drawn.
 const deckPage = await browser.newPage(pageOptions);
 deckPage.on("pageerror", (e) => errors.push(e.message));

@@ -3474,6 +3474,8 @@ body { -webkit-touch-callout: none; }
   z-index: 2;
 }
 .vertex-handle { border-radius: 2px; }
+/* A callout's arrow tip and bend: round, so they don't read as the box's resize corners */
+.vertex-handle.callout-handle { border-radius: 50%; z-index: 3; }
 .vertex-mid {
   border-radius: 50%;
   background: color-mix(in srgb, var(--focus) 25%, #fff);
