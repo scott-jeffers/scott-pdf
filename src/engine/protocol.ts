@@ -158,6 +158,8 @@ export interface AnnotData {
   font?: string;
   textColor?: RGB | null;
   /** Callout text boxes: the leader line, [arrow tip, knee, box edge] (or [tip, box edge]). */
+  /** Dash pattern of the border or line (in points), when it's dashed. */
+  dash?: number[];
   callout?: Pt[];
   /** Callouts: where the arrow meets the box was set by hand, so it no longer follows the tip. */
   calloutPinned?: boolean;
@@ -186,6 +188,8 @@ export interface AnnotSpec {
   /** Text boxes: Helv, TiRo or Cour. */
   font?: string;
   textColor?: RGB;
+  /** Dash pattern in points; null or [] for a solid line. */
+  dash?: number[] | null;
   /** Leader line for a callout text box: [arrow tip, knee, box edge]. */
   callout?: Pt[];
   /** Callouts: keep the arrow's end on the box where it was put by hand (false: follow the tip). */

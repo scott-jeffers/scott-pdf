@@ -107,10 +107,14 @@ export function readAnnots(doc: mupdf.PDFDocument, index: number): AnnotData[] {
     if (a.hasQuadPoints()) data.quads = a.getQuadPoints().map((q) => q.map((v, i) => v - (i % 2 ? oy : ox)));
     if (a.hasVertices()) data.vertices = a.getVertices().map(rel);
     if (a.hasInkList()) data.ink = a.getInkList().map((s) => s.map(rel));
-    if (a.hasLine()) {
-      data.line = a.getLine().map(rel) as [Pt, Pt];
+    if (a.hasLine()) data.line = a.getLine().map(rel) as [Pt, Pt];
+    if (a.hasLineEndingStyles() && type !== "FreeText") {
       const ends = a.getLineEndingStyles();
       data.lineEnds = [ends.start, ends.end];
+    }
+    if (a.hasBorder()) {
+      const dash = safe(() => (a.getBorderStyle() === "Dashed" ? (a.getBorderDashPattern() as number[]) : []), [] as number[]);
+      if (dash.length) data.dash = dash;
     }
     if (a.hasBorderEffect()) data.cloudy = a.getBorderEffect() === "Cloudy";
     if (a.hasIcon()) data.icon = a.getIcon();
@@ -175,6 +179,13 @@ function applySpec(doc: mupdf.PDFDocument, a: mupdf.PDFAnnotation, page: mupdf.P
   if (spec.interior !== undefined && a.hasInteriorColor()) a.setInteriorColor(spec.interior ?? []);
   if (spec.opacity !== undefined) a.setOpacity(spec.opacity);
   if (spec.borderWidth !== undefined && a.hasBorder()) a.setBorderWidth(spec.borderWidth);
+  if (spec.dash !== undefined && a.hasBorder()) {
+    a.clearBorderDash();
+    if (spec.dash?.length) {
+      a.setBorderStyle("Dashed");
+      for (const d of spec.dash) a.addBorderDashItem(d);
+    } else a.setBorderStyle("Solid");
+  }
   if (spec.cloudy !== undefined && a.hasBorderEffect()) {
     a.setBorderEffect(spec.cloudy ? "Cloudy" : "None");
     if (spec.cloudy) a.setBorderEffectIntensity(1);
