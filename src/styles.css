@@ -3642,6 +3642,20 @@ body:not(.has-doc) .markups-dock,
 .ml-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; border: 1px solid rgba(0,0,0,0.2); }
 .ml-empty td { color: var(--ink-3); padding: 14px 10px; white-space: normal; }
 .cm-count-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* Phones: the list slides up over the bottom of the pages instead of taking a grid row. */
 @media (max-width: 760px) {
-  .markups-dock { grid-column: 1 / -1; }
+  body.markups-open.has-doc .workspace { grid-template-rows: none; }
+  body.markups-open.has-doc .sidebar { grid-row: auto; }
+  .markups-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: min(var(--dock-h, 260px), 55vh);
+    z-index: 15;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.25);
+  }
+  .ml-bar { flex-wrap: nowrap; overflow-x: auto; }
+  .ml-filter { width: 110px; flex: none; }
+  .ml-table { min-width: 720px; }
 }
