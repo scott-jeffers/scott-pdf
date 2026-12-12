@@ -136,10 +136,13 @@ await markPage.waitForTimeout(800);
 const handleAt = (sel) => markPage.$eval(sel, (h) => { const r = h.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
 const textCorner = await handleAt(".annot-box.selected .annot-handle.nw");
 const tip = await handleAt('.annot-box.selected .callout-handle[data-v="0"]');
+// Alt turns snapping off, so the tip lands exactly where it's dropped (the plan's lines are close by).
 await markPage.mouse.move(tip[0], tip[1]);
 await markPage.mouse.down();
+await markPage.keyboard.down("Alt");
 await markPage.mouse.move(tip[0] + 20, tip[1] + 30, { steps: 5 });
 await markPage.mouse.up();
+await markPage.keyboard.up("Alt");
 await markPage.waitForTimeout(800);
 await markPage.mouse.click(textCorner[0] + 10, textCorner[1] + 6);
 await markPage.waitForTimeout(400);
