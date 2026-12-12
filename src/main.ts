@@ -18,6 +18,7 @@ import * as session from "./session";
 import { preparePrint, printRoute } from "./print";
 import { openForm, type FormValues } from "./dialog";
 import { MarkupsList } from "./markupslist";
+import { SetsPanel } from "./sets";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, HatchPattern, OutlineInput, PageScale, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
 import { groupTools } from "./toolgroups";
@@ -229,6 +230,10 @@ const formHost: FormHost = {
   },
   edit: (op) => edit(op),
   goTo: (page) => viewer.goTo(page),
+  openFileLink: (uri) =>
+    void sets.followFileLink(uri).then((ok) => {
+      if (!ok) toast(`That link goes to another file (${decodeURIComponent(uri.replace(/^file:(\/\/\/?)?/i, "").replace(/#.*$/, ""))}). Add the files to a set in the Sets tab to follow links between them.`);
+    }),
   async deleteLink(page, index, label) {
     if (await confirmDialog("Remove link?", `This removes the link to ${label}. The text stays.`, "Remove link")) await edit({ op: "link-delete", page, index });
   },
@@ -1907,6 +1912,34 @@ function updateZoomControls(zoom: number, mode: ZoomMode): void {
   }
 }
 
+const sets: SetsPanel = new SetsPanel($("sets"), {
+  async openFile(file, handle, page) {
+    if (window.matchMedia("(max-width: 720px)").matches) {
+      $("sidebar").classList.remove("open-mobile");
+      $("toggle-sidebar").setAttribute("aria-pressed", "false");
+    }
+    const show = () => void requestAnimationFrame(() => viewer.goTo(Math.min(page, (state.info?.pageCount ?? 1) - 1)));
+    if (state.info && state.name === file.name) return show();
+    const tab = openTabs.find((t) => t.name === file.name);
+    if (tab) {
+      await autosaveNow();
+      await openStored(tab.id);
+    } else await openFiles([file], handle);
+    if (state.name === file.name) show();
+  },
+  openNames: () => [...new Set([...openTabs.map((t) => t.name), ...(state.info ? [state.name] : [])])],
+  currentName: () => (state.info ? state.name : ""),
+  busy: (label, fn) => busy(label, fn),
+  toast: (m) => toast(m),
+});
+
+/** A sheet number that isn't in this file: look for it in the sets. */
+function openSheetFromSets(text: string): void {
+  const hit = sets.findSheet(text);
+  if (hit) void sets.openSheet(hit.file, hit.sheet.page);
+  else toast(`No sheet matches “${text}”.`);
+}
+
 pageInput.addEventListener("change", () => {
   const text = pageInput.value.trim();
   const n = /^\d+$/.test(text) ? parseInt(text, 10) : NaN;
@@ -1917,8 +1950,8 @@ pageInput.addEventListener("change", () => {
     const flat = state.info.labels.map((l) => l.toLowerCase().replace(/[\s-]/g, ""));
     const i = flat.findIndex((l) => l.startsWith(want)) >= 0 ? flat.findIndex((l) => l.startsWith(want)) : flat.findIndex((l) => l.includes(want));
     if (i >= 0) viewer.goTo(i);
-    else toast(`No sheet matches “${text}”.`);
-  }
+    else openSheetFromSets(text);
+  } else if (text) openSheetFromSets(text);
   pageInput.value = String(viewer.currentPage + 1);
 });
 pageInput.addEventListener("focus", () => pageInput.select());
@@ -1959,7 +1992,7 @@ $("toggle-sidebar").addEventListener("click", () => {
 });
 // Close the phone sidebar after choosing a page or bookmark.
 $("sidebar").addEventListener("click", (e) => {
-  if ((e.target as HTMLElement).closest(".thumb, .outline-item") && window.matchMedia("(max-width: 720px)").matches) {
+  if ((e.target as HTMLElement).closest(".thumb, .outline-item, .set-sheet") && window.matchMedia("(max-width: 720px)").matches) {
     $("sidebar").classList.remove("open-mobile");
     $("toggle-sidebar").setAttribute("aria-pressed", "false");
   }
@@ -1970,6 +2003,7 @@ const tabs = [
   { tab: $("tab-outline"), panel: $("outline") },
   { tab: $("tab-comments"), panel: $("comments") },
   { tab: $("tab-takeoff"), panel: $("takeoff") },
+  { tab: $("tab-sets"), panel: $("sets") },
 ];
 for (const { tab, panel } of tabs) {
   tab.addEventListener("click", () => {
@@ -1979,6 +2013,7 @@ for (const { tab, panel } of tabs) {
     }
     if (panel.id === "comments") comments.refresh();
     if (panel.id === "takeoff") takeoff.refresh();
+    if (panel.id === "sets") sets.render();
   });
 }
 
