@@ -208,7 +208,8 @@ await markPage.keyboard.press("Control+d");
 await markPage.waitForTimeout(800);
 check((await boxCount()) === before + 2, "copies, pastes and duplicates markups");
 
-// Distance measures with click, click as well as by dragging.
+// Distance measures with click, click as well as by dragging (with a mouse: touch still drags).
+if (!device?.hasTouch) {
 await markPage.click('.tool-family[data-family="measure"] .family-main');
 if (!(await markPage.$(".tool-menu:not([hidden])"))) await markPage.click('.tool-family[data-family="measure"] .family-main');
 await markPage.click('.tool-menu:not([hidden]) [data-tool="m-distance"]');
@@ -217,6 +218,7 @@ await markPage.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.9, { s
 await markPage.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.9);
 await markPage.waitForTimeout(800);
 check((await markPage.getAttribute("#undo-btn", "title")).includes("distance"), "measures a distance with two clicks");
+}
 
 // A PowerPoint file becomes one page per slide, with its text and chart drawn.
 const deckPage = await browser.newPage(pageOptions);
