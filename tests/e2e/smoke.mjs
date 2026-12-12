@@ -182,6 +182,44 @@ await markPage.waitForTimeout(800);
 const shrunk = await markPage.$eval(`.annot-box[data-id="${boxId}"]`, (b) => b.getBoundingClientRect().height).catch(() => null);
 check(shrunk !== null && shrunk < wrapped / 2, "shrinks a text box when its text gets shorter");
 
+// Double-clicking a markup opens it for editing.
+await markPage.click('[data-tool="select"]');
+await markPage.keyboard.press("Escape");
+// The callout's text box (nothing else is drawn over it), found from its corner handle.
+await markPage.mouse.click(textCorner2[0] - 15 + 10, textCorner2[1] - 20 + 6);
+await markPage.waitForTimeout(400);
+const calloutText = await handleAt(".annot-box.selected .annot-handle.nw");
+await markPage.keyboard.press("Escape");
+await markPage.mouse.dblclick(calloutText[0] + 10, calloutText[1] + 6);
+await markPage.waitForTimeout(500);
+check((await markPage.$eval("dialog[open] textarea", (t) => t.value).catch(() => null)) === "Callout", "double-click edits a markup");
+await markPage.keyboard.press("Escape");
+await markPage.waitForTimeout(300);
+
+// Ctrl+C / Ctrl+V copies the selected markup and pastes it at the pointer.
+const boxCount = () => markPage.$$eval(".page[data-index='0'] .annot-box", (b) => b.length);
+await markPage.click(`.annot-box[data-id="${boxId}"]`, { position: { x: 8, y: 6 } });
+const before = await boxCount();
+await markPage.keyboard.press("Control+c");
+await markPage.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.8);
+await markPage.keyboard.press("Control+v");
+await markPage.waitForTimeout(800);
+await markPage.keyboard.press("Control+d");
+await markPage.waitForTimeout(800);
+check((await boxCount()) === before + 2, "copies, pastes and duplicates markups");
+
+// Distance measures with click, click as well as by dragging (with a mouse: touch still drags).
+if (!device?.hasTouch) {
+await markPage.click('.tool-family[data-family="measure"] .family-main');
+if (!(await markPage.$(".tool-menu:not([hidden])"))) await markPage.click('.tool-family[data-family="measure"] .family-main');
+await markPage.click('.tool-menu:not([hidden]) [data-tool="m-distance"]');
+await markPage.mouse.click(box.x + box.width * 0.2, box.y + box.height * 0.9);
+await markPage.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.9, { steps: 4 });
+await markPage.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.9);
+await markPage.waitForTimeout(800);
+check((await markPage.getAttribute("#undo-btn", "title")).includes("distance"), "measures a distance with two clicks");
+}
+
 // A PowerPoint file becomes one page per slide, with its text and chart drawn.
 const deckPage = await browser.newPage(pageOptions);
 deckPage.on("pageerror", (e) => errors.push(e.message));

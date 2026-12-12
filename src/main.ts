@@ -338,6 +338,8 @@ const rotateEntries = (items: { page: number; id: number }[], enabled: boolean):
   { label: "Rotate…", disabled: !enabled, run: () => rotateMarkupsBy(items) },
 ];
 
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+
 function annotMenu(a: AnnotData): MenuEntry[] {
   const isText = a.type === "FreeText";
   const kind = a.type === "Text" ? "note" : isText ? "text" : "markup";
@@ -353,9 +355,11 @@ function annotMenu(a: AnnotData): MenuEntry[] {
     ...(a.measure && TAKEOFF_KINDS.includes(a.measure.kind)
       ? [{ label: a.measure.subject ? `Takeoff item: ${a.measure.subject}…` : "Add to takeoff item…", disabled: !a.editable, run: () => takeoff.assign([{ page: a.page, id: a.id }], a.measure!.kind as TakeoffKind) }]
       : []),
+    { label: "Copy", hint: MOD + "C", run: () => void annotator.copySelection() },
+    { label: "Cut", hint: MOD + "X", disabled: !a.editable || a.locked, run: () => void annotator.copySelection(true) },
     { label: "Copy text", disabled: !copyable, run: () => copyText(copyable) },
     ...(a.measure ? [] : [{ label: "Add to Tool Chest…", disabled: !a.editable, run: () => chest.add(annotator.selections.length ? annotator.selections : [a]) }]),
-    { label: "Duplicate", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
+    { label: "Duplicate", hint: MOD + "D", disabled: !a.editable || (a.type === "Stamp" && !a.icon), run: () => annotator.duplicate(a) },
     ...(a.rotatable && !a.locked ? (["-", ...rotateEntries([{ page: a.page, id: a.id }], a.editable)] as MenuEntry[]) : []),
     "-",
     ...(HATCHABLE.has(a.type) ? [{ label: a.hatch ? "Fill pattern: " + HATCH_NAMES[a.hatch] + "…" : "Fill pattern…", disabled: !a.editable || a.locked, run: () => chooseHatch([a]) }] : []),
@@ -418,6 +422,10 @@ function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
     { label: anyLocked ? "Unlock all" : "Lock all", run: () => setLocked(sels, !anyLocked) },
     ...(sels.some((a) => HATCHABLE.has(a.type)) ? [{ label: "Fill pattern…", run: () => chooseHatch(sels) }] : []),
     { label: "Add to Tool Chest…", run: () => chest.add(sels) },
+    "-",
+    { label: `Copy ${n} markups`, hint: MOD + "C", run: () => void annotator.copySelection() },
+    { label: `Cut ${n} markups`, hint: MOD + "X", disabled: free === 0, run: () => void annotator.copySelection(true) },
+    { label: `Duplicate ${n} markups`, hint: MOD + "D", run: () => annotator.duplicateSelection() },
     "-",
     ...rotateEntries(items, !anyLocked),
     ...(measured ? (["-", { label: `Add ${n} to takeoff item…`, run: () => takeoff.assign(items) }] as MenuEntry[]) : []),
@@ -559,6 +567,12 @@ function pageMenu(page: number, x: number, y: number): MenuEntry[] {
     { label: "Add note here", run: () => annotator.addNote(page, x, y) },
     { label: "Add text here", run: () => openTextEditor(page, x, y, "add", annotator.style) },
     { label: "Edit text here", run: () => openTextEditor(page, x, y, "edit", annotator.style) },
+    ...(annotator.canPaste
+      ? [
+          { label: "Paste here", hint: MOD + "V", run: () => annotator.paste(false, { page, x, y }) },
+          { label: "Paste in place", hint: MOD + "Shift+V", run: () => annotator.paste(true) },
+        ]
+      : []),
     "-",
     { label: "Rotate this page right", run: () => edit({ op: "rotate", pages: [page], degrees: 90 }).then(() => undefined) },
     { label: "Move this page to…", disabled: (state.info?.pageCount ?? 1) < 2, run: () => movePagesTo([page]) },
@@ -878,14 +892,14 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "field-button": "Click or drag where the button goes",
   "field-date": "Drag a box for the date field",
   "field-list": "Drag a box for the list",
-  "m-scale": "Draw along a dimension you know the length of",
-  "m-distance": "Drag to measure a distance",
+  "m-scale": "Click both ends of a dimension you know (or drag along it)",
+  "m-distance": "Click two points (or drag) to measure a distance",
   "m-perimeter": "Click each point · type a number for an exact length · double-click or Enter to finish",
   "m-area": "Click around the area · type a number for an exact length · double-click or Enter to finish",
   "m-count": "Click each item to count it",
   "m-angle": "Click an end, the corner, then the other end",
-  "m-radius": "Drag from the centre to the edge",
-  "m-diameter": "Drag from the centre to the edge",
+  "m-radius": "Click the centre, then the edge (or drag)",
+  "m-diameter": "Click the centre, then the edge (or drag)",
   "m-arc": "Click the start, a point on the arc, then the end",
   "m-volume": "Click around the area · double-click or Enter, then give the depth",
   chest: "Click to place the tool · Esc when you're done",
@@ -1064,7 +1078,40 @@ function setMarkup(on: boolean): void {
   $("markup-bar").hidden = !on;
   $("markup-btn").setAttribute("aria-pressed", String(on));
   if (!on) annotator.setTool("select");
-  else showToolState(annotator.tool, annotator.style);
+  else {
+    showToolState(annotator.tool, annotator.style);
+    askAuthorOnce();
+  }
+}
+
+/** Markups carry their author's name: ask for it once, the first time Markup opens without one. */
+function askAuthorOnce(): void {
+  try {
+    if (authorName() || localStorage.getItem("scottpdf.askedAuthor")) return;
+    localStorage.setItem("scottpdf.askedAuthor", "1");
+  } catch {
+    return;
+  }
+  toast("Your markups don't have a name on them yet.", {
+    label: "Add your name",
+    run: async () => {
+      const v = await openForm({
+        title: "Your name",
+        description: "Shown as the author of your markups and comments, here and in other PDF apps. You can change it any time in the Comments tab.",
+        fields: [{ kind: "text", key: "name", label: "Name", value: "", required: true }],
+        submitLabel: "Save",
+      });
+      if (!v) return;
+      const name = String(v.name).trim();
+      try {
+        localStorage.setItem("scottpdf.author", name);
+      } catch {
+        /* storage unavailable */
+      }
+      const field = document.querySelector<HTMLInputElement>("#cm-author");
+      if (field) field.value = name;
+    },
+  });
 }
 
 $("markup-btn").addEventListener("click", () => setMarkup($("markup-bar").hidden));
@@ -1898,9 +1945,48 @@ for (const { tab, panel } of tabs) {
       t.tab.setAttribute("aria-selected", String(t.tab === tab));
       t.panel.hidden = t.panel !== panel;
     }
-    document.body.classList.toggle("wide-sidebar", panel.id === "comments" || panel.id === "takeoff");
     if (panel.id === "comments") comments.refresh();
     if (panel.id === "takeoff") takeoff.refresh();
+  });
+}
+
+// The sidebar keeps one width for every tab (so the page doesn't jump); drag its edge to change it.
+{
+  const KEY = "scottpdf.sidebarWidth";
+  const setWidth = (w: number | null) => {
+    if (w === null) document.documentElement.style.removeProperty("--sidebar-w");
+    else document.documentElement.style.setProperty("--sidebar-w", `${Math.round(Math.min(Math.max(w, 180), Math.min(640, innerWidth * 0.6)))}px`);
+  };
+  const saved = Number(localStorage.getItem(KEY));
+  if (saved) setWidth(saved);
+  const grip = document.createElement("div");
+  grip.className = "sidebar-resizer";
+  grip.setAttribute("role", "separator");
+  grip.setAttribute("aria-orientation", "vertical");
+  grip.setAttribute("aria-label", "Resize the side panel");
+  grip.title = "Drag to resize · double-click to reset";
+  $("sidebar").append(grip);
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const left = $("sidebar").getBoundingClientRect().left;
+    document.body.classList.add("resizing-sidebar");
+    const move = (ev: PointerEvent) => setWidth(ev.clientX - left);
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", up);
+      document.body.classList.remove("resizing-sidebar");
+      localStorage.setItem(KEY, String(parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-w"))));
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  });
+  grip.addEventListener("dblclick", () => {
+    setWidth(null);
+    localStorage.removeItem(KEY);
   });
 }
 
@@ -1954,6 +2040,9 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && e.key === "0") {
     e.preventDefault();
     viewer.setMode("fit-page");
+  } else if (mod && e.key === "1") {
+    e.preventDefault();
+    viewer.setZoom(1);
   } else if (mod && e.key === "2") {
     e.preventDefault();
     viewer.setMode("fit-width");
@@ -2014,12 +2103,23 @@ function setLoading(text: string | null): void {
 }
 
 let toastTimer = 0;
-function toast(message: string): void {
+function toast(message: string, action?: { label: string; run: () => void }): void {
   const el = $("toast");
   el.textContent = message;
+  if (action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "toast-action";
+    b.textContent = action.label;
+    b.addEventListener("click", () => {
+      el.hidden = true;
+      action.run();
+    });
+    el.append(" ", b);
+  }
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (el.hidden = true), 5000);
+  toastTimer = window.setTimeout(() => (el.hidden = true), action ? 10000 : 5000);
 }
 
 engine.whenReady().catch((err) => {
@@ -2758,12 +2858,16 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl+P", "Print"],
   ["Ctrl+Z / Ctrl+Shift+Z", "Undo / Redo"],
   ["Ctrl+F, F3", "Find, next match"],
-  ["Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+2", "Zoom in / out / fit page / fit width"],
+  ["Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+1 / Ctrl+2", "Zoom in / out / fit page / actual size / fit width"],
   ["Ctrl+Shift+= / Ctrl+Shift+-", "Rotate the view clockwise / counterclockwise (the file isn't changed)"],
   ["Shift (while drawing)", "Lock lines to 15° angles"],
   ["Alt (while drawing)", "Draw without snapping"],
   ["Shift-click / drag a box", "Select several markups"],
   ["Arrow keys", "Nudge selected markups (Shift: 10 pt)"],
+  ["Ctrl+C / Ctrl+X / Ctrl+V", "Copy, cut and paste markups (pastes at the pointer, on any page or document)"],
+  ["Ctrl+Shift+V", "Paste markups in the same place"],
+  ["Ctrl+D", "Duplicate selected markups"],
+  ["Double-click a markup", "Edit its text"],
   ["←/→, J/K, Home/End", "Previous / next page, first / last"],
   ["Ctrl+Shift+M", "Markup tools"],
   ["Ctrl+Shift+O", "Organize pages"],

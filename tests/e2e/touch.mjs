@@ -80,7 +80,7 @@ if (browserName === "chromium") {
   const cdp = await ctx.newCDPSession(page);
   let nextId = 1;
   // Toasts sit over the bottom of the page; clear them so a finger lands on the page.
-  const clearToasts = () => page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
+  const clearToasts = () => page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => (t.hidden = true)));
   const touch = async (type, points) => {
     if (type === "touchStart") await clearToasts();
     return send(type, points);
