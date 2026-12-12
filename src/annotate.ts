@@ -27,6 +27,28 @@ export interface Style {
   family?: FontChoice;
   /** Add text: write in a font matched from the document's own text. */
   match?: FontMatch | null;
+  /** Lines and borders: solid, dashed, dotted or dash-dot. */
+  dash?: DashStyle;
+  /** Lines, arrows and polylines: the start and end shapes (PDF line ending names). */
+  ends?: [string, string];
+}
+
+export type DashStyle = "solid" | "dashed" | "dotted" | "dashdot";
+
+/** A dash pattern in points for a line of a given width (null: solid). */
+export function dashPattern(style: DashStyle | undefined, width: number): number[] | null {
+  const w = Math.max(width, 1);
+  if (style === "dashed") return [4 * w, 3 * w];
+  if (style === "dotted") return [w, 2 * w];
+  if (style === "dashdot") return [5 * w, 2 * w, w, 2 * w];
+  return null;
+}
+
+/** Which dash style a pattern looks like (for showing a selected markup's style). */
+export function dashStyleOf(dash: number[] | undefined, width: number): DashStyle {
+  if (!dash?.length) return "solid";
+  if (dash.length >= 4) return "dashdot";
+  return dash[0] <= Math.max(width, 1) * 1.5 ? "dotted" : "dashed";
 }
 
 export type FontChoice = "sans" | "sans-b" | "sans-i" | "sans-bi" | "serif" | "serif-b" | "serif-i" | "serif-bi" | "mono" | "mono-b" | "mono-i" | "mono-bi";
@@ -136,12 +158,12 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
     squiggly: s({ color: [0.1, 0.6, 0.3] }),
     note: s({ color: [1, 0.8, 0.1] }),
     text: s({ color: [0.1, 0.1, 0.1], width: 0 }),
-    line: s({}),
-    arrow: s({}),
+    line: s({ ends: ["None", "None"] }),
+    arrow: s({ ends: ["None", "OpenArrow"] }),
     rect: s({}),
     ellipse: s({}),
     polygon: s({}),
-    polyline: s({}),
+    polyline: s({ ends: ["None", "None"] }),
     cloud: s({}),
     ink: s({ color: [0.1, 0.3, 0.85] }),
     stamp: s({ color: [0.1, 0.5, 0.2] }),
@@ -542,7 +564,13 @@ export class Annotator {
         }
         if (patch.fill !== undefined) spec.interior = patch.fill;
         if (patch.opacity !== undefined) spec.opacity = patch.opacity;
-        if (patch.width !== undefined) spec.borderWidth = patch.width;
+        if (patch.width !== undefined) {
+          spec.borderWidth = patch.width;
+          // Keep a dashed line's look at its new width.
+          if (sel.dash?.length) spec.dash = dashPattern(dashStyleOf(sel.dash, sel.borderWidth), patch.width);
+        }
+        if (patch.dash !== undefined && sel.borderWidth > 0 && sel.type !== "FreeText" && !sel.cloudy) spec.dash = dashPattern(patch.dash, patch.width ?? sel.borderWidth) ?? [];
+        if (patch.ends !== undefined && (sel.type === "Line" || sel.type === "PolyLine")) spec.lineEnds = patch.ends;
         if (patch.fontSize !== undefined && sel.type === "FreeText") spec.fontSize = patch.fontSize;
         if (patch.family !== undefined && sel.type === "FreeText") spec.font = boxFont(patch.family);
         return spec;
@@ -1747,16 +1775,17 @@ export class Annotator {
           await this.create(g.page, {
             type: "Line",
             line: [g.start, [ex, ey]],
-            lineEnds: ["None", this.tool === "arrow" ? "OpenArrow" : "None"],
+            lineEnds: (st.ends ?? ["None", this.tool === "arrow" ? "OpenArrow" : "None"]) as [string, string],
             color: st.color,
             borderWidth: st.width,
             opacity: st.opacity,
+            dash: dashPattern(st.dash, st.width) ?? undefined,
           });
         break;
       case "rect":
       case "ellipse": {
         const r = moved ? box : { x: sx - 50, y: sy - 30, width: 100, height: 60 };
-        await this.create(g.page, { type: this.tool === "rect" ? "Square" : "Circle", rect: r, color: st.color, interior: st.fill, borderWidth: st.width, opacity: st.opacity });
+        await this.create(g.page, { type: this.tool === "rect" ? "Square" : "Circle", rect: r, color: st.color, interior: st.fill, borderWidth: st.width, opacity: st.opacity, dash: dashPattern(st.dash, st.width) ?? undefined });
         break;
       }
       case "text": {
@@ -1908,6 +1937,9 @@ export class Annotator {
       borderWidth: st.width,
       opacity: st.opacity,
       cloudy: this.tool === "cloud",
+      // A cloud's scallops are its own pattern.
+      dash: this.tool === "cloud" ? undefined : dashPattern(st.dash, st.width) ?? undefined,
+      lineEnds: closed ? undefined : ((st.ends ?? ["None", "None"]) as [string, string]),
     });
   }
 
@@ -2108,6 +2140,7 @@ export function specOf(a: AnnotData, dx: number, dy: number): AnnotSpec {
     ink: a.ink?.map((s) => s.map(shift)),
     line: a.line ? [shift(a.line[0]), shift(a.line[1])] : undefined,
     lineEnds: a.lineEnds,
+    dash: a.dash,
     cloudy: a.cloudy,
     icon: a.icon,
     fontSize: a.fontSize,

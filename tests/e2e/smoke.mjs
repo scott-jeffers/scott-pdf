@@ -223,6 +223,23 @@ await markPage.waitForTimeout(800);
 check((await markPage.getAttribute("#undo-btn", "title")).includes("distance"), "measures a distance with two clicks");
 }
 
+// Line styles: a dashed rectangle stays dashed (read back from the saved annotation).
+await markPage.click(drawFamily);
+if (!(await markPage.$(".tool-menu:not([hidden])"))) await markPage.click(drawFamily);
+await markPage.click('.tool-menu:not([hidden]) [data-tool="rect"]');
+await markPage.selectOption("#style-dash", "dashed");
+await markPage.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.75);
+await markPage.mouse.down();
+await markPage.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.85, { steps: 5 });
+await markPage.mouse.up();
+await markPage.waitForTimeout(800);
+await markPage.selectOption("#style-dash", "solid");
+await markPage.keyboard.press("Escape");
+await markPage.keyboard.press("Escape");
+await markPage.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.8);
+await markPage.waitForTimeout(400);
+check((await markPage.inputValue("#style-dash")) === "dashed", "draws dashed lines");
+
 // The Markups list (Alt+L) is a table of every markup that sorts by column.
 await markPage.keyboard.press("Escape");
 await markPage.keyboard.press("Alt+l");

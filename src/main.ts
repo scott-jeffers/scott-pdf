@@ -2,7 +2,7 @@ import { installContextMenu, showMenu, type MenuEntry } from "./contextmenu";
 import { announceSignatures, digitalSign, showSignatures, type SigningHost } from "./signing";
 import "./styles.css";
 import { afterStart, install, updateIfIdle, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
-import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId } from "./annotate";
+import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId, type DashStyle, dashStyleOf } from "./annotate";
 import { CommentsPanel } from "./comments";
 import { dynamicFill, invalidateFill } from "./dynfill";
 import { Overlay } from "./overlay";
@@ -205,6 +205,8 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
           fontSize: a.fontSize ?? 12,
           stamp: "",
           family: a.font === "TiRo" ? "serif" : a.font === "Cour" ? "mono" : "sans",
+          dash: dashStyleOf(a.dash, a.borderWidth),
+          ends: a.lineEnds,
         },
         count > 1 ? "rect" : a.type,
       );
@@ -1060,6 +1062,8 @@ function showStyle(style: Style, kind: string): void {
   const stroked = [...shapes, "line", "arrow", "polyline", "ink", "highlighter"];
   const visible: Record<string, boolean> = {
     width: stroked.includes(k),
+    dash: [...shapes, "line", "arrow", "polyline"].includes(k) && k !== "cloud",
+    ends: ["line", "arrow", "polyline"].includes(k),
     fill: shapes.includes(k),
     font: k === "text" || k === "freetext" || k === "add-text" || k === "callout",
     family: k === "text" || k === "freetext" || k === "add-text" || k === "callout",
@@ -1072,6 +1076,10 @@ function showStyle(style: Style, kind: string): void {
   for (const s of document.querySelectorAll<HTMLElement>(".swatch")) s.classList.toggle("on", s.dataset.color === hex);
   $<HTMLInputElement>("style-color").value = hex;
   $<HTMLSelectElement>("style-width").value = String(style.width);
+  $<HTMLSelectElement>("style-dash").value = style.dash ?? "solid";
+  const ends = style.ends ?? ["None", k === "arrow" ? "OpenArrow" : "None"];
+  $<HTMLSelectElement>("style-start").value = ends[0];
+  $<HTMLSelectElement>("style-end").value = ends[1];
   $<HTMLSelectElement>("style-fill").value = style.fill ? toHex(style.fill) : "";
   const sizeSel = $<HTMLSelectElement>("style-font");
   if (![...sizeSel.options].some((o) => o.value === String(style.fontSize))) {
@@ -1136,6 +1144,9 @@ for (const b of document.querySelectorAll<HTMLElement>(".tool-btn")) b.addEventL
 for (const s of document.querySelectorAll<HTMLElement>(".swatch")) s.addEventListener("click", () => void annotator.setStyle({ color: fromHex(s.dataset.color!) }).then(refreshStyle));
 $("style-color").addEventListener("change", (e) => void annotator.setStyle({ color: fromHex((e.target as HTMLInputElement).value) }).then(refreshStyle));
 $("style-width").addEventListener("change", (e) => void annotator.setStyle({ width: Number((e.target as HTMLSelectElement).value) }));
+$("style-dash").addEventListener("change", (e) => void annotator.setStyle({ dash: (e.target as HTMLSelectElement).value as DashStyle }));
+for (const id of ["style-start", "style-end"])
+  $(id).addEventListener("change", () => void annotator.setStyle({ ends: [$<HTMLSelectElement>("style-start").value, $<HTMLSelectElement>("style-end").value] }));
 $("style-fill").addEventListener("change", (e) => {
   const v = (e.target as HTMLSelectElement).value;
   void annotator.setStyle({ fill: v ? fromHex(v) : null });
