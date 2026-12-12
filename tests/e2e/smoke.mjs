@@ -236,7 +236,7 @@ await markPage.waitForTimeout(800);
 await markPage.selectOption("#style-dash", "solid");
 await markPage.keyboard.press("Escape");
 await markPage.keyboard.press("Escape");
-await markPage.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.8);
+await markPage.mouse.click(box.x + box.width * 0.7, box.y + box.height * 0.75);
 await markPage.waitForTimeout(400);
 check((await markPage.inputValue("#style-dash")) === "dashed", "draws dashed lines");
 
