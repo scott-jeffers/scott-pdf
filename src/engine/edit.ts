@@ -300,7 +300,7 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
       writeLabels(doc, op.labels);
       return "Name sheets";
     case "link-sheets":
-      lastCount = linkSheets(doc, op.sheets);
+      lastCount = linkSheets(doc, op.sheets, op.external);
       if (!lastCount) throw new Error("No references to other sheets were found to link.");
       return "Link sheets";
     case "viewport-add":

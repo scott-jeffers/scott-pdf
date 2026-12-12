@@ -401,8 +401,8 @@ export type EditOp =
   | { op: "space-delete"; page: number; index: number }
   /** A live legend of the page's markups, top-left at a point. */
   | { op: "legend-add"; page: number; at: Pt; title: string }
-  /** Link every mention of a sheet number to that sheet. */
-  | { op: "link-sheets"; sheets: { page: number; number: string }[] }
+  /** Link every mention of a sheet number to that sheet (in this file, or in another file of a set beside it). */
+  | { op: "link-sheets"; sheets: { page: number; number: string }[]; external?: { number: string; file: string; page: number }[] }
   /** Replace pages with a new revision's, keeping their markups, scale and viewports. */
   | { op: "slip-sheet"; data: ArrayBuffer; pairs: { target: number; source: number }[] }
   | { op: "viewport-update"; page: number; index: number; viewport: Viewport }

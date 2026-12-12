@@ -253,6 +253,38 @@ const subjects = await markPage.$$eval(".ml-table tbody td[data-key=subject]", (
 check(rowCount >= 5 && subjects.join() === [...subjects].sort((a, b) => a.localeCompare(b)).join(), "lists markups in a sortable table");
 await markPage.keyboard.press("Alt+l");
 
+// Sets: two PDFs used as one drawing set. Jump to a sheet in the other file from the
+// page box, link references across the files, and follow a link into the other file.
+const setPage = await browser.newPage(pageOptions);
+setPage.on("pageerror", (e) => errors.push(e.message));
+await setPage.addInitScript(() => {
+  localStorage.setItem("scottpdf.welcomed", "1");
+  localStorage.setItem("scottpdf.askedAuthor", "1");
+  delete window.showOpenFilePicker; // use the file input, which Playwright can fill
+});
+await setPage.goto(base);
+await setPage.setInputFiles("#file-input", fixture("plan.pdf"));
+await setPage.waitForSelector(".page.rendered", { timeout: 30000 });
+if (device) await setPage.click("#toggle-sidebar");
+await setPage.click("#tab-sets");
+const chooser = setPage.waitForEvent("filechooser");
+await setPage.click('#sets [data-act="new"]');
+await (await chooser).setFiles([fixture("set-architectural.pdf"), fixture("set-structural.pdf")]);
+await setPage.fill("dialog[open] input", "Test set");
+await setPage.click("dialog[open] button[type=submit]");
+await setPage.waitForSelector('.set-sheet:has-text("S-201")');
+await setPage.click(".set-more");
+await setPage.click('[data-act="link"]');
+await setPage.click("dialog[open] button[type=submit]");
+await setPage.waitForFunction(() => /Made \d+ links?/.test(document.querySelector("#toast")?.textContent ?? ""), null, { timeout: 30000 });
+await setPage.fill("#page-input", "A-101");
+await setPage.press("#page-input", "Enter");
+await setPage.waitForFunction(() => document.querySelector("#doc-title")?.textContent?.includes("set-architectural"), null, { timeout: 30000 });
+await setPage.waitForSelector(".page[data-index='0'] .pdf-link", { timeout: 15000 });
+await setPage.click(".page[data-index='0'] .pdf-link");
+await setPage.waitForFunction(() => document.querySelector("#doc-title")?.textContent?.includes("set-structural"), null, { timeout: 30000 }).catch(() => {});
+check((await setPage.textContent("#doc-title")).includes("set-structural"), "links sheets across the files of a set");
+
 // A PowerPoint file becomes one page per slide, with its text and chart drawn.
 const deckPage = await browser.newPage(pageOptions);
 deckPage.on("pageerror", (e) => errors.push(e.message));

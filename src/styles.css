@@ -3659,3 +3659,61 @@ body:not(.has-doc) .markups-dock,
   .ml-filter { width: 110px; flex: none; }
   .ml-table { min-width: 720px; }
 }
+
+/* ---- Sets (several PDFs as one drawing set) -------------------------------- */
+
+.tab-panel.sets { overflow: auto; padding: 10px; }
+.sets-head { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.sets-filter {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.sets-help { color: var(--ink-3); font-size: 12px; margin: 12px 2px 0; }
+.set { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
+.set-head { display: flex; align-items: center; }
+.set-toggle {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.set-toggle strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-meta { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.set-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0 10px 8px; font-size: 13px; }
+.set-actions[hidden] { display: none; }
+.set-files, .set-sheets { list-style: none; margin: 0; padding: 0; }
+.set-file { border-top: 1px solid var(--line); }
+.set-file-name { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 2px 10px; font-size: 12px; color: var(--ink-3); }
+.set-file-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-file.current .set-file-name { color: var(--accent); font-weight: 600; }
+.set-sheet {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 10px 4px 18px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.set-sheet:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.set-sheet b { min-width: 52px; }
+.set-sheet span { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

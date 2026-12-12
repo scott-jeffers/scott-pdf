@@ -112,8 +112,11 @@ function titleCase(s: string): string {
  * Link every mention of another sheet's number to that sheet. Skips a page's
  * own number and places that already have a link. Returns how many were made.
  */
-export function linkSheets(doc: mupdf.PDFDocument, sheets: { page: number; number: string }[]): number {
-  const target = new Map<string, number>();
+export function linkSheets(doc: mupdf.PDFDocument, sheets: { page: number; number: string }[], external: { number: string; file: string; page: number }[] = []): number {
+  // Sheets in other files of a set become links that open that file (a GoToR action, by
+  // relative file name, so the links work in Acrobat and Bluebeam with the files side by side).
+  const target = new Map<string, number | string>();
+  for (const s of external) if (s.number.trim()) target.set(norm(s.number), `file:${s.file}#page=${s.page + 1}`);
   for (const s of sheets) if (s.number.trim()) target.set(norm(s.number), s.page);
   if (!target.size) return 0;
   let made = 0;
@@ -130,7 +133,7 @@ export function linkSheets(doc: mupdf.PDFDocument, sheets: { page: number; numbe
       const cx = (r[0] + r[2]) / 2;
       const cy = (r[1] + r[3]) / 2;
       if (existing.some((e) => cx >= e[0] && cx <= e[2] && cy >= e[1] && cy <= e[3])) continue;
-      page.createLink(r, `#page=${to + 1}`);
+      page.createLink(r, typeof to === "string" ? to : `#page=${to + 1}`);
       existing.push(r);
       made++;
     }

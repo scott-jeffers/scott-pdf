@@ -15,6 +15,8 @@ export interface FormHost {
   sign(field: WidgetData): void;
   goTo(page: number): void;
   deleteLink(page: number, index: number, label: string): void;
+  /** Follow a link to another file ("file:A-201.pdf#page=3"), through a set that holds it. */
+  openFileLink(uri: string): void;
 }
 
 export type LayerTarget = { kind: "field"; field: WidgetData } | { kind: "link"; link: LinkData; page: number; index: number };
@@ -352,8 +354,17 @@ export class FormLayer {
       a.target = "_blank";
       a.rel = "noopener noreferrer";
       a.title = l.uri;
+    } else if (/^file:/i.test(l.uri)) {
+      // Another PDF of a drawing set: opened from the set that holds it, never from the disk directly.
+      const m = /([^/\\]+?)(?:#page=(\d+))?$/.exec(l.uri.replace(/^file:(\/\/\/?)?/i, ""));
+      a.href = "#";
+      a.title = m ? `Go to ${decodeURIComponent(m[1])}${m[2] ? `, page ${m[2]}` : ""}` : l.uri;
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        this.host.openFileLink(l.uri);
+      });
     } else {
-      // Other schemes (file:, javascript:, launch actions) are not followed.
+      // Other schemes (javascript:, launch actions) are not followed.
       a.title = `Link not opened for safety: ${l.uri}`;
       a.addEventListener("click", (e) => e.preventDefault());
     }
