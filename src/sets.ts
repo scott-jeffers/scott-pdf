@@ -146,6 +146,15 @@ export class SetsPanel {
     await store("readwrite", (s) => s.put(set));
   }
 
+  /** Save, carrying on (with the set kept for this session) if the browser can't. */
+  private async keep(set: SheetSet): Promise<void> {
+    try {
+      await this.save(set);
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
   /** Find a sheet number in any set (the set holding the open file first). */
   findSheet(text: string): { set: SheetSet; file: SetFile; sheet: SetSheet } | null {
     const want = norm(text);
@@ -256,9 +265,9 @@ export class SetsPanel {
     try {
       await this.save(set);
     } catch (err) {
+      // Some browsers can't store files in IndexedDB: the set still works until ScottPDF closes.
       console.error(err);
-      this.host.toast("Couldn't keep the set in this browser (storage may be full or turned off).");
-      return;
+      this.host.toast("This browser couldn't remember the set, so it lasts until you close ScottPDF.");
     }
     this.sets.push(set);
     this.open.add(set.id);
@@ -269,7 +278,7 @@ export class SetsPanel {
     const picked = (await this.pickFiles()).filter((p) => !set.files.some((f) => f.name === p.file.name));
     if (!picked.length) return;
     set.files = sortFiles([...set.files, ...(await this.readFiles(picked))]);
-    await this.save(set);
+    await this.keep(set);
     this.render();
   }
 
@@ -280,7 +289,7 @@ export class SetsPanel {
       const r = await this.host.busy(`Reading ${file.name}…`, () => readSheets(f));
       if (r) Object.assign(file, r);
     }
-    await this.save(set);
+    await this.keep(set);
     this.render();
     this.host.toast(`Read the sheets of ${set.files.length} file${set.files.length === 1 ? "" : "s"} again.`);
   }
@@ -336,7 +345,7 @@ export class SetsPanel {
         if (!file.handle) file.blob = new Blob([result.data], { type: "application/pdf" });
       }
     }
-    await this.save(set);
+    await this.keep(set);
     this.host.toast(links ? `Made ${links} link${links === 1 ? "" : "s"} in ${changed} file${changed === 1 ? "" : "s"}.` : "No references to sheets in this set were found to link.");
   }
 
@@ -344,20 +353,20 @@ export class SetsPanel {
     const v = await openForm({ title: "Rename set", fields: [{ kind: "text", key: "name", label: "Name", value: set.name, required: true }], submitLabel: "Rename" });
     if (!v) return;
     set.name = String(v.name).trim();
-    await this.save(set);
+    await this.keep(set);
     this.render();
   }
 
   private async remove(set: SheetSet): Promise<void> {
     if (!(await confirmDialog(`Remove “${set.name}”?`, "The set is forgotten. Its files aren't touched.", "Remove set"))) return;
-    await store("readwrite", (s) => s.delete(set.id));
+    await store("readwrite", (s) => s.delete(set.id)).catch(() => undefined);
     this.sets = this.sets.filter((s) => s !== set);
     this.render();
   }
 
   private async removeFile(set: SheetSet, file: SetFile): Promise<void> {
     set.files = set.files.filter((f) => f !== file);
-    await this.save(set);
+    await this.keep(set);
     this.render();
   }
 
