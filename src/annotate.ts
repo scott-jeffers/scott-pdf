@@ -98,6 +98,7 @@ export interface AnnotatorHost {
 }
 
 /** Tools that snap to the page's line work. */
+const TWO_POINT = new Set<ToolId>(["line", "arrow", "m-scale", "m-distance", "m-radius", "m-diameter"]);
 const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-viewport", "m-space"]);
 
 /** Tools drawn by clicking points one at a time. */
@@ -297,6 +298,7 @@ export class Annotator {
     pagesEl.addEventListener("click", (e) => this.onClick(e));
     pagesEl.addEventListener("dblclick", (e) => this.onDoubleClick(e));
     window.addEventListener("keydown", (e) => this.onKey(e), true);
+    window.addEventListener("pointermove", (e) => (this.pointer = [e.clientX, e.clientY]), { passive: true });
   }
 
   /** A tool's current style (colour, line, fill…). */
@@ -512,6 +514,7 @@ export class Annotator {
   private pendingSignature: ArrayBuffer | null = null;
 
   async setTool(tool: ToolId): Promise<void> {
+    this.cancelGesture?.();
     this.finishPoly(false);
     if (tool === "sign" || tool === "initials") {
       const png = await this.host.signature(tool === "sign" ? "signature" : "initials");
@@ -779,6 +782,110 @@ export class Annotator {
     }
   }
 
+  /** Copy the selected markups (Ctrl+C), or cut them (Ctrl+X). False if nothing could be copied. */
+  copySelection(cut = false): boolean {
+    const clip = this.clipOf(this.selections);
+    if (!clip) return false;
+    markupClip = clip;
+    const n = clip.specs.length + clip.measures.length;
+    if (cut) void this.deleteSelected();
+    else this.host.notify(`Copied ${n === 1 ? "1 markup" : `${n} markups`}. Ctrl+V pastes at the pointer, Ctrl+Shift+V in the same place.`);
+    return true;
+  }
+
+  get canPaste(): boolean {
+    return !!markupClip;
+  }
+
+  /**
+   * Paste copied markups: at the pointer when it's over a page, otherwise just below
+   * and right of where they were copied. In place (Ctrl+Shift+V): same spot, on this page.
+   */
+  async paste(inPlace = false, target?: { page: number; x: number; y: number }): Promise<void> {
+    const c = markupClip;
+    if (!c) return;
+    const hit = target ?? (!inPlace && this.pointer ? this.viewer.pageFromPoint(this.pointer[0], this.pointer[1]) : null);
+    let page: number;
+    let at: Pt;
+    if (hit) {
+      page = hit.page;
+      at = [hit.x, hit.y];
+    } else {
+      page = this.viewer.currentPage;
+      at = c.center;
+      if (!inPlace && page === c.page) {
+        c.pastes++;
+        at = [c.center[0] + 12 * c.pastes, c.center[1] + 12 * c.pastes];
+      }
+    }
+    await this.place(c, page, at, inPlace ? "Paste in place" : "Paste");
+  }
+
+  /** Copy the selected markups beside themselves (Ctrl+D). */
+  async duplicateSelection(): Promise<void> {
+    const c = this.clipOf(this.selections);
+    if (!c) return;
+    await this.place(c, c.page, [c.center[0] + 12, c.center[1] + 12], "Duplicate");
+  }
+
+  private clipOf(list: AnnotData[]): MarkupClip | null {
+    // Measurement labels come back with their measurement; image stamps can't be rebuilt from here.
+    const usable = list.filter((a) => a.editable && a.replyTo === null && !(a.type === "Stamp" && !a.icon) && (!a.measure || a.line || a.vertices));
+    if (usable.length < list.filter((a) => a.replyTo === null).length) this.host.notify(usable.length ? "Some markups (like picture stamps and signatures) can't be copied, so they were left out." : "That markup can't be copied.");
+    if (!usable.length) return null;
+    const x0 = Math.min(...usable.map((a) => a.rect.x));
+    const y0 = Math.min(...usable.map((a) => a.rect.y));
+    const x1 = Math.max(...usable.map((a) => a.rect.x + a.rect.width));
+    const y1 = Math.max(...usable.map((a) => a.rect.y + a.rect.height));
+    const center: Pt = [(x0 + x1) / 2, (y0 + y1) / 2];
+    const rel = (p: Pt): Pt => [p[0] - center[0], p[1] - center[1]];
+    const specs: AnnotSpec[] = [];
+    const measures: MarkupClip["measures"] = [];
+    for (const a of usable) {
+      if (a.measure) {
+        measures.push({ kind: a.measure.kind as MeasureKind, pts: (a.line ? [...a.line] : a.vertices!).map(rel), color: a.color, width: a.borderWidth || 1 });
+      } else {
+        const sp = specOf(a, -center[0], -center[1]);
+        sp.group = a.group ?? undefined;
+        sp.locked = a.locked || undefined;
+        specs.push(sp);
+      }
+    }
+    return { specs, measures, center, page: usable[0].page, pastes: 0 };
+  }
+
+  /** Add a copy of a clip with its centre at a point, and select what was added. */
+  private async place(c: MarkupClip, page: number, at: Pt, verb: string): Promise<void> {
+    const before = new Set((await this.engine.call("annots", { page })).map((a) => a.id));
+    // Groups stay groups, as new groups of their own.
+    const groups = new Map<string, string>();
+    const author = this.host.author() || undefined;
+    const specs = c.specs.map((s) => {
+      const out = shiftSpec(s, at[0], at[1]);
+      if (s.group) {
+        if (!groups.has(s.group)) groups.set(s.group, crypto.randomUUID().slice(0, 8));
+        out.group = groups.get(s.group);
+      }
+      return { ...out, author };
+    });
+    const n = specs.length + c.measures.length;
+    if (specs.length) await this.host.edit({ op: "annot-add-many", page, specs, label: `${verb} ${n === 1 ? "markup" : `${n} markups`}` });
+    for (const m of c.measures) {
+      await this.host.measure(page, m.kind, m.pts.map((p) => [p[0] + at[0], p[1] + at[1]] as Pt), { ...this.style, color: m.color ?? this.style.color, width: m.width });
+    }
+    this.setTool("select");
+    if (this.layers.has(page)) await this.reload([page]);
+    const added = (this.annots.get(page) ?? (await this.engine.call("annots", { page }))).filter((a) => !before.has(a.id) && a.replyTo === null);
+    this.extra.clear();
+    this.selected = null;
+    added.forEach((a, i) => {
+      if (i === added.length - 1) this.selected = { page, id: a.id };
+      else this.extra.add(`${page}:${a.id}`);
+    });
+    this.renderBoxes(page);
+    this.host.onSelect(this.selection, this.selectedItems.length);
+  }
+
   async deleteSelected(): Promise<void> {
     const all = this.selectedItems;
     const items = all.filter((t) => !this.find(t.page, t.id)?.locked);
@@ -1006,6 +1113,12 @@ export class Annotator {
   /** Abandon the drawing in progress (a second finger touched down). */
   private cancelGesture: (() => void) | null = null;
 
+  /** Where the pointer last was (client coordinates), for pasting at it. */
+  private pointer: Pt | null = null;
+
+  /** The last press on a markup, to spot a double-click. */
+  private lastPress: { page: number; id: number; x: number; y: number; t: number } | null = null;
+
   private onPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
@@ -1027,6 +1140,23 @@ export class Annotator {
       e.preventDefault();
       const page = Number(box.dataset.page);
       const id = Number(box.dataset.id);
+      // Double-click to edit. The browser's own dblclick can't be used: selecting
+      // redraws the boxes between the two clicks, so it lands on the page instead.
+      const last = this.lastPress;
+      this.lastPress = { page, id, x: e.clientX, y: e.clientY, t: e.timeStamp };
+      if (last && last.page === page && last.id === id && e.timeStamp - last.t < 500 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 6 && !e.shiftKey && !e.ctrlKey && !e.metaKey && target.dataset.v === undefined && target.dataset.mid === undefined && !target.dataset.corner) {
+        // It's a double-click once the button comes up without a drag (a press and drag still moves it).
+        this.lastPress = null;
+        const x = e.clientX;
+        const y = e.clientY;
+        const up = (ev: PointerEvent) => {
+          window.removeEventListener("pointerup", up, true);
+          if (ev.pointerId !== e.pointerId || Math.hypot(ev.clientX - x, ev.clientY - y) > 4) return;
+          const a = this.find(page, id);
+          if (a) setTimeout(() => void this.editContents(a));
+        };
+        window.addEventListener("pointerup", up, true);
+      }
       if (e.shiftKey || e.ctrlKey || e.metaKey) {
         this.toggle({ page, id });
         return;
@@ -1162,6 +1292,12 @@ export class Annotator {
         if (box) box.style.transform = "";
         return;
       }
+      // Click, move, click (as in Bluebeam) for tools that draw from one point to another.
+      const last = g.points[g.points.length - 1];
+      if (mode === "draw" && TWO_POINT.has(this.tool) && "pointerType" in ev && ev.pointerType !== "touch" && Math.hypot(last[0] - g.start[0], last[1] - g.start[1]) <= 2) {
+        this.awaitSecondClick(g, snapping);
+        return;
+      }
       await this.finish(g);
       svg.remove();
     };
@@ -1169,6 +1305,54 @@ export class Annotator {
     this.pagesEl.addEventListener("pointerup", up);
     this.pagesEl.addEventListener("pointercancel", up);
     this.cancelGesture = () => void up({ type: "pointercancel", pointerId: e.pointerId });
+  }
+
+  /** A two-point tool was clicked without dragging: follow the pointer until the second click. */
+  private awaitSecondClick(g: Gesture, snapping: boolean): void {
+    const size = this.viewer.document!.pages[g.page];
+    const at = (ev: PointerEvent): { pt: Pt; kind: SnapKind } => {
+      const p = this.viewer.pointOnPage(g.page, ev.clientX, ev.clientY);
+      const c: Pt = [clamp(p.x, 0, size.width), clamp(p.y, 0, size.height)];
+      return snapping ? this.snapPt(g.page, c, ev, g.start) : { pt: c, kind: "none" };
+    };
+    const tool = this.tool;
+    this.gesture = g;
+    const move = (ev: PointerEvent) => {
+      const s = at(ev);
+      g.points.push(s.pt);
+      this.preview(g);
+      if (s.kind !== "none") g.svg.insertAdjacentHTML("beforeend", this.marker(s.pt, s.kind));
+    };
+    const stop = () => {
+      this.pagesEl.removeEventListener("pointermove", move);
+      this.pagesEl.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("keydown", key, true);
+      this.cancelGesture = null;
+      this.gesture = null;
+    };
+    const down = (ev: PointerEvent) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      stop();
+      if (this.tool !== tool) return void g.svg.remove();
+      g.points.push(at(ev).pt);
+      void this.finish(g).finally(() => g.svg.remove());
+    };
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      stop();
+      g.svg.remove();
+    };
+    this.pagesEl.addEventListener("pointermove", move);
+    this.pagesEl.addEventListener("pointerdown", down, true);
+    window.addEventListener("keydown", key, true);
+    this.cancelGesture = () => {
+      stop();
+      g.svg.remove();
+    };
   }
 
   private preview(g: Gesture): void {
@@ -1698,11 +1882,7 @@ export class Annotator {
       this.finishPoly(true);
       return;
     }
-    if (this.tool !== "select") return;
-    const box = (e.target as HTMLElement).closest<HTMLElement>(".annot-box");
-    if (!box) return;
-    const a = this.annots.get(Number(box.dataset.page))?.find((x) => x.id === Number(box.dataset.id));
-    if (a) void this.editContents(a);
+    // Double-clicking a markup is handled on its second press (see onPointerDown).
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -1732,6 +1912,16 @@ export class Annotator {
       e.stopPropagation();
       const step = e.shiftKey ? 10 : 1;
       void this.nudge(e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0, e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0);
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && ["c", "x", "d"].includes(e.key.toLowerCase()) && !e.shiftKey && this.selected && !window.getSelection()?.toString()) {
+      const k = e.key.toLowerCase();
+      e.preventDefault();
+      e.stopPropagation();
+      if (k === "d") void this.duplicateSelection();
+      else this.copySelection(k === "x");
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "v" && markupClip && document.body.classList.contains("has-doc") && !document.body.classList.contains("organizing")) {
+      e.preventDefault();
+      e.stopPropagation();
+      void this.paste(e.shiftKey);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && document.body.classList.contains("marking") && this.tool === "select") {
       e.preventDefault();
       e.stopPropagation();
@@ -1768,12 +1958,40 @@ export function typeName(type: string): string {
 }
 
 /** What it takes to draw a copy of a markup, moved by (dx, dy). */
+/** Markups copied with Ctrl+C, relative to their centre. Shared by every open document. */
+interface MarkupClip {
+  specs: AnnotSpec[];
+  measures: { kind: MeasureKind; pts: Pt[]; color: RGB | null; width: number }[];
+  center: Pt;
+  page: number;
+  /** How many times it has been pasted where it was copied from (each paste steps down and right). */
+  pastes: number;
+}
+let markupClip: MarkupClip | null = null;
+
+/** A markup spec moved by (dx, dy). */
+function shiftSpec(s: AnnotSpec, dx: number, dy: number): AnnotSpec {
+  const shift = (p: Pt): Pt => [p[0] + dx, p[1] + dy];
+  return {
+    ...s,
+    rect: s.rect ? { ...s.rect, x: s.rect.x + dx, y: s.rect.y + dy } : undefined,
+    quads: s.quads?.map((q) => q.map((v, i) => v + (i % 2 ? dy : dx))),
+    vertices: s.vertices?.map(shift),
+    ink: s.ink?.map((st) => st.map(shift)),
+    line: s.line ? [shift(s.line[0]), shift(s.line[1])] : undefined,
+    callout: s.callout?.map(shift),
+  };
+}
+
 export function specOf(a: AnnotData, dx: number, dy: number): AnnotSpec {
   const shift = (p: Pt): Pt => [p[0] + dx, p[1] + dy];
   return {
     type: a.type,
     // Shapes defined by points take their bounds from those points.
-    rect: a.quads || a.vertices || a.ink || a.line ? undefined : { ...a.rect, x: a.rect.x + dx, y: a.rect.y + dy },
+    // A callout is made from its text box and its leader line.
+    rect: a.quads || a.vertices || a.ink || a.line ? undefined : a.callout && a.textRect ? { ...a.textRect, x: a.textRect.x + dx, y: a.textRect.y + dy } : { ...a.rect, x: a.rect.x + dx, y: a.rect.y + dy },
+    callout: a.callout?.map(shift),
+    calloutPinned: a.calloutPinned || undefined,
     color: a.color,
     interior: a.interior,
     opacity: a.opacity,
