@@ -900,6 +900,89 @@ export class Annotator {
     return (this.annots.get(a.page) ?? []).find((x) => x.type === "FreeText" && x.replyTo === a.id) ?? null;
   }
 
+  /** The text being typed on the page, if any. */
+  private typing: { finish: () => void } | null = null;
+
+  /**
+   * Type straight onto the page, as in Acrobat and Bluebeam: a box over `rect` (page
+   * units) that grows down as lines are added. Resolves with the text when you click
+   * away or press Esc or Ctrl+Enter (null when nothing was typed).
+   */
+  typeOnPage(page: number, rect: { x: number; y: number; width: number; height: number }, opts: { text?: string; fontSize: number; font?: string; color?: RGB | null; background?: RGB | null }): Promise<string | null> {
+    this.typing?.finish();
+    const layer = this.viewer.pageLayer(page);
+    if (!layer) return Promise.resolve(null);
+    const ta = document.createElement("textarea");
+    ta.className = "inline-text";
+    ta.value = opts.text ?? "";
+    ta.spellcheck = true;
+    ta.setAttribute("aria-label", "Text");
+    const family = opts.font === "TiRo" ? "'Times New Roman', Times, serif" : opts.font === "Cour" ? "'Courier New', Courier, monospace" : "Helvetica, Arial, sans-serif";
+    Object.assign(ta.style, {
+      left: `${rect.x}px`,
+      top: `${rect.y}px`,
+      width: `${Math.max(rect.width, 24)}px`,
+      minHeight: `${Math.max(rect.height, opts.fontSize * 1.4)}px`,
+      font: `${opts.fontSize}px/1.2 ${family}`,
+      color: opts.color ? css(opts.color) : "#000",
+      background: opts.background ? css(opts.background) : "#fff",
+    });
+    const fit = () => {
+      ta.style.height = "0";
+      ta.style.height = `${ta.scrollHeight}px`;
+    };
+    layer.append(ta);
+    fit();
+    ta.addEventListener("input", fit);
+    // The page underneath stays put while typing.
+    ta.addEventListener("pointerdown", (e) => e.stopPropagation());
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (this.typing?.finish === finish) this.typing = null;
+        const text = ta.value.replace(/\s+$/, "");
+        ta.remove();
+        resolve(text.trim() ? text : null);
+      };
+      this.typing = { finish };
+      ta.addEventListener("blur", finish);
+      ta.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+          e.preventDefault();
+          finish();
+        }
+      });
+      const focus = () => {
+        if (done || document.activeElement === ta) return;
+        ta.focus({ preventScroll: true });
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      };
+      focus();
+      // Again after the click that opened it has finished moving focus about.
+      requestAnimationFrame(focus);
+    });
+  }
+
+  /** Edit a text box's or callout's text in place. Emptying it deletes it. */
+  private async editTextInPlace(a: AnnotData): Promise<void> {
+    const r = a.textRect ?? a.rect;
+    const box = this.pagesEl.querySelector<HTMLElement>(`.annot-box[data-id="${a.id}"][data-page="${a.page}"]`);
+    if (box) box.style.visibility = "hidden";
+    const text = await this.typeOnPage(a.page, r, { text: a.contents ?? "", fontSize: a.fontSize || 12, font: a.font, color: a.textColor ?? a.color, background: a.interior ?? [1, 1, 1] });
+    if (box) box.style.visibility = "";
+    if (text === (a.contents ?? "")) return;
+    if (text === null) {
+      if (a.locked) return;
+      this.select(null);
+      await this.host.edit({ op: "annot-delete", items: [{ page: a.page, id: a.id }] });
+      return;
+    }
+    await this.host.edit({ op: "annot-update", page: a.page, id: a.id, spec: { contents: text } });
+  }
+
   async editContents(a: AnnotData): Promise<void> {
     // A measurement's label on the page edits the measurement itself.
     if (a.type === "FreeText" && a.replyTo !== null) {
@@ -951,6 +1034,7 @@ export class Annotator {
       });
       return;
     }
+    if (a.type === "FreeText" && a.editable) return this.editTextInPlace(a);
     const v = await openForm({
       title: a.type === "FreeText" ? "Edit text" : "Comment",
       fields: [{ kind: "textarea", key: "contents", label: a.type === "FreeText" ? "Text" : "Comment", value: a.contents, rows: 5 }],
@@ -1122,6 +1206,13 @@ export class Annotator {
   private onPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
+    if (target.closest(".inline-text")) return;
+    // A click away from the text being typed just finishes it.
+    if (this.typing) {
+      e.preventDefault();
+      this.typing.finish();
+      return;
+    }
     if (this.tool === "select") {
       const box = target.closest<HTMLElement>(".annot-box");
       if (!box) {
@@ -1576,16 +1667,31 @@ export class Annotator {
     switch (this.tool) {
       case "callout": {
         if (!moved) break;
-        const v = await openForm({ title: "Callout text", fields: [{ kind: "textarea", key: "t", label: "Text", rows: 3 }], submitLabel: "Add callout" });
-        if (!v || !String(v.t).trim()) break;
-        const lines = String(v.t).split("\n");
+        const leftSide = ex < sx;
+        // Type where the box will go, with the arrow drawn to it meanwhile.
+        const typeW = 160;
+        const typeH = st.fontSize * 1.3 + 8;
+        const tr = { x: leftSide ? ex - typeW : ex, y: ey - typeH / 2, width: typeW, height: typeH };
+        const layer = this.viewer.pageLayer(g.page);
+        const guide = document.createElementNS(SVG, "svg");
+        guide.classList.add("draw-preview");
+        const ps = this.viewer.document!.pages[g.page];
+        guide.setAttribute("viewBox", `0 0 ${ps.width} ${ps.height}`);
+        guide.style.width = `${ps.width}px`;
+        guide.style.height = `${ps.height}px`;
+        guide.innerHTML = `<polyline points="${sx},${sy} ${ex + (leftSide ? 16 : -16)},${ey} ${ex},${ey}" fill="none" stroke="${css(st.color)}" stroke-width="${Math.max(st.width, 0.75)}"/>`;
+        g.svg.innerHTML = "";
+        layer?.append(guide);
+        const typed = await this.typeOnPage(g.page, tr, { fontSize: st.fontSize, font: boxFont(st.family), color: st.color, background: st.fill });
+        guide.remove();
+        if (!typed) break;
+        const lines = typed.split("\n");
         const w = Math.max(80, Math.min(260, Math.max(...lines.map((l) => l.length)) * st.fontSize * 0.55 + 12));
         const h = lines.length * st.fontSize * 1.3 + 8;
-        const leftSide = ex < sx;
         const r = { x: leftSide ? ex - w : ex, y: ey - h / 2, width: w, height: h };
         const edge: Pt = [leftSide ? r.x + w : r.x, ey];
         const knee: Pt = [edge[0] + (leftSide ? 16 : -16), ey];
-        await this.create(g.page, { type: "FreeText", rect: r, contents: String(v.t), fontSize: st.fontSize, font: boxFont(st.family), textColor: st.color, callout: [g.start, knee, edge] });
+        await this.create(g.page, { type: "FreeText", rect: r, contents: typed, fontSize: st.fontSize, font: boxFont(st.family), textColor: st.color, callout: [g.start, knee, edge] });
         break;
       }
       case "snapshot":
@@ -1654,12 +1760,12 @@ export class Annotator {
         break;
       }
       case "text": {
-        const r = moved && box.width > 20 ? box : { x: sx, y: sy, width: 200, height: Math.round(st.fontSize * 2.2) };
-        const v = await openForm({ title: "Add text", fields: [{ kind: "textarea", key: "text", label: "Text", rows: 3 }], submitLabel: "Add" });
-        if (!v || !String(v.text).trim()) return;
-        const lines = String(v.text).split("\n");
+        const r = moved && box.width > 20 ? box : { x: sx, y: sy - st.fontSize * 0.7, width: 200, height: Math.round(st.fontSize * 1.6) };
+        const text = await this.typeOnPage(g.page, r, { fontSize: st.fontSize, font: boxFont(st.family), color: st.color, background: st.fill });
+        if (!text) return;
+        const lines = text.split("\n");
         r.height = Math.max(r.height, Math.round(lines.length * st.fontSize * 1.3 + 8));
-        await this.create(g.page, { type: "FreeText", rect: r, contents: String(v.text), fontSize: st.fontSize, font: boxFont(st.family), textColor: st.color, opacity: st.opacity });
+        await this.create(g.page, { type: "FreeText", rect: r, contents: text, fontSize: st.fontSize, font: boxFont(st.family), textColor: st.color, opacity: st.opacity });
         break;
       }
       case "stamp": {

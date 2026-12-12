@@ -3510,3 +3510,19 @@ body.resizing-sidebar {
   font: inherit;
   cursor: pointer;
 }
+
+/* Typing a text box or callout straight onto the page. */
+.inline-text {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 2px 3px;
+  border: 1px dashed #2f6fdb;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  pointer-events: auto;
+  z-index: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
