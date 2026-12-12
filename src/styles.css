@@ -3526,3 +3526,136 @@ body.resizing-sidebar {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* ---- Markups list (a table docked under the pages) ------------------------ */
+
+body.markups-open.has-doc .workspace {
+  grid-template-rows: minmax(0, 1fr) var(--dock-h, 260px);
+}
+body.markups-open.has-doc .sidebar {
+  grid-row: 1 / -1;
+}
+.markups-dock {
+  position: relative;
+  grid-column: 2 / -1;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--chrome);
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+body:not(.has-doc) .markups-dock,
+.markups-dock[hidden] { display: none; }
+.ml-resize {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 7px;
+  cursor: row-resize;
+  z-index: 2;
+}
+.ml-resize:hover { background: color-mix(in srgb, var(--accent, #2f6fdb) 45%, transparent); }
+.ml-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.ml-count { color: var(--ink-3); min-width: 2ch; }
+.ml-spacer { flex: 1; }
+.ml-bar input,
+.ml-bar select {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg, transparent);
+  color: inherit;
+  font: inherit;
+}
+.ml-filter { width: 160px; }
+.ml-cols-wrap { position: relative; }
+.ml-cols {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 10;
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px;
+  min-width: 150px;
+  background: var(--chrome);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+.ml-cols[hidden] { display: none; }
+.ml-cols label { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.ml-scroll { flex: 1; min-height: 0; overflow: auto; }
+.ml-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.ml-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  padding: 0;
+}
+.ml-table th button {
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--ink-2, inherit);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ml-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ml-table tbody tr { cursor: pointer; }
+.ml-table tbody tr:hover { background: color-mix(in srgb, var(--accent, #2f6fdb) 8%, transparent); }
+.ml-table tbody tr.selected,
+.ml-table tbody tr:focus { background: color-mix(in srgb, var(--accent, #2f6fdb) 18%, transparent); outline: none; }
+.ml-table td select {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.ml-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; border: 1px solid rgba(0,0,0,0.2); }
+.ml-empty td { color: var(--ink-3); padding: 14px 10px; white-space: normal; }
+.cm-count-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* Phones: the list slides up over the bottom of the pages instead of taking a grid row. */
+@media (max-width: 760px) {
+  body.markups-open.has-doc .workspace { grid-template-rows: none; }
+  body.markups-open.has-doc .sidebar { grid-row: auto; }
+  .markups-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: min(var(--dock-h, 260px), 55vh);
+    z-index: 15;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.25);
+  }
+  .ml-bar { flex-wrap: nowrap; overflow-x: auto; }
+  .ml-filter { width: 110px; flex: none; }
+  .ml-table { min-width: 720px; }
+}

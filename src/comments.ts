@@ -14,6 +14,7 @@ export interface CommentsHost {
   setAuthor(name: string): void;
   fileName(): string;
   toast(msg: string): void;
+  openList(): void;
 }
 
 const STATUSES = ["", "Accepted", "Rejected", "Cancelled", "Completed"];
@@ -38,7 +39,7 @@ export class CommentsPanel {
           <input type="search" id="cm-filter" placeholder="Filter comments" aria-label="Filter comments" />
           <select id="cm-type" aria-label="Type"><option value="">All types</option></select>
         </div>
-        <div class="cm-count" id="cm-count"></div>
+        <div class="cm-count-row"><span class="cm-count" id="cm-count"></span><button class="link" id="cm-table" title="Every markup as a sortable table under the pages (Alt+L)">Open markups list</button></div>
       </div>
       <div class="cm-list" id="cm-list"></div>
       <div class="cm-foot">
@@ -59,6 +60,7 @@ export class CommentsPanel {
       this.filterType = (e.target as HTMLSelectElement).value;
       this.render();
     });
+    root.querySelector("#cm-table")!.addEventListener("click", () => host.openList());
     root.querySelector("#cm-csv")!.addEventListener("click", () => this.exportCsv());
     root.querySelector("#cm-xfdf")!.addEventListener("click", () => void this.exportXfdf());
     root.querySelector("#cm-import")!.addEventListener("click", () => this.importXfdf());
@@ -121,7 +123,8 @@ export class CommentsPanel {
   private item(a: AnnotData, replies: AnnotData[]): HTMLElement {
     const el = document.createElement("div");
     el.className = "cm-item";
-    const status = [...replies].reverse().find((r) => r.state)?.state ?? "";
+    const latest = [...replies].reverse().find((r) => r.state)?.state ?? "";
+    const status = latest === "None" ? "" : latest;
     el.innerHTML = `
       <button class="cm-main" type="button">
         <span class="cm-dot"></span>
