@@ -689,7 +689,7 @@ export class Annotator {
       box.style.top = `${a.rect.y - pad}px`;
       box.style.width = `${a.rect.width + pad * 2}px`;
       box.style.height = `${a.rect.height + pad * 2}px`;
-      box.title = [a.author, a.contents].filter(Boolean).join(": ") || typeName(a.type);
+      box.title = [a.author, a.contents].filter(Boolean).join(": ") || markupName(a);
       if (this.isSelected(page, a.id)) {
         box.classList.add("selected");
         if (RECT_TYPES.has(a.type) && !this.extra.size && !a.locked) {
@@ -1242,7 +1242,13 @@ export class Annotator {
       return;
     }
     if (this.tool === "select") {
-      const box = target.closest<HTMLElement>(".annot-box");
+      // A quick second press can land while the first one's box is being redrawn: it belongs to that box.
+      const prev = this.lastPress;
+      const box =
+        target.closest<HTMLElement>(".annot-box") ??
+        (prev && e.timeStamp - prev.t < 500 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 6
+          ? this.pagesEl.querySelector<HTMLElement>(`.annot-box[data-id="${prev.id}"][data-page="${prev.page}"]`)
+          : null);
       if (!box) {
         // On page text: leave it to the browser's text selection. Elsewhere: drag a box to select markups.
         const onText = !!target.closest(".text-layer span");
@@ -2093,6 +2099,14 @@ export function typeName(type: string): string {
     Ink: "Drawing", Stamp: "Stamp", Caret: "Insert text", FileAttachment: "Attachment", Redact: "Redaction",
   };
   return names[type] ?? type;
+}
+
+/** A markup's name as people know it: a callout, an arrow or a cloud rather than its PDF type. */
+export function markupName(a: Pick<AnnotData, "type" | "callout" | "lineEnds" | "cloudy">): string {
+  if (a.type === "FreeText" && a.callout?.length) return "Callout";
+  if (a.type === "Line" && a.lineEnds?.some((e) => /Arrow/.test(e))) return "Arrow";
+  if ((a.type === "Polygon" || a.type === "Square") && a.cloudy) return "Cloud";
+  return typeName(a.type);
 }
 
 /** What it takes to draw a copy of a markup, moved by (dx, dy). */
