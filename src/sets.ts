@@ -107,9 +107,27 @@ async function readSheets(file: Blob): Promise<{ pages: number; sheets: SetSheet
   }
 }
 
+const OPEN_KEY = "scottpdf.setsOpen";
+function readOpen(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function saveOpen(open: Set<string>): void {
+  try {
+    localStorage.setItem(OPEN_KEY, JSON.stringify([...open]));
+  } catch {
+    /* private mode: it just isn't remembered */
+  }
+}
+
 export class SetsPanel {
   private sets: SheetSet[] = [];
-  private open = new Set<string>();
+  /** Sets shown expanded, remembered between visits. */
+  private open = new Set<string>(readOpen());
   private filter = "";
   private list: HTMLElement;
 
@@ -175,7 +193,13 @@ export class SetsPanel {
   async followFileLink(uri: string): Promise<boolean> {
     const m = /^file:(?:\/\/\/?)?(.*?)(?:#page=(\d+))?$/i.exec(uri);
     if (!m) return false;
-    const name = decodeURIComponent(m[1]).split(/[\\/]/).pop()!.toLowerCase();
+    let raw = m[1];
+    try {
+      raw = decodeURIComponent(raw);
+    } catch {
+      /* a stray % in someone else's link: use the name as written */
+    }
+    const name = raw.split(/[\\/]/).pop()!.toLowerCase();
     const page = m[2] ? Number(m[2]) - 1 : 0;
     for (const set of this.sets) {
       const file = set.files.find((f) => f.name.toLowerCase() === name);
@@ -271,6 +295,7 @@ export class SetsPanel {
     }
     this.sets.push(set);
     this.open.add(set.id);
+    saveOpen(this.open);
     this.render();
   }
 
@@ -398,6 +423,7 @@ export class SetsPanel {
       el.querySelector(".set-toggle")!.addEventListener("click", () => {
         if (this.open.has(set.id)) this.open.delete(set.id);
         else this.open.add(set.id);
+        saveOpen(this.open);
         this.render();
       });
       const actions = el.querySelector<HTMLElement>(".set-actions")!;

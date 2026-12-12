@@ -4,7 +4,7 @@
 
 import type { Engine } from "./engine/client";
 import type { AnnotData, EditOp } from "./engine/protocol";
-import { css, typeName } from "./annotate";
+import { css, markupName } from "./annotate";
 import { baseName, download } from "./util";
 
 export interface MarkupsListHost {
@@ -208,7 +208,7 @@ export class MarkupsList {
           a,
           page: a.page,
           pageLabel: this.host.pageLabel(a.page),
-          subject: m?.subject || (m ? measureName(m.kind) : typeName(a.type)),
+          subject: m?.subject || (m ? measureName(m.kind) : markupName(a)),
           comments: m ? "" : (a.contents ?? "").trim(),
           author: a.author ?? "",
           date: formatDate(a.modified),

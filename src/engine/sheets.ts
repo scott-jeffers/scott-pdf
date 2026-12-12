@@ -116,7 +116,9 @@ export function linkSheets(doc: mupdf.PDFDocument, sheets: { page: number; numbe
   // Sheets in other files of a set become links that open that file (a GoToR action, by
   // relative file name, so the links work in Acrobat and Bluebeam with the files side by side).
   const target = new Map<string, number | string>();
-  for (const s of external) if (s.number.trim()) target.set(norm(s.number), `file:${s.file}#page=${s.page + 1}`);
+  // MuPDF decodes %XX in the link and stops the name at #, so those two are escaped.
+  const fileUri = (name: string) => name.replace(/%/g, "%25").replace(/#/g, "%23");
+  for (const s of external) if (s.number.trim()) target.set(norm(s.number), `file:${fileUri(s.file)}#page=${s.page + 1}`);
   for (const s of sheets) if (s.number.trim()) target.set(norm(s.number), s.page);
   if (!target.size) return 0;
   let made = 0;

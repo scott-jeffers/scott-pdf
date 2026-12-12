@@ -3,7 +3,7 @@
 
 import * as mupdf from "mupdf";
 import { now } from "./clock";
-import type { EditOp, Metadata, PageScale, Permission, Viewport, Pt, SaveOptions, StampSpec } from "./protocol";
+import type { AnnotSpec, EditOp, Metadata, PageScale, Permission, Viewport, Pt, SaveOptions, StampSpec } from "./protocol";
 import { addLegend, readSpaces, refreshLegends, writeSpaces } from "./legend";
 import { customLabels as readLabels, linkSheets, writeLabels } from "./sheets";
 import { DEFAULT_SCALE, measureOf, scaleAt, type MeasureExtras, type MeasureKind } from "./measurefmt";
@@ -68,6 +68,14 @@ const ANNOT_NAMES: Record<string, string> = {
   PolyLine: "polyline", Highlight: "highlight", Underline: "underline", StrikeOut: "strikeout", Squiggly: "squiggly underline",
   Ink: "drawing", Stamp: "stamp",
 };
+
+/** What to call a new markup in Undo: callouts, arrows and clouds by their own names. */
+function specName(s: AnnotSpec): string {
+  if (s.type === "FreeText" && s.callout?.length) return "callout";
+  if (s.type === "Line" && s.lineEnds?.some((e) => /Arrow/.test(e))) return "arrow";
+  if (s.cloudy) return "cloud";
+  return ANNOT_NAMES[s.type] ?? "markup";
+}
 
 export function applyEdit(doc: mupdf.PDFDocument, op: EditOp): string {
   const label = applyOp(doc, op);
@@ -401,7 +409,7 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
       return "Sanitize document";
     case "annot-add": {
       lastCreatedId = addAnnot(doc, op.page, op.spec);
-      return op.spec.replyTo ? "Add reply" : `Add ${op.spec.kindLabel ?? ANNOT_NAMES[op.spec.type] ?? "markup"}`;
+      return op.spec.replyTo ? "Add reply" : `Add ${op.spec.kindLabel ?? specName(op.spec)}`;
     }
     case "annot-update": {
       updateAnnot(doc, op.page, op.id, op.spec, op.move);

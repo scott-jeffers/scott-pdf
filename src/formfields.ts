@@ -358,7 +358,7 @@ export class FormLayer {
       // Another PDF of a drawing set: opened from the set that holds it, never from the disk directly.
       const m = /([^/\\]+?)(?:#page=(\d+))?$/.exec(l.uri.replace(/^file:(\/\/\/?)?/i, ""));
       a.href = "#";
-      a.title = m ? `Go to ${decodeURIComponent(m[1])}${m[2] ? `, page ${m[2]}` : ""}` : l.uri;
+      a.title = m ? `Go to ${safeDecode(m[1])}${m[2] ? `, page ${m[2]}` : ""}` : l.uri;
       a.addEventListener("click", (e) => {
         e.preventDefault();
         this.host.openFileLink(l.uri);
@@ -607,4 +607,13 @@ function fromIsoDate(iso: string, format: string): string {
     .replace(/m/, String(Number(m)))
     .replace(/dd/i, d)
     .replace(/d/i, String(Number(d)));
+}
+
+/** decodeURIComponent that leaves a malformed name (a stray %) as it is. */
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }

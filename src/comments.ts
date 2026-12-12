@@ -3,7 +3,7 @@
 
 import type { Engine } from "./engine/client";
 import type { AnnotData, EditOp } from "./engine/protocol";
-import { css, typeName } from "./annotate";
+import { css, typeName, markupName } from "./annotate";
 import { download, baseName } from "./util";
 import { parseXfdf, toCsv, toXfdf } from "./xfdf";
 
@@ -139,7 +139,7 @@ export class CommentsPanel {
         <button class="link danger" data-act="delete">Delete</button>
       </div>`;
     (el.querySelector(".cm-dot") as HTMLElement).style.background = a.color ? css(a.color) : "var(--ink-3)";
-    el.querySelector("strong")!.textContent = typeName(a.type);
+    el.querySelector("strong")!.textContent = markupName(a);
     el.querySelector(".cm-by")!.textContent = [a.author, formatDate(a.modified)].filter(Boolean).join(" · ");
     const text = el.querySelector(".cm-text")!;
     text.textContent = a.contents;
