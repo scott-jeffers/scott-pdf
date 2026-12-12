@@ -223,6 +223,16 @@ await markPage.waitForTimeout(800);
 check((await markPage.getAttribute("#undo-btn", "title")).includes("distance"), "measures a distance with two clicks");
 }
 
+// The Markups list (Alt+L) is a table of every markup that sorts by column.
+await markPage.keyboard.press("Escape");
+await markPage.keyboard.press("Alt+l");
+await markPage.waitForSelector(".ml-table tbody tr td", { timeout: 5000 });
+const rowCount = await markPage.$$eval(".ml-table tbody tr", (r) => r.length);
+await markPage.click('.ml-table th[data-key="subject"] button');
+const subjects = await markPage.$$eval(".ml-table tbody td[data-key=subject]", (r) => r.map((x) => x.textContent));
+check(rowCount >= 5 && subjects.join() === [...subjects].sort((a, b) => a.localeCompare(b)).join(), "lists markups in a sortable table");
+await markPage.keyboard.press("Alt+l");
+
 // A PowerPoint file becomes one page per slide, with its text and chart drawn.
 const deckPage = await browser.newPage(pageOptions);
 deckPage.on("pageerror", (e) => errors.push(e.message));

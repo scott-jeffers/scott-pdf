@@ -17,6 +17,7 @@ import { prepareForPdf, sourceKind } from "./convert";
 import * as session from "./session";
 import { preparePrint, printRoute } from "./print";
 import { openForm, type FormValues } from "./dialog";
+import { MarkupsList } from "./markupslist";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, HatchPattern, OutlineInput, PageScale, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
 import { groupTools } from "./toolgroups";
@@ -184,6 +185,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   author: authorName,
   onChange: () => {
     comments.refresh();
+    markupsList.refresh();
     takeoff.refresh();
   },
   onToolChange: (tool, style) => {
@@ -192,6 +194,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     chest.toolChanged(tool);
   },
   onSelect: (a, count = a ? 1 : 0) => {
+    queueMicrotask(() => markupsList.showSelection(annotator.selectedItems));
     if (a)
       showStyle(
         {
@@ -860,7 +863,20 @@ async function setScale(page: number, res: { scale: import("./engine/protocol").
   toast(res.scale ? `Scale set: ${res.scale.label}` : "Scale removed.");
 }
 
+const markupsList: MarkupsList = new MarkupsList(engine, $("markups-dock"), {
+  edit: (op) => edit(op),
+  reveal: (page, id) => {
+    if (!document.body.classList.contains("marking")) setMarkup(true);
+    void annotator.reveal(page, id);
+  },
+  author: authorName,
+  fileName: () => state.name,
+  pageLabel: (page) => state.info?.labels?.[page] || String(page + 1),
+  toast: (m) => toast(m),
+});
+
 const comments: CommentsPanel = new CommentsPanel(engine, $("comments"), {
+  openList: () => markupsList.toggle(true),
   edit: (op) => edit(op),
   reveal: (page, id) => {
     if (!document.body.classList.contains("marking")) setMarkup(true);
@@ -1208,6 +1224,7 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
     annotator.reset();
     formLayer.reset();
     comments.clear();
+    markupsList.clear();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -1260,6 +1277,7 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
     annotator.reset();
     formLayer.reset();
     comments.clear();
+    markupsList.clear();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -1333,6 +1351,7 @@ function showWelcome(): void {
   setMarkup(false);
   annotator.reset();
   comments.clear();
+  markupsList.clear();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -1428,6 +1447,7 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): 
       if (organizer.isOpen) organizer.load(info, organizer.selection);
     }
     comments.refresh();
+    markupsList.refresh();
     takeoff.refresh();
     split.documentChanged(info);
   }
@@ -2013,6 +2033,9 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && key === "y" && !typing) {
     e.preventDefault();
     void redo();
+  } else if (e.altKey && !mod && e.code === "KeyL") {
+    e.preventDefault();
+    markupsList.toggle();
   } else if (mod && e.shiftKey && key === "o") {
     e.preventDefault();
     setOrganize(!organizer.isOpen);
@@ -2246,6 +2269,7 @@ async function openStored(id: string): Promise<void> {
     annotator.reset();
     formLayer.reset();
     comments.clear();
+    markupsList.clear();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -2871,6 +2895,7 @@ const SHORTCUTS: [string, string][] = [
   ["Double-click a markup", "Edit its text"],
   ["←/→, J/K, Home/End", "Previous / next page, first / last"],
   ["Ctrl+Shift+M", "Markup tools"],
+  ["Alt+L", "Markups list (a sortable table of every markup)"],
   ["Ctrl+Shift+O", "Organize pages"],
   ["Del", "Delete selected markup or pages"],
   ["Esc", "Back to Select, close panels"],
