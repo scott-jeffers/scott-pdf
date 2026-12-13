@@ -9,6 +9,7 @@ import { Snapper, snapMarker, type SnapKind } from "./snap";
 import type { Viewer } from "./viewer";
 import type { MeasureKind } from "./engine/measurefmt";
 import { calloutLine, leadTo, placeCallout, type Box } from "./callout";
+import { arrowHeadPoints, squareField, stampFit } from "./shapes";
 
 export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
@@ -1506,16 +1507,19 @@ export class Annotator {
         g.pending = false;
         g.quads = quads;
         if (this.gesture !== g) return;
-        if (quads.length) g.svg.innerHTML = quads.map((q) => quadRect(q, `fill="${color}" fill-opacity="0.35"`)).join("");
-        else if (this.tool === "highlight" || this.tool === "redact") g.svg.innerHTML = rectEl(sx, sy, ex, ey, `fill="${color}" fill-opacity="0.35"`);
-        else g.svg.innerHTML = "";
+        // Each line drawn as the finished markup draws it.
+        const area = [Math.min(sx, ex), Math.min(sy, ey), Math.max(sx, ex), Math.min(sy, ey), Math.min(sx, ex), Math.max(sy, ey), Math.max(sx, ex), Math.max(sy, ey)];
+        // As finish() decides: no text under the box (or a tall redaction box) marks the box itself.
+        const byArea = (!quads.length || (this.tool === "redact" && Math.abs(ey - sy) > 24)) && (this.tool === "highlight" || this.tool === "redact") && Math.abs(ex - sx) > 3 && Math.abs(ey - sy) > 3;
+        const shown = byArea ? [area] : quads;
+        g.svg.innerHTML = shown.map((q) => textMarkPreview(this.tool, q, color, st.opacity)).join("");
       });
       return;
     }
     switch (this.tool) {
       case "highlighter": {
         const pts = g.additive ? [g.start, [ex, ey] as Pt] : g.points;
-        g.svg.innerHTML = `<polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="butt" stroke-linejoin="round" stroke-opacity="${st.opacity}" style="mix-blend-mode:multiply"/>`;
+        g.svg.innerHTML = `<polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${st.opacity}" style="mix-blend-mode:multiply"/>`;
         break;
       }
       case "ink":
@@ -1527,24 +1531,25 @@ export class Annotator {
         g.svg.innerHTML = calloutGuide(line, color, 1) + `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" fill="none" stroke="${color}" stroke-dasharray="3 2"/>`;
         break;
       }
-      case "m-distance":
-      case "m-scale": {
-        const text = this.tool === "m-distance" ? this.host.measureLabel(g.page, "distance", [g.start, [ex, ey]]) : "";
-        g.svg.innerHTML =
-          `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}" stroke-dasharray="${this.tool === "m-scale" ? "4 2" : ""}"/>` +
-          (text ? `<text x="${ex + 6}" y="${ey - 6}" class="measure-readout" fill="${color}">${text}</text>` : "");
+      case "m-scale":
+        g.svg.innerHTML = `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}" stroke-dasharray="4 2"/>`;
         break;
-      }
+      case "m-distance":
+        // As the finished dimension: ticks at both ends and the length along the middle of the line.
+        g.svg.innerHTML = dimensionPreview([sx, sy], [ex, ey], this.host.measureLabel(g.page, "distance", [g.start, [ex, ey]]), color, w);
+        break;
       case "m-radius":
       case "m-diameter": {
         const r = Math.hypot(ex - sx, ey - sy);
         const kind = this.tool === "m-radius" ? "radius" : "diameter";
         const text = this.host.measureLabel(g.page, kind, [g.start, [ex, ey]]);
         const across = kind === "diameter" && r > 0 ? `<line x1="${2 * sx - ex}" y1="${2 * sy - ey}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}"/>` : `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}"/>`;
+        // The circle and its label as they'll be; the line to the pointer is only a guide.
         g.svg.innerHTML =
-          `<circle cx="${sx}" cy="${sy}" r="${r}" fill="none" stroke="${color}" stroke-width="${w}" stroke-dasharray="4 3"/>` + across +
-          `<circle cx="${sx}" cy="${sy}" r="2" fill="${color}"/>` +
-          `<text x="${ex + 6}" y="${ey - 6}" class="measure-readout" fill="${color}">${text}</text>`;
+          `<circle cx="${sx}" cy="${sy}" r="${r}" fill="none" stroke="${color}" stroke-width="${w}"/>` +
+          across.replace("/>", ` stroke-dasharray="3 3" stroke-opacity="0.6"/>`) +
+          `<circle cx="${sx}" cy="${sy}" r="1.5" fill="${color}"/>` +
+          measureLabelEl(text, [sx, sy - 12], color);
         break;
       }
       case "line":
@@ -1554,8 +1559,25 @@ export class Annotator {
       case "ellipse":
         g.svg.innerHTML = `<ellipse cx="${(sx + ex) / 2}" cy="${(sy + ey) / 2}" rx="${Math.abs(ex - sx) / 2}" ry="${Math.abs(ey - sy) / 2}" fill="${st.fill ? css(st.fill) : "none"}" stroke="${color}" stroke-width="${w}"/>`;
         break;
-      default:
+      default: {
+        if (this.tool === "stamp" && st.stamp !== "custom" && st.stamp !== "image") {
+          // A ready-made stamp keeps its shape inside the box, centred, as it will be drawn.
+          const f = stampFit({ x: Math.min(sx, ex), y: Math.min(sy, ey), width: Math.abs(ex - sx), height: Math.abs(ey - sy) });
+          g.svg.innerHTML = stampPreview(f, st.stamp, color);
+          break;
+        }
+        const fieldKind = FIELD_KINDS[this.tool];
+        if (fieldKind === "checkbox" || fieldKind === "radio") {
+          // Checkboxes and option buttons come out square.
+          const r = squareField({ x: Math.min(sx, ex), y: Math.min(sy, ey), width: Math.abs(ex - sx), height: Math.abs(ey - sy) });
+          g.svg.innerHTML =
+            fieldKind === "radio"
+              ? `<circle cx="${r.x + r.width / 2}" cy="${r.y + r.height / 2}" r="${r.width / 2}" fill="none" stroke="${color}" stroke-width="${w}" stroke-dasharray="4 3"/>`
+              : rectEl(r.x, r.y, r.x + r.width, r.y + r.height, `fill="none" stroke="${color}" stroke-width="${w}" stroke-dasharray="4 3"`);
+          break;
+        }
         g.svg.innerHTML = rectEl(sx, sy, ex, ey, `fill="${st.fill && this.tool === "rect" ? css(st.fill) : "none"}" stroke="${color}" stroke-width="${w}" stroke-dasharray="${this.tool === "rect" ? "" : "4 3"}"`);
+      }
     }
   }
 
@@ -1627,10 +1649,7 @@ export class Annotator {
       const def = small ? { width: 14, height: 14 } : fieldKind === "signature" ? { width: 180, height: 40 } : fieldKind === "button" ? { width: 90, height: 24 } : { width: 160, height: 22 };
       let r = moved && box.width > 6 ? box : { x: sx, y: sy - def.height / 2, ...def };
       // Checkboxes and option buttons are square, however the box was dragged.
-      if (small && moved) {
-        const side = Math.max(10, Math.min(box.width, box.height));
-        r = { x: box.x, y: box.y + (box.height - side) / 2, width: side, height: side };
-      }
+      if (small && moved) r = squareField(box);
       let options: string[] | undefined;
       if (fieldKind === "combo" || fieldKind === "list") {
         const list = fieldKind === "list";
@@ -1891,18 +1910,38 @@ export class Annotator {
     const pts = [...this.poly.pts, cursor];
     const closed = !OPEN_POLY.has(this.tool);
     const page = this.poly.page;
-    let reading = "";
-    if ((this.tool === "m-area" || this.tool === "m-volume") && pts.length > 2) reading = this.host.measureLabel(page, "area", pts);
-    else if (this.tool === "m-perimeter" && pts.length > 1) reading = this.host.measureLabel(page, "perimeter", pts);
-    else if (this.tool === "m-angle" && pts.length === 3) reading = this.host.measureLabel(page, "angle", pts);
-    else if (this.tool === "m-arc" && pts.length === 3) reading = this.host.measureLabel(page, "arc", arcPoints(pts[0], pts[1], pts[2]));
-    else if ((this.tool === "m-angle" || this.tool === "m-arc") && pts.length === 2) reading = this.tool === "m-arc" ? "Click a point on the arc" : "Click the corner";
-    else if (pts.length > 1 && this.tool.startsWith("m-") && this.tool !== "m-cutout") reading = this.host.measureLabel(page, "distance", pts.slice(-2));
+    const color = css(st.color);
     const shape = this.tool === "m-arc" && pts.length === 3 ? arcPoints(pts[0], pts[1], pts[2]) : pts;
+    const area = (this.tool === "m-area" || this.tool === "m-volume") && pts.length > 2;
+    // The label where the finished measurement puts it (see addMeasurement): an area's in its middle,
+    // an angle's above its corner, a length's above its middle point.
+    let label = "";
+    let at: Pt = cursor;
+    if (area) {
+      label = this.host.measureLabel(page, "area", pts, this.tool === "m-area");
+      at = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+    } else if (this.tool === "m-perimeter" && pts.length > 1) {
+      label = this.host.measureLabel(page, "perimeter", pts);
+      const mid = pts[Math.floor(pts.length / 2)];
+      at = [mid[0], mid[1] - 10];
+    } else if (this.tool === "m-angle" && pts.length === 3) {
+      label = this.host.measureLabel(page, "angle", pts);
+      at = [pts[1][0], pts[1][1] - 14];
+    } else if (this.tool === "m-arc" && pts.length === 3) {
+      label = this.host.measureLabel(page, "arc", shape);
+      const mid = shape[Math.floor(shape.length / 2)];
+      at = [mid[0], mid[1] - 10];
+    }
+    // Guidance next to the pointer while a three-point measurement is half done.
+    const hint = (this.tool === "m-angle" || this.tool === "m-arc") && pts.length === 2 ? (this.tool === "m-arc" ? "Click a point on the arc" : "Click the corner") : "";
+    const space = this.tool === "m-space";
+    const fill = area ? `fill="${css(st.color.map((c) => 0.75 + c * 0.25) as RGB)}" fill-opacity="0.55"` : space ? `fill="${color}" fill-opacity="0.07"` : `fill="none"`;
+    const dash = this.tool === "cloud" || this.tool === "m-cutout" ? "3 2" : space ? "5 3" : "";
     this.poly.svg.innerHTML =
-      (reading ? `<text x="${cursor[0] + 8}" y="${cursor[1] - 8}" class="measure-readout" fill="${css(st.color)}">${esc(reading)}</text>` : "") +
-      `<polyline points="${shape.map((p) => p.join(",")).join(" ")}${closed && pts.length > 2 ? " " + pts[0].join(",") : ""}" fill="none" stroke="${css(st.color)}" stroke-width="${Math.max(st.width, 0.75)}" stroke-dasharray="${this.tool === "cloud" || this.tool === "m-cutout" ? "3 2" : ""}"/>` +
-      this.poly.pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${css(st.color)}"/>`).join("");
+      `<polyline points="${shape.map((p) => p.join(",")).join(" ")}${closed && pts.length > 2 ? " " + pts[0].join(",") : ""}" ${closed && pts.length > 2 ? fill : `fill="none"`} stroke="${color}" stroke-width="${space ? 1.2 : Math.max(st.width, 0.75)}" stroke-dasharray="${dash}"/>` +
+      this.poly.pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${color}"/>`).join("") +
+      (label ? measureLabelEl(label, at, color) : "") +
+      (hint ? `<text x="${cursor[0] + 8}" y="${cursor[1] - 8}" class="measure-readout" fill="${color}">${esc(hint)}</text>` : "");
   }
 
   private finishPoly(commit: boolean): void {
@@ -2210,11 +2249,74 @@ function rectEl(x0: number, y0: number, x1: number, y1: number, attrs: string): 
   return `<rect x="${Math.min(x0, x1)}" y="${Math.min(y0, y1)}" width="${Math.abs(x1 - x0)}" height="${Math.abs(y1 - y0)}" ${attrs}/>`;
 }
 
-function quadRect(q: number[], attrs: string): string {
-  const xs = [q[0], q[2], q[4], q[6]];
-  const ys = [q[1], q[3], q[5], q[7]];
-  return rectEl(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), attrs);
+/**
+ * A text markup on one line (quad) as MuPDF draws it: a highlight with rounded ends bulging out
+ * by about a sixth of its height, underline and strike-out lines 1/16 of the height thick, a
+ * squiggle along the bottom, and a redaction's red outline.
+ */
+function textMarkPreview(tool: ToolId, q: number[], color: string, opacity: number): string {
+  const xs = [q[0], q[2], q[4], q[6]], ys = [q[1], q[3], q[5], q[7]];
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const h = y1 - y0;
+  const lw = h / 16;
+  switch (tool) {
+    case "redact":
+      return rectEl(x0, y0, x1, y1, `fill="none" stroke="${REDACT_MARK}" stroke-width="1"`);
+    case "underline":
+      return `<line x1="${x0}" y1="${y1 - h / 7}" x2="${x1}" y2="${y1 - h / 7}" stroke="${color}" stroke-width="${lw}" stroke-opacity="${opacity}"/>`;
+    case "strikeout":
+      return `<line x1="${x0}" y1="${y1 - (3 * h) / 7}" x2="${x1}" y2="${y1 - (3 * h) / 7}" stroke="${color}" stroke-width="${lw}" stroke-opacity="${opacity}"/>`;
+    case "squiggly": {
+      const step = h / 7;
+      const pts: string[] = [];
+      for (let x = x0, i = 0; x <= x1 + 0.01; x += step, i++) pts.push(`${x},${i % 2 ? y1 - step : y1}`);
+      return `<polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="${lw}" stroke-opacity="${opacity}"/>`;
+    }
+    default: {
+      const k = h * 0.2357;
+      // The finished highlight is multiplied onto the page; the preview layer can't blend with
+      // the page, so it's see-through instead to keep the text readable.
+      return `<path d="M${x0},${y0} C${x0 - k},${y0 + k} ${x0 - k},${y1 - k} ${x0},${y1} L${x1},${y1} C${x1 + k},${y1 - k} ${x1 + k},${y0 + k} ${x1},${y0} Z" fill="${color}" fill-opacity="${Math.min(opacity, 0.45)}"/>`;
+    }
+  }
 }
+
+/** The red outline a redaction is marked with until it's applied (MuPDF draws it this colour). */
+const REDACT_MARK = "#ff0000";
+
+/** A measurement's label as the finished one is drawn: 10 pt, centred on `at`. */
+function measureLabelEl(text: string, at: Pt, color: string): string {
+  return `<text x="${at[0]}" y="${at[1] - 1}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="${color}" stroke="none">${esc(text)}</text>`;
+}
+
+/** A distance as the finished dimension line: ticks across both ends, the length along its middle. */
+function dimensionPreview(a: Pt, b: Pt, text: string, color: string, w: number): string {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len < 0.5) return "";
+  const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
+  const t = 4;
+  const tick = (p: Pt) => `<line x1="${p[0] - nx * t}" y1="${p[1] - ny * t}" x2="${p[0] + nx * t}" y2="${p[1] + ny * t}" stroke="${color}" stroke-width="${w}"/>`;
+  let deg = (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
+  if (deg > 90) deg -= 180;
+  else if (deg < -90) deg += 180;
+  const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+  return (
+    `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="${w}"/>` + tick(a) + tick(b) +
+    `<text x="${mx}" y="${my}" dy="0.35em" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#000" stroke="#fff" stroke-width="3" paint-order="stroke" transform="rotate(${deg} ${mx} ${my})">${esc(text)}</text>`
+  );
+}
+
+
+/** A ready-made stamp's outline and words, for placing it. */
+function stampPreview(r: Box, icon: string, color: string): string {
+  const words = icon.replace(/([a-z])([A-Z])/g, "$1 $2").toUpperCase();
+  const pad = r.height * 0.12;
+  return (
+    `<rect x="${r.x + pad / 2}" y="${r.y + pad / 2}" width="${Math.max(r.width - pad, 0)}" height="${Math.max(r.height - pad, 0)}" rx="${pad}" fill="none" stroke="${color}" stroke-width="${Math.max(r.height * 0.06, 0.75)}"/>` +
+    `<text x="${r.x + r.width / 2}" y="${r.y + r.height / 2}" dy="0.36em" text-anchor="middle" font-family="'Times New Roman', Times, serif" font-weight="bold" font-size="${r.height * 0.6}" textLength="${r.width * 0.84}" lengthAdjust="spacingAndGlyphs" fill="${color}" stroke="none">${esc(words)}</text>`
+  );
+}
+
 
 /** A callout's leader while it's being placed: the line and the open arrow at its tip. */
 function calloutGuide(line: Pt[], color: string, width: number): string {
@@ -2224,11 +2326,8 @@ function calloutGuide(line: Pt[], color: string, width: number): string {
 }
 
 function arrowHead(sx: number, sy: number, ex: number, ey: number, color: string, w: number): string {
-  const a = Math.atan2(ey - sy, ex - sx);
-  const len = Math.max(8, w * 4);
-  const p1 = [ex - len * Math.cos(a - 0.45), ey - len * Math.sin(a - 0.45)];
-  const p2 = [ex - len * Math.cos(a + 0.45), ey - len * Math.sin(a + 0.45)];
-  return `<polyline points="${p1.join(",")} ${ex},${ey} ${p2.join(",")}" fill="none" stroke="${color}" stroke-width="${w}"/>`;
+  const [p1, tip, p2] = arrowHeadPoints([sx, sy], [ex, ey], w);
+  return `<polyline points="${p1.join(",")} ${tip.join(",")} ${p2.join(",")}" fill="none" stroke="${color}" stroke-width="${w}"/>`;
 }
 
 /** Outline of a stroke whose width follows pen pressure (half width = base * (0.3 + pressure)). */
