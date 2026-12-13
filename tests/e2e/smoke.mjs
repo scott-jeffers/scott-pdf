@@ -327,6 +327,70 @@ await printPage.waitForFunction(() => window.__printed, null, { timeout: 60000 }
 const printed = await printPage.evaluate(() => window.__printed);
 check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `prints pages in their own orientation (${printed})`);
 
+// Placing a callout: the preview shows exactly where it will land (box, leader side and bend),
+// the box typed into is in that spot, and the finished callout matches it, kept on the page.
+// Both ways of placing one: drag from the tip, or click the tip and then click where the box goes.
+{
+  const cp = await browser.newPage(pageOptions);
+  cp.on("pageerror", (e) => errors.push(e.message));
+  await cp.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+  await cp.goto(base);
+  await cp.setInputFiles("#file-input", fixture("plan.pdf"));
+  await cp.waitForSelector(".page.rendered", { timeout: 30000 });
+  await cp.click("#markup-btn");
+  const fam = '.tool-family[data-family="comment"] .family-main';
+  const pageBox = () => cp.locator(".page").first().boundingBox();
+  // Points relative to the page, so a toolbar or panel that appears doesn't move them.
+  const rel = async (pts) => { const b = await pageBox(); return pts.map(([x, y]) => [x - b.x, y - b.y]); };
+  const svgPts = (sel) => cp.$eval(sel, (pl) => {
+    const m = pl.getScreenCTM();
+    return pl.getAttribute("points").trim().split(/\s+/).map((s) => { const [x, y] = s.split(",").map(Number); return [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]; });
+  });
+  const corners = (sel) => cp.$eval(sel, (r) => { const b = r.getBoundingClientRect(); return [[b.left, b.top], [b.right, b.bottom]]; });
+  const centre = (sel) => cp.$eval(sel, (h) => { const r = h.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+  const near = (a, b, tol = 2) => a.length === b.length && a.every((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1]) <= tol);
+  const modes = device ? ["drag"] : ["drag", "click"];
+  for (const mode of modes) {
+    await cp.click(fam);
+    await cp.click(fam);
+    await cp.click('.tool-menu:not([hidden]) [data-tool="callout"]');
+    const b = await pageBox();
+    const tipAt = [b.x + b.width * 0.4, b.y + b.height * (mode === "drag" ? 0.3 : 0.6)];
+    // Close to the page's left edge, so a box reaching left would hang off the page.
+    const boxAt = [b.x + b.width * 0.03, b.y + b.height * (mode === "drag" ? 0.2 : 0.5)];
+    await cp.keyboard.down("Alt"); // no snapping to the plan's lines
+    await cp.mouse.move(...tipAt);
+    await cp.mouse.down();
+    if (mode === "click") await cp.mouse.up();
+    await cp.mouse.move(...boxAt, { steps: 8 });
+    const previewBox = await rel(await corners(".draw-preview rect"));
+    const previewLine = await rel(await svgPts(".draw-preview polyline"));
+    if (mode === "click") await cp.mouse.down();
+    await cp.mouse.up();
+    await cp.keyboard.up("Alt");
+    await cp.waitForSelector(".inline-text");
+    const typingBox = await rel(await corners(".inline-text"));
+    const typingLine = await rel(await svgPts(".callout-guide polyline"));
+    check(near(typingBox, previewBox, 1.5) && near(typingLine, previewLine, 1), `types a callout (${mode}) where its preview showed the box and leader`);
+    await cp.keyboard.type("Lands here");
+    await cp.keyboard.press("Escape");
+    await cp.waitForSelector(".annot-box.selected .callout-handle", { timeout: 10000 });
+    await cp.waitForTimeout(500);
+    const finalBox = await rel([await centre(".annot-box.selected .annot-handle.nw"), await centre(".annot-box.selected .annot-handle.se")]);
+    const finalLine = await rel(await Promise.all([0, 1, 2].map((v) => centre(`.annot-box.selected .callout-handle[data-v="${v}"]`))));
+    const [[tx, ty]] = await rel([tipAt]);
+    if (process.env.DEBUG_CALLOUT) console.log(JSON.stringify({ previewBox, finalBox, previewLine, finalLine, tx, ty }));
+    // Handles sit a pixel or two off their points, the same for each, so the leader is compared from its tip.
+    const fromTip = (l) => l.map(([x, y]) => [x - l[0][0], y - l[0][1]]);
+    check(near(finalBox, previewBox, 2) && near(fromTip(finalLine), fromTip(previewLine), 1) && Math.hypot(previewLine[0][0] - tx, previewLine[0][1] - ty) < 1,
+      `the finished callout (${mode}) lands exactly where the preview showed`);
+    check(previewBox[0][0] >= -0.5 && finalBox[0][0] >= -1 && previewLine[2][0] < previewLine[1][0] && previewLine[1][0] < tx,
+      `keeps a callout's box (${mode}) on the page, leader on the side facing the tip`);
+    await cp.keyboard.press("Escape");
+  }
+  await cp.close();
+}
+
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join("; ") : ""}`);
 await browser.close();
 process.exit(failures.length ? 1 : 0);

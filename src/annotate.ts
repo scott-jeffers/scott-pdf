@@ -8,6 +8,7 @@ import { openForm, showField } from "./dialog";
 import { Snapper, snapMarker, type SnapKind } from "./snap";
 import type { Viewer } from "./viewer";
 import type { MeasureKind } from "./engine/measurefmt";
+import { calloutLine, leadTo, placeCallout, type Box } from "./callout";
 
 export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
@@ -120,7 +121,7 @@ export interface AnnotatorHost {
 }
 
 /** Tools that snap to the page's line work. */
-const TWO_POINT = new Set<ToolId>(["line", "arrow", "m-scale", "m-distance", "m-radius", "m-diameter"]);
+const TWO_POINT = new Set<ToolId>(["callout", "line", "arrow", "m-scale", "m-distance", "m-radius", "m-diameter"]);
 const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-viewport", "m-space"]);
 
 /** Tools drawn by clicking points one at a time. */
@@ -206,31 +207,6 @@ const DEFAULTS: Record<ToolId, Style> = (() => {
 })();
 
 const SVG = "http://www.w3.org/2000/svg";
-
-type Box = { x: number; y: number; width: number; height: number };
-
-/**
- * A callout's leader line, the way Bluebeam draws it: from the tip to the middle of the box's
- * side that faces the tip, with a short step straight out from that side as the bend. While
- * the line stays on the same side, a bend someone moved keeps its place relative to the end.
- * A tip inside the box leaves the line as it was.
- */
-function leadTo(r: Box, tip: Pt, prev: Pt[]): Pt[] {
-  const x1 = r.x + r.width, y1 = r.y + r.height;
-  const side = tip[0] < r.x ? "l" : tip[0] > x1 ? "r" : tip[1] < r.y ? "t" : tip[1] > y1 ? "b" : null;
-  if (!side) return [tip, ...prev.slice(1)];
-  const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-  const edge: Pt = side === "l" ? [r.x, cy] : side === "r" ? [x1, cy] : side === "t" ? [cx, r.y] : [cx, y1];
-  const out: Pt = side === "l" ? [-1, 0] : side === "r" ? [1, 0] : side === "t" ? [0, -1] : [0, 1];
-  const [ex, ey] = prev[prev.length - 1];
-  const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
-  const prevSide = near(ex, r.x) ? "l" : near(ex, x1) ? "r" : near(ey, r.y) ? "t" : near(ey, y1) ? "b" : null;
-  const knee: Pt =
-    prev.length === 3 && prevSide === side
-      ? [edge[0] + prev[1][0] - ex, edge[1] + prev[1][1] - ey]
-      : [edge[0] + out[0] * 16, edge[1] + out[1] * 16];
-  return [tip, knee, edge];
-}
 
 /**
  * The point on a box's outline nearest `p`, snapping to a corner or the middle of a side
@@ -334,6 +310,13 @@ export class Annotator {
     Object.assign(this.styles[tool], style);
     saveStyles(this.styles);
     this.setTool(tool);
+  }
+
+  /** A new callout's box: one line of text at the callout style's size, the box it's typed into. */
+  private calloutSize(): { width: number; height: number } {
+    // The typing box has no padding above or below its lines, so it is as tall as the finished
+    // callout, which fits its height to its lines (1.2 x the font size each).
+    return { width: 160, height: this.styles.callout.fontSize * 1.2 + 2 };
   }
 
   get style(): Style {
@@ -936,7 +919,7 @@ export class Annotator {
    * units) that grows down as lines are added. Resolves with the text when you click
    * away or press Esc or Ctrl+Enter (null when nothing was typed).
    */
-  typeOnPage(page: number, rect: { x: number; y: number; width: number; height: number }, opts: { text?: string; fontSize: number; font?: string; color?: RGB | null; background?: RGB | null }): Promise<string | null> {
+  typeOnPage(page: number, rect: { x: number; y: number; width: number; height: number }, opts: { text?: string; fontSize: number; font?: string; color?: RGB | null; background?: RGB | null; onResize?: (height: number) => void; tight?: boolean }): Promise<string | null> {
     this.typing?.finish();
     const layer = this.viewer.pageLayer(page);
     if (!layer) return Promise.resolve(null);
@@ -950,14 +933,21 @@ export class Annotator {
       left: `${rect.x}px`,
       top: `${rect.y}px`,
       width: `${Math.max(rect.width, 24)}px`,
-      minHeight: `${Math.max(rect.height, opts.fontSize * 1.4)}px`,
+      minHeight: `${opts.tight ? rect.height : Math.max(rect.height, opts.fontSize * 1.4)}px`,
       font: `${opts.fontSize}px/1.2 ${family}`,
       color: opts.color ? css(opts.color) : "#000",
       background: opts.background ? css(opts.background) : "#fff",
     });
+    if (opts.tight) ta.style.padding = "0";
     const fit = () => {
       ta.style.height = "0";
-      ta.style.height = `${ta.scrollHeight}px`;
+      if (opts.tight) {
+        // Whole lines and the border, the height the finished markup will have.
+        const line = opts.fontSize * 1.2;
+        const height = Math.max(1, Math.round(ta.scrollHeight / line)) * line + 2;
+        ta.style.height = `${height}px`;
+        opts.onResize?.(height);
+      } else ta.style.height = `${ta.scrollHeight}px`;
     };
     layer.append(ta);
     fit();
@@ -1531,9 +1521,12 @@ export class Annotator {
       case "ink":
         g.svg.innerHTML = `<polyline points="${g.points.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${st.opacity}"/>`;
         break;
-      case "callout":
-        g.svg.innerHTML = `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="1"/><rect x="${ex}" y="${ey - 12}" width="120" height="24" fill="none" stroke="${color}" stroke-dasharray="3 2"/>`;
+      case "callout": {
+        // Exactly where the callout will go: its box, and the leader to the side facing the tip.
+        const { rect, line } = placeCallout(g.start, [ex, ey], this.calloutSize(), this.viewer.document!.pages[g.page]);
+        g.svg.innerHTML = calloutGuide(line, color, 1) + `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" fill="none" stroke="${color}" stroke-dasharray="3 2"/>`;
         break;
+      }
       case "m-distance":
       case "m-scale": {
         const text = this.tool === "m-distance" ? this.host.measureLabel(g.page, "distance", [g.start, [ex, ey]]) : "";
@@ -1701,31 +1694,35 @@ export class Annotator {
     switch (this.tool) {
       case "callout": {
         if (!moved) break;
-        const leftSide = ex < sx;
-        // Type where the box will go, with the arrow drawn to it meanwhile.
-        const typeW = 160;
-        const typeH = st.fontSize * 1.3 + 8;
-        const tr = { x: leftSide ? ex - typeW : ex, y: ey - typeH / 2, width: typeW, height: typeH };
+        // The box goes where the preview showed it; type into it with the leader drawn to it meanwhile.
+        const pageSize = this.viewer.document!.pages[g.page];
+        let { rect, line } = placeCallout(g.start, [ex, ey], this.calloutSize(), pageSize);
         const layer = this.viewer.pageLayer(g.page);
         const guide = document.createElementNS(SVG, "svg");
-        guide.classList.add("draw-preview");
-        const ps = this.viewer.document!.pages[g.page];
-        guide.setAttribute("viewBox", `0 0 ${ps.width} ${ps.height}`);
-        guide.style.width = `${ps.width}px`;
-        guide.style.height = `${ps.height}px`;
-        guide.innerHTML = `<polyline points="${sx},${sy} ${ex + (leftSide ? 16 : -16)},${ey} ${ex},${ey}" fill="none" stroke="${css(st.color)}" stroke-width="${Math.max(st.width, 0.75)}"/>`;
+        guide.classList.add("draw-preview", "callout-guide");
+        guide.setAttribute("viewBox", `0 0 ${pageSize.width} ${pageSize.height}`);
+        guide.style.width = `${pageSize.width}px`;
+        guide.style.height = `${pageSize.height}px`;
+        const draw = () => (guide.innerHTML = calloutGuide(line, css(st.color), 1));
+        draw();
         g.svg.innerHTML = "";
         layer?.append(guide);
-        const typed = await this.typeOnPage(g.page, tr, { fontSize: st.fontSize, font: boxFont(st.family), color: st.color, background: st.fill });
+        const typed = await this.typeOnPage(g.page, rect, {
+          fontSize: st.fontSize,
+          font: boxFont(st.family),
+          color: st.color,
+          background: st.fill,
+          tight: true,
+          // The box grows down as lines are added; the leader stays on the middle of its side.
+          onResize: (height) => {
+            rect = { ...rect, height };
+            line = calloutLine(rect, g.start);
+            draw();
+          },
+        });
         guide.remove();
         if (!typed) break;
-        const lines = typed.split("\n");
-        const w = Math.max(80, Math.min(260, Math.max(...lines.map((l) => l.length)) * st.fontSize * 0.55 + 12));
-        const h = lines.length * st.fontSize * 1.3 + 8;
-        const r = { x: leftSide ? ex - w : ex, y: ey - h / 2, width: w, height: h };
-        const edge: Pt = [leftSide ? r.x + w : r.x, ey];
-        const knee: Pt = [edge[0] + (leftSide ? 16 : -16), ey];
-        await this.create(g.page, { type: "FreeText", rect: r, contents: typed, fontSize: st.fontSize, font: boxFont(st.family), textColor: st.color, callout: [g.start, knee, edge] });
+        await this.create(g.page, { type: "FreeText", rect, contents: typed, fontSize: st.fontSize, font: boxFont(st.family), textColor: st.color, callout: line });
         break;
       }
       case "snapshot":
@@ -2217,6 +2214,13 @@ function quadRect(q: number[], attrs: string): string {
   const xs = [q[0], q[2], q[4], q[6]];
   const ys = [q[1], q[3], q[5], q[7]];
   return rectEl(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), attrs);
+}
+
+/** A callout's leader while it's being placed: the line and the open arrow at its tip. */
+function calloutGuide(line: Pt[], color: string, width: number): string {
+  const w = Math.max(width, 0.75);
+  const [tip, next] = [line[0], line[1] ?? line[0]];
+  return `<polyline points="${line.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${color}" stroke-width="${w}"/>` + arrowHead(next[0], next[1], tip[0], tip[1], color, w);
 }
 
 function arrowHead(sx: number, sy: number, ex: number, ey: number, color: string, w: number): string {
