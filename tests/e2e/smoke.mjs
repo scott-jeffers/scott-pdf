@@ -351,9 +351,11 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
   const near = (a, b, tol = 2) => a.length === b.length && a.every((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1]) <= tol);
   const modes = device ? ["drag"] : ["drag", "click"];
   for (const mode of modes) {
+    const before = await pageBox();
     await cp.click(fam);
     await cp.click(fam);
     await cp.click('.tool-menu:not([hidden]) [data-tool="callout"]');
+    await cp.waitForTimeout(300);
     const b = await pageBox();
     const tipAt = [b.x + b.width * 0.4, b.y + b.height * (mode === "drag" ? 0.3 : 0.6)];
     // Close to the page's left edge, so a box reaching left would hang off the page.
@@ -373,6 +375,11 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
     const typingLine = await rel(await svgPts(".callout-guide polyline"));
     check(near(typingBox, previewBox, 1.5) && near(typingLine, previewLine, 1), `types a callout (${mode}) where its preview showed the box and leader`);
     await cp.keyboard.type("Lands here");
+    // The box widens (or wraps) to fit the text, keeping the side its leader meets; that's where it lands.
+    const grownBox = await rel(await corners(".inline-text"));
+    const grownLine = await rel(await svgPts(".callout-guide polyline"));
+    check(Math.abs(grownBox[1][0] - previewBox[1][0]) < 1.5 && Math.abs(grownBox[0][1] - previewBox[0][1]) < 1.5 && grownBox[0][0] >= -1.5,
+      `a callout's box (${mode}) grows from where the preview showed it, on the page`);
     await cp.keyboard.press("Escape");
     await cp.waitForSelector(".annot-box.selected .callout-handle", { timeout: 10000 });
     await cp.waitForTimeout(500);
@@ -380,15 +387,19 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
     const finalLine = await rel(await Promise.all([0, 1, 2].map((v) => centre(`.annot-box.selected .callout-handle[data-v="${v}"]`))));
     const [[tx, ty]] = await rel([tipAt]);
     const r1 = (v) => JSON.stringify(v, (k, x) => (typeof x === "number" ? Math.round(x * 10) / 10 : x));
-    const seen = () => r1({ previewBox, finalBox, previewLine, finalLine, tip: [tx, ty] });
+    const seen = () => r1({ previewBox, grownBox, finalBox, previewLine, grownLine, finalLine, tip: [tx, ty] });
     // Handles sit a pixel or two off their points, the same for each, so the leader is compared from its tip.
     // Browsers measure a stroked box and a handle a little differently: allow a few pixels (the bug was ~150).
     const fromTip = (l) => l.map(([x, y]) => [x - l[0][0], y - l[0][1]]);
-    check(near(finalBox, previewBox, 3) && near(fromTip(finalLine), fromTip(previewLine), 1.5) && Math.hypot(previewLine[0][0] - tx, previewLine[0][1] - ty) < 3,
-      `the finished callout (${mode}) lands exactly where the preview showed ${seen()}`);
+    check(near(finalBox, grownBox, 3) && near(fromTip(finalLine), fromTip(grownLine), 1.5) && Math.hypot(previewLine[0][0] - tx, previewLine[0][1] - ty) < 3,
+      `the finished callout (${mode}) lands exactly where the box being typed in was ${seen()}`);
     // Its left edge on the page's (within a stroke or handle's width), the leader on its right side.
     check(previewBox[0][0] >= -1.5 && finalBox[0][0] >= -2.5 && previewLine[2][0] < previewLine[1][0] && previewLine[1][0] < tx,
       `keeps a callout's box (${mode}) on the page, leader on the side facing the tip ${seen()}`);
+    // Nothing moves the page while a callout is made: not picking the tool, not finishing it.
+    const after = await pageBox();
+    check(near([[b.x, b.y], [b.width, b.height]], [[before.x, before.y], [before.width, before.height]], 0.5) && near([[after.x, after.y], [after.width, after.height]], [[before.x, before.y], [before.width, before.height]], 0.5),
+      `the page stays put while a callout (${mode}) is made ${r1({ before, b, after })}`);
     await cp.keyboard.press("Escape");
   }
   await cp.close();

@@ -32,10 +32,10 @@ export function leadTo(r: Box, tip: Pt, prev: Pt[]): Pt[] {
  * page. The preview while placing it, the box typed into and the finished callout all come
  * from this, so they line up exactly.
  */
-export function placeCallout(tip: Pt, at: Pt, size: { width: number; height: number }, page: { width: number; height: number }): { rect: Box; line: Pt[] } {
+export function placeCallout(tip: Pt, at: Pt, size: { width: number; height: number }, page: { width: number; height: number }, upDown = calloutUpDown(tip, at)): { rect: Box; line: Pt[] } {
   const { width: w, height: h } = size;
   const dx = at[0] - tip[0], dy = at[1] - tip[1];
-  const across = Math.abs(dx) >= Math.abs(dy) * 0.6;
+  const across = !upDown;
   // Up and down: the box stays over or under the tip so the leader meets its top or bottom.
   let x = across ? (dx < 0 ? at[0] - w : at[0]) : Math.min(Math.max(at[0] - w / 2, tip[0] - w + 1), tip[0] - 1);
   let y = across ? at[1] - h / 2 : dy < 0 ? at[1] - h : at[1];
@@ -43,6 +43,11 @@ export function placeCallout(tip: Pt, at: Pt, size: { width: number; height: num
   y = Math.min(Math.max(y, 0), Math.max(page.height - h, 0));
   const rect = { x, y, width: w, height: h };
   return { rect, line: calloutLine(rect, tip) };
+}
+
+/** Whether a callout's box goes above or below its tip (the line mostly up and down) rather than beside it. */
+export function calloutUpDown(tip: Pt, at: Pt): boolean {
+  return Math.abs(at[0] - tip[0]) < Math.abs(at[1] - tip[1]) * 0.6;
 }
 
 /** A new callout's leader line from `tip` to its box; a tip under the box goes to the nearest side. */
@@ -58,4 +63,15 @@ export function calloutLine(r: Box, tip: Pt): Pt[] {
   ];
   sides.sort((a, b) => a[0] - b[0]);
   return [tip, sides[0][1]];
+}
+
+/**
+ * A new callout's width for its longest line of text (`text` wide): snug around the text with a
+ * little room so it fits on one line in the PDF too, from a small starting box up to a limit
+ * (and the `room` it has to widen into), after which the text wraps.
+ */
+export function calloutWidth(text: number, fontSize: number, room: number): number {
+  const min = fontSize * 5;
+  const max = Math.max(min, Math.min(fontSize * 20, room));
+  return Math.min(Math.max(min, Math.ceil(text) + 8), max);
 }

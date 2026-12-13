@@ -1060,9 +1060,8 @@ $("style-family").addEventListener("change", (e) => {
   void annotator.setStyle({ family: v as FontChoice, match: null }).then(refreshStyle);
 });
 
-/** Show the style controls that matter for a tool or a selected markup type. */
-function showStyle(style: Style, kind: string): void {
-  const k = kind.toLowerCase();
+/** Show only the style controls that matter for a tool or markup type (lower case). */
+function showStyleFields(k: string): void {
   const shapes = ["rect", "ellipse", "polygon", "cloud", "square", "circle"];
   const stroked = [...shapes, "line", "arrow", "polyline", "ink", "highlighter"];
   const visible: Record<string, boolean> = {
@@ -1077,6 +1076,39 @@ function showStyle(style: Style, kind: string): void {
   };
   for (const el of document.querySelectorAll<HTMLElement>(".style-field")) el.hidden = !visible[el.dataset.for!];
   document.querySelector<HTMLElement>(".swatches")!.hidden = k === "select" || k === "snapshot";
+}
+
+/**
+ * The Markup bar wraps onto a second row when a tool shows more style controls. Keep it as tall
+ * as the tallest set of controls makes it, so the pages don't move (or re-fit their zoom) as tools
+ * and selections change, e.g. when a callout tool is picked or a finished callout gets selected.
+ */
+let markupBarFor = "";
+function steadyMarkupBar(): void {
+  const bar = $("markup-bar");
+  if (bar.hidden) return;
+  // Measured once per window width, all in one go (nothing is drawn in between).
+  const key = String(window.innerWidth);
+  if (markupBarFor === key) return;
+  const parts = [...bar.querySelectorAll<HTMLElement>(".style-field, .swatches")];
+  const was = parts.map((p) => p.hidden);
+  bar.style.minHeight = "";
+  let h = 0;
+  for (const k of ["line", "rect", "callout", "stamp", "ink", "add-text"]) {
+    showStyleFields(k);
+    h = Math.max(h, bar.offsetHeight);
+  }
+  parts.forEach((p, i) => (p.hidden = was[i]));
+  bar.style.minHeight = `${h}px`;
+  markupBarFor = key;
+}
+window.addEventListener("resize", () => steadyMarkupBar());
+
+/** Show the style controls that matter for a tool or a selected markup type. */
+function showStyle(style: Style, kind: string): void {
+  const k = kind.toLowerCase();
+  showStyleFields(k);
+  steadyMarkupBar();
   const hex = toHex(style.color);
   for (const s of document.querySelectorAll<HTMLElement>(".swatch")) s.classList.toggle("on", s.dataset.color === hex);
   $<HTMLInputElement>("style-color").value = hex;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placeCallout } from "../../src/callout";
+import { calloutWidth, placeCallout } from "../../src/callout";
 
 const page = { width: 612, height: 792 };
 const size = { width: 160, height: 16.4 };
@@ -47,5 +47,14 @@ describe("placing a callout", () => {
     expect(line[0]).toEqual([600, 10]);
     expect(line[1][0]).toBe(rect.x + 80);
     expect(line[1][1]).toBeCloseTo(rect.y);
+  });
+
+  it("starts small and widens with the text up to a limit, then wraps", () => {
+    expect(calloutWidth(0, 12, 600)).toBe(60);
+    expect(calloutWidth(100, 12, 600)).toBe(108);
+    expect(calloutWidth(1000, 12, 600)).toBe(240);
+    // No room to widen into: stays at its starting size and wraps.
+    expect(calloutWidth(100, 12, 40)).toBe(60);
+    expect(calloutWidth(100, 12, 80)).toBe(80);
   });
 });
