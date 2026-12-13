@@ -36,6 +36,8 @@ export interface LabelFormat {
   decimals: number;
   /** How areas are written: "sq" (sq ft), "abbr" (SF) or "sup" (ft²). */
   areaUnit: "sq" | "abbr" | "sup";
+  /** The units to write it in ("" or missing: the scale's own), e.g. m on a drawing scaled in feet. */
+  unit?: string;
   /** Text size of the label on the page, in points. */
   size: number;
   /** Shrink an area's label so it fits inside the shape. */
@@ -57,6 +59,23 @@ export function readFormat(json: string | null | undefined): LabelFormat | null 
 
 const fixed = (v: number, d: number) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 
+/**
+ * A number to `d` decimal places, but never so few that a small value loses its meaning:
+ * under 10 it keeps two significant digits (1.49 with no decimals is 1.5, not 1).
+ */
+export function readable(v: number, d: number): string {
+  const a = Math.abs(v);
+  const need = a > 0 && a < 10 ? Math.min(3, 1 - Math.floor(Math.log10(a))) : 0;
+  return fixed(v, Math.max(d, need));
+}
+
+/** The scale as the format writes it: in the format's units, if it names some. */
+export function shownScale(scale: PageScale, fmt?: LabelFormat | null): PageScale {
+  const to = fmt?.unit;
+  if (!to || to === scale.unit || !(to in UNIT_FEET) || !(scale.unit in UNIT_FEET)) return scale;
+  return { ...scale, unit: to, unitsPerPoint: (scale.unitsPerPoint * UNIT_FEET[scale.unit]) / UNIT_FEET[to] };
+}
+
 /** Inches to the nearest 1/den, written as 8 1/2". */
 function feetInches(feetValue: number, den: number, withFeet: boolean): string {
   let total = Math.round(feetValue * 12 * den);
@@ -73,7 +92,8 @@ function feetInches(feetValue: number, den: number, withFeet: boolean): string {
   return feet ? `${feet}' ${inch}` : inch;
 }
 
-export function formatLength(points: number, scale: PageScale, fmt?: LabelFormat | null): string {
+export function formatLength(points: number, pageScale: PageScale, fmt?: LabelFormat | null): string {
+  const scale = shownScale(pageScale, fmt);
   const v = points * scale.unitsPerPoint;
   if (!fmt) {
     // How measurements made before label options were written.
@@ -81,9 +101,9 @@ export function formatLength(points: number, scale: PageScale, fmt?: LabelFormat
     if (scale.unit === "in") return `${v.toFixed(2)}"`;
     return `${v.toFixed(v < 10 ? 3 : 2)} ${scale.unit}`;
   }
-  if (scale.unit === "ft") return fmt.lengths === "ft-in" ? feetInches(v, fmt.frac, true) : `${fixed(v, fmt.decimals)}'`;
-  if (scale.unit === "in") return fmt.lengths === "ft-in" ? feetInches(v / 12, fmt.frac, false) : `${fixed(v, fmt.decimals)}"`;
-  return `${fixed(v, fmt.decimals)} ${scale.unit}`;
+  if (scale.unit === "ft") return fmt.lengths === "ft-in" ? feetInches(v, fmt.frac, true) : `${readable(v, fmt.decimals)}'`;
+  if (scale.unit === "in") return fmt.lengths === "ft-in" ? feetInches(v / 12, fmt.frac, false) : `${readable(v, fmt.decimals)}"`;
+  return `${readable(v, fmt.decimals)} ${scale.unit}`;
 }
 
 /** The unit an area is written in: sq ft, SF or ft². */
@@ -93,13 +113,14 @@ export function areaUnitName(unit: string, style: LabelFormat["areaUnit"] = "sq"
   return unit === "ft" || unit === "in" || unit === "yd" ? `sq ${unit}` : `${unit}²`;
 }
 
-export function formatArea(points2: number, scale: PageScale, fmt?: LabelFormat | null): string {
+export function formatArea(points2: number, pageScale: PageScale, fmt?: LabelFormat | null): string {
+  const scale = shownScale(pageScale, fmt);
   const v = points2 * scale.unitsPerPoint * scale.unitsPerPoint;
   if (!fmt) {
     const unit = scale.unit === "ft" ? "sq ft" : scale.unit === "in" ? "sq in" : `${scale.unit}²`;
     return `${v.toLocaleString(undefined, { maximumFractionDigits: v < 100 ? 2 : 1 })} ${unit}`;
   }
-  return `${fixed(v, fmt.decimals)} ${areaUnitName(scale.unit, fmt.areaUnit)}`;
+  return `${readable(v, fmt.decimals)} ${areaUnitName(scale.unit, fmt.areaUnit)}`;
 }
 
 /** The raw value in real units (square units for areas). */
@@ -128,7 +149,7 @@ export interface MeasureExtras {
 export const UNIT_FEET: Record<string, number> = { in: 1 / 12, ft: 1, yd: 3, mi: 5280, mm: 1 / 304.8, cm: 1 / 30.48, m: 1 / 0.3048, km: 1000 / 0.3048 };
 
 function volumeText(cubic: number, unit: string, fmt?: LabelFormat | null): string {
-  const n = (v: number) => (fmt ? fixed(v, fmt.decimals) : v.toLocaleString(undefined, { maximumFractionDigits: v < 100 ? 2 : 1 }));
+  const n = (v: number) => (fmt ? readable(v, fmt.decimals) : v.toLocaleString(undefined, { maximumFractionDigits: v < 100 ? 2 : 1 }));
   // Imperial volumes read best in cubic yards (concrete, earthwork) with cubic feet alongside.
   if (unit === "ft") return `${n(cubic / 27)} cu yd (${n(cubic)} cu ft)`;
   if (unit === "in") return `${n(cubic)} cu in`;
@@ -181,8 +202,11 @@ export function measureOf(kind: MeasureKind, pts: Pt[], scale: PageScale, x: Mea
         const unit = scale.unit === "ft" ? "cu yd" : `cu ${scale.unit}`;
         const parts = { perimeter, area: areaText, depth: depthText };
         if (!fmt) return { value, unit, text: `${volumeText(cubic, scale.unit)} · ${areaText} × ${depthText}${slopeNote}`, parts };
-        // Cubic yards on their own for imperial drawings (how concrete and earthwork are ordered).
-        const text = scale.unit === "ft" ? `${fixed(cubic / 27, fmt.decimals)} cu yd` : volumeText(cubic, scale.unit, fmt);
+        // In the label's units; cubic yards on their own for feet (how concrete and earthwork are ordered).
+        const shown = shownScale(scale, fmt);
+        const k = shown.unitsPerPoint / u;
+        const cubicShown = cubic * k * k * k;
+        const text = shown.unit === "ft" ? `${readable(cubicShown / 27, fmt.decimals)} cu yd` : volumeText(cubicShown, shown.unit, fmt);
         return { value, unit, text: `${text}${slopeNote}`, parts };
       }
       const parts = { perimeter, area: areaText, depth: "" };
