@@ -939,9 +939,10 @@ export class Annotator {
       minHeight: `${opts.tight ? rect.height : Math.max(rect.height, opts.fontSize * 1.4)}px`,
       font: `${opts.fontSize}px/1.2 ${family}`,
       color: opts.color ? css(opts.color) : "#000",
-      background: opts.background ? css(opts.background) : "#fff",
+      background: opts.background ? css(opts.background) : opts.tight ? "transparent" : "#fff",
     });
-    if (opts.tight) ta.style.padding = "0";
+    // A callout's text box looks like the callout: its border, no padding.
+    if (opts.tight) Object.assign(ta.style, { padding: "0", borderStyle: "solid", borderColor: "currentColor" });
     const fit = () => {
       // The caller can resize the box to its text (a callout grows wider as you type) before its height is fitted.
       opts.layout?.(ta);
@@ -1383,6 +1384,8 @@ export class Annotator {
     const g: Gesture = { page, mode, start: [start.x, start.y], points: [[start.x, start.y]], pressures: [e.pointerType === "pen" ? e.pressure : -1], svg, box, corner, quads: [], pending: false, additive: e.shiftKey || e.ctrlKey || e.metaKey };
     this.gesture = g;
     this.pagesEl.setPointerCapture(e.pointerId);
+    // A callout's tip shows as soon as it's pressed, so it's clear it took.
+    if (mode === "draw" && this.tool === "callout") svg.innerHTML = calloutTip(g.start, css(this.style.color));
 
     const move = (ev: PointerEvent) => {
       const events = typeof ev.getCoalescedEvents === "function" ? ev.getCoalescedEvents() : [ev];
@@ -1538,8 +1541,14 @@ export class Annotator {
         break;
       case "callout": {
         // Exactly where the callout will go: its box, and the leader to the side facing the tip.
+        // Drawn as the finished callout looks (solid border, its fill if it has one). Until the
+        // pointer is far enough from the tip to place a box, only the tip and a line show.
+        if (Math.hypot(ex - sx, ey - sy) < CALLOUT_MIN) {
+          g.svg.innerHTML = calloutTip(g.start, color) + `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="1" stroke-dasharray="2 2"/>`;
+          break;
+        }
         const { rect, line } = placeCallout(g.start, [ex, ey], this.calloutSize(), this.viewer.document!.pages[g.page]);
-        g.svg.innerHTML = calloutGuide(line, color, 1) + `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" fill="none" stroke="${color}" stroke-dasharray="3 2"/>`;
+        g.svg.innerHTML = calloutGuide(line, color, 1) + `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" fill="${st.fill ? css(st.fill) : "none"}" stroke="${color}" stroke-width="1"/>`;
         break;
       }
       case "m-scale":
@@ -1723,7 +1732,8 @@ export class Annotator {
     }
     switch (this.tool) {
       case "callout": {
-        if (!moved) break;
+        // Too close to the tip for a box (the preview showed none): nothing is made.
+        if (Math.hypot(ex - sx, ey - sy) < CALLOUT_MIN) break;
         // The box goes where the preview showed it; type into it with the leader drawn to it meanwhile.
         const pageSize = this.viewer.document!.pages[g.page];
         const start = this.calloutSize();
@@ -2327,6 +2337,14 @@ function textMarkPreview(tool: ToolId, q: number[], color: string, opacity: numb
 
 /** The red outline a redaction is marked with until it's applied (MuPDF draws it this colour). */
 const REDACT_MARK = "#ff0000";
+
+/** How far from its tip a callout's box has to be (in page units) before one is placed. */
+const CALLOUT_MIN = 18;
+
+/** A callout's tip while it's being placed: a small ring where the arrow will point. */
+function calloutTip(p: Pt, color: string): string {
+  return `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="none" stroke="${color}" stroke-width="1.2"/><circle cx="${p[0]}" cy="${p[1]}" r="0.9" fill="${color}"/>`;
+}
 
 /** A measurement's label as the finished one is drawn: 10 pt, centred on `at`. */
 function measureLabelEl(text: string, at: Pt, color: string): string {

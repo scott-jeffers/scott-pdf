@@ -53,7 +53,15 @@ export function calloutUpDown(tip: Pt, at: Pt): boolean {
 /** A new callout's leader line from `tip` to its box; a tip under the box goes to the nearest side. */
 export function calloutLine(r: Box, tip: Pt): Pt[] {
   const line = leadTo(r, tip, [tip]);
-  if (line.length === 3) return line;
+  if (line.length === 3) {
+    // With the tip close to the box, the step out from the box is shortened so it doesn't
+    // overshoot the tip and double back.
+    const [, knee, edge] = line;
+    const ox = Math.sign(knee[0] - edge[0]), oy = Math.sign(knee[1] - edge[1]);
+    const gap = (tip[0] - edge[0]) * ox + (tip[1] - edge[1]) * oy;
+    const step = Math.min(16, Math.max(0, gap / 2));
+    return [tip, [edge[0] + ox * step, edge[1] + oy * step], edge];
+  }
   const x1 = r.x + r.width, y1 = r.y + r.height;
   const sides: [number, Pt][] = [
     [tip[0] - r.x, [r.x, r.y + r.height / 2]],
