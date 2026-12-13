@@ -57,14 +57,36 @@ export function saveLabelDefaults(kind: string, s: LabelSettings): void {
 
 const SIZES = [6, 7, 8, 9, 10, 12, 14, 18, 24];
 
-/** Units a label can be written in. */
-const UNIT_NAMES: Record<string, string> = { ft: "feet", in: "inches", yd: "yards", m: "metres", cm: "centimetres", mm: "millimetres" };
+/** The units a label can be written in (one list: the unit and, for feet and inches, the style). */
+const UNITS: [string, string, { unit?: string; lengths: LabelFormat["lengths"] }][] = [
+  ["ft-in", `Feet and inches (5' 8 1/2")`, { unit: "ft", lengths: "ft-in" }],
+  ["ft", "Decimal feet (5.71')", { unit: "ft", lengths: "decimal" }],
+  ["in-frac", `Inches and fractions (8 1/2")`, { unit: "in", lengths: "ft-in" }],
+  ["in", `Decimal inches (8.50")`, { unit: "in", lengths: "decimal" }],
+  ["yd", "Yards (1.90 yd)", { unit: "yd", lengths: "decimal" }],
+  ["m", "Metres (1.74 m)", { unit: "m", lengths: "decimal" }],
+  ["cm", "Centimetres (174 cm)", { unit: "cm", lengths: "decimal" }],
+  ["mm", "Millimetres (1,740 mm)", { unit: "mm", lengths: "decimal" }],
+];
 
-function lengthStyles(unit: string): [string, string][] {
-  return unit === "in"
-    ? [["ft-in", `Inches and fractions (8 1/2")`], ["decimal", `Decimal inches (8.50")`]]
-    : [["ft-in", `Feet and inches (5' 8 1/2")`], ["decimal", "Decimal feet (5.71')"]];
+/** What "Same as the scale" writes, for a scale in this unit. */
+const SAME_AS: Record<string, string> = { ft: "feet and inches", in: "inches and fractions", yd: "yards", m: "metres", cm: "centimetres", mm: "millimetres", km: "kilometres", mi: "miles" };
+
+/** The Units list's choice for a format on a scale in `unit`. */
+function unitsChoice(f: LabelFormat, unit: string): string {
+  const u = f.unit || unit;
+  const imperial = u === "ft" || u === "in";
+  if (!f.unit || f.unit === unit) return imperial && f.lengths === "decimal" ? u : "";
+  if (imperial) return f.lengths === "ft-in" ? (u === "ft" ? "ft-in" : "in-frac") : u;
+  return UNITS.some(([id]) => id === u) ? u : "";
 }
+
+/** A Units choice as the format's unit and length style. */
+function unitsOf(choice: string): { unit?: string; lengths: LabelFormat["lengths"] } {
+  return UNITS.find(([id]) => id === choice)?.[2] ?? { unit: undefined, lengths: "ft-in" };
+}
+
+const EXTRA_AREAS: [LabelFormat["areaUnit"], string][] = [["sqyd", "sq yd"], ["ac", "Acres (ac)"], ["ha", "Hectares (ha)"]];
 
 /**
  * The label options dialog. `preview` writes the label for the settings being chosen.
@@ -101,21 +123,16 @@ export async function labelDialog(opts: {
         ? "Use {value} for the " + (kind === "volume" ? "volume" : "area") + ", {perimeter}" + (kind === "volume" ? ", {area} and {depth}" : "") + ". New lines stack. They stay up to date."
         : "Use {value} for the measurement. New lines stack. It stays up to date.",
     },
-    ...(usesLengths
-      ? ([
-          {
-            kind: "row",
-            fields: [
-              { kind: "select", key: "unit", label: "Units", value: f.unit && f.unit !== unit ? f.unit : "", options: [["", `Same as the scale (${UNIT_NAMES[unit] ?? unit})`], ...Object.entries(UNIT_NAMES).filter(([u]) => u !== unit).map(([u, n]) => [u, n[0].toUpperCase() + n.slice(1)] as [string, string])] },
-              { kind: "select", key: "lengths", label: "Lengths", value: f.lengths, options: lengthStyles(unit) },
-            ],
-          },
-        ] as Field[])
-      : []),
     {
       kind: "row",
       fields: [
+        ...(usesLengths ? [{ kind: "select", key: "units", label: "Units", value: unitsChoice(f, unit), options: [["", `Same as the scale (${SAME_AS[unit] ?? unit})`], ...UNITS.map(([id, name]) => [id, name] as [string, string])] } as Field] : []),
         ...(usesLengths ? [{ kind: "select", key: "frac", label: "Round to", value: String(f.frac), options: [["1", '1"'], ["2", '1/2"'], ["4", '1/4"'], ["8", '1/8"'], ["16", '1/16"']] } as Field] : []),
+      ],
+    },
+    {
+      kind: "row",
+      fields: [
         {
           kind: "select",
           key: "decimals",
@@ -124,7 +141,7 @@ export async function labelDialog(opts: {
           options: kind === "angle" ? [["0", "None (90°)"], ["1", "1 place (90.0°)"]] : [["0", "None (1,235)"], ["1", "1 place (1,234.6)"], ["2", "2 places (1,234.57)"], ["3", "3 places (1,234.568)"]],
           hint: kind === "angle" ? undefined : "Values under 10 keep two digits, so 1.49 shows as 1.5, not 1.",
         },
-        ...(isArea ? [{ kind: "select", key: "areaUnit", label: "Area units", value: f.areaUnit, options: (["sq", "abbr", "sup"] as const).map((s) => [s, areaUnitName(unit, s)] as [string, string]) } as Field] : []),
+        ...(isArea ? [{ kind: "select", key: "areaUnit", label: "Area units", value: f.areaUnit, options: [...(["sq", "abbr", "sup"] as const).map((s) => [s, areaUnitName(unit, s)] as [string, string]), ...EXTRA_AREAS] } as Field] : []),
       ],
     },
     ...(kind === "distance"
@@ -144,8 +161,7 @@ export async function labelDialog(opts: {
   const settingsOf = (v: FormValues): LabelSettings => ({
     template: buildTemplate(kind, String(v.show), String(v.name ?? ""), String(v.custom ?? "")),
     format: {
-      unit: v.unit ? String(v.unit) : undefined,
-      lengths: v.lengths === "decimal" ? "decimal" : v.lengths === "ft-in" ? "ft-in" : f.lengths,
+      ...(v.units !== undefined ? unitsOf(String(v.units)) : { unit: f.unit, lengths: f.lengths }),
       frac: v.frac !== undefined ? Number(v.frac) : f.frac,
       decimals: Number(v.decimals),
       areaUnit: (v.areaUnit as LabelFormat["areaUnit"]) ?? f.areaUnit,
@@ -171,25 +187,22 @@ export async function labelDialog(opts: {
       showField(form, "name", !custom);
       showField(form, "custom", custom);
       // What the choices say follows the units the label is written in.
-      const shown = String(v.unit || unit);
-      const imperial = shown === "ft" || shown === "in";
-      const lengths = form.querySelector<HTMLSelectElement>('[data-key="lengths"]');
-      if (lengths) lengthStyles(shown).forEach(([, text], i) => (lengths.options[i].textContent = text));
+      const chosen = v.units !== undefined ? unitsOf(String(v.units)) : { unit: f.unit, lengths: f.lengths };
+      const shown = chosen.unit || unit;
+      const fractions = (shown === "ft" || shown === "in") && chosen.lengths === "ft-in";
       const areaUnits = form.querySelector<HTMLSelectElement>('[data-key="areaUnit"]');
       if (areaUnits) {
-        const names = [...areaUnits.options].map((o) => areaUnitName(shown, o.value as LabelFormat["areaUnit"]));
+        const names = [...areaUnits.options].map((o) => (o.value in { sq: 1, abbr: 1, sup: 1 } ? areaUnitName(shown, o.value as LabelFormat["areaUnit"]) : o.textContent ?? ""));
         [...areaUnits.options].forEach((o, i) => {
           o.textContent = names[i];
-          // The same name twice (m² and m²): offer it once.
+          // The same name twice (m² and m², or sq yd on a drawing in yards): offer it once.
           o.hidden = names.indexOf(names[i]) !== i;
         });
         if (areaUnits.selectedOptions[0]?.hidden) areaUnits.value = "sq";
       }
-      const decimalLengths = !imperial || v.lengths === "decimal";
-      showField(form, "lengths", usesLengths && imperial);
-      showField(form, "frac", usesLengths && !decimalLengths);
-      // Decimal places matter for areas, angles, metric lengths and decimal feet.
-      showField(form, "decimals", isArea || kind === "angle" || decimalLengths);
+      showField(form, "frac", usesLengths && fractions);
+      // Decimal places matter for areas, angles and decimal lengths.
+      showField(form, "decimals", isArea || kind === "angle" || !fractions);
       const note = form.querySelector<HTMLElement>(".form-note");
       if (note) {
         note.style.whiteSpace = "pre-line";
