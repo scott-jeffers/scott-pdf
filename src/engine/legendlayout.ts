@@ -25,11 +25,11 @@ export interface LegendRow {
   format?: LabelFormat | null;
 }
 
-export type LegendColumns = "both" | "count" | "total";
+export type LegendColumns = "both" | "count" | "total" | "none";
 
 /** What a legend shows and how; kept with the legend in the PDF. */
 export interface LegendOptions {
-  /** Count, total or both columns. */
+  /** Count, total, both or neither: every row's unless it chooses its own. */
   columns: LegendColumns;
   /** A row of column headings under the title. */
   headings: boolean;
@@ -37,8 +37,8 @@ export interface LegendOptions {
   size: number;
   /** How totals are written; missing: as each measurement's own label writes it. */
   format?: Partial<LabelFormat>;
-  /** Per row (by key): a new name, or hidden. */
-  rows: Record<string, { label?: string; hidden?: boolean }>;
+  /** Per row (by key): a new name, hidden, or its own columns. */
+  rows: Record<string, { label?: string; hidden?: boolean; columns?: LegendColumns }>;
   /** Row keys in the order chosen; rows not listed follow, A to Z. */
   order: string[];
 }
@@ -58,6 +58,8 @@ export function readLegendOptions(json: string | null | undefined): LegendOption
 export interface ShownRow extends LegendRow {
   name: string;
   hidden: boolean;
+  /** What this row shows: its own choice, else the legend's. */
+  columns: LegendColumns;
 }
 
 /** Every row in the legend's order, with its name and whether it's hidden. */
@@ -70,7 +72,7 @@ export function orderRows(rows: LegendRow[], opts: LegendOptions): ShownRow[] {
   });
   return sorted.map((r) => {
     const o = opts.rows[r.key];
-    return { ...r, name: o?.label?.trim() || r.label, hidden: !!o?.hidden };
+    return { ...r, name: o?.label?.trim() || r.label, hidden: !!o?.hidden, columns: o?.columns ?? opts.columns };
   });
 }
 
@@ -138,14 +140,17 @@ export function layoutLegend(title: string, rows: LegendRow[], opts: LegendOptio
   const shown = orderRows(rows, opts).filter((r) => !r.hidden);
   const totals = shown.map((r) => totalText(r, opts));
   // In "total" only, a row with nothing to add up shows its count instead.
-  const qty = shown.map((r, i) => (opts.columns === "total" && !totals[i] ? String(r.n) : totals[i]));
-  const showCount = opts.columns !== "total";
-  const showTotal = opts.columns === "total" || (opts.columns === "both" && totals.some(Boolean));
+  // Each row shows its own columns. A row showing only a total, with nothing to add up,
+  // shows its count there instead.
+  const counts = shown.map((r) => (r.columns === "both" || r.columns === "count" ? String(r.n) : ""));
+  const qty = shown.map((r, i) => (r.columns === "total" ? totals[i] || String(r.n) : r.columns === "both" ? totals[i] : ""));
+  const showCount = counts.some(Boolean);
+  const showTotal = qty.some(Boolean);
   const headings = opts.headings && shown.length > 0 && (showCount || showTotal);
   const headSize = s * 0.85;
   const names = shown.map((r) => clip(r.name));
   const nameW = Math.max(0, ...names.map((n) => textWidth(n, s)));
-  const countW = showCount ? Math.max(headings ? textWidth("Count", headSize) : 0, ...shown.map((r) => textWidth(String(r.n), s))) : 0;
+  const countW = showCount ? Math.max(headings ? textWidth("Count", headSize) : 0, ...counts.map((c) => textWidth(c, s))) : 0;
   const totalW = showTotal ? Math.max(headings ? textWidth("Total", headSize) : 0, ...qty.map((q) => textWidth(q, s))) : 0;
   const empty = !shown.length ? (rows.length ? "All rows are hidden" : "No markups on this page yet") : "";
   const content = shown.length ? nameX + nameW + (showCount ? gap + countW : 0) + (showTotal ? gap + totalW : 0) + pad : pad * 2 + textWidth(empty, s);
@@ -179,8 +184,8 @@ export function layoutLegend(title: string, rows: LegendRow[], opts: LegendOptio
     else prims.push({ t: "rect", x: sx + k, y: mid - 4.5 * k, w: 14 * k, h: 9 * k, stroke: c, fill: row.fill ?? [1, 1, 1], lw: 1.2 * k });
     const base = mid + s / 3;
     prims.push({ t: "text", x: nameX, y: base, size: s, color: [0.12, 0.12, 0.12], text: names[i] });
-    if (showCount) {
-      const t = String(row.n);
+    if (showCount && counts[i]) {
+      const t = counts[i];
       prims.push({ t: "text", x: countRight - textWidth(t, s), y: base, size: s, color: [0.25, 0.25, 0.25], text: t });
     }
     if (showTotal && qty[i]) prims.push({ t: "text", x: totalRight - textWidth(qty[i], s), y: base, size: s, color: [0.25, 0.25, 0.25], text: qty[i] });

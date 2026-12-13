@@ -7,6 +7,13 @@ import { EXTRA_AREAS, UNITS, unitsOf } from "./measurelabels";
 import { areaUnitName, type LabelFormat } from "./engine/measurefmt";
 import { layoutLegend, legendSvg, orderRows, totalText, type LegendColumns, type LegendOptions, type LegendRow } from "./engine/legendlayout";
 
+const COLUMN_CHOICES: [LegendColumns, string][] = [
+  ["both", "Count and total"],
+  ["count", "Count only"],
+  ["total", "Total only"],
+  ["none", "None"],
+];
+
 const SVGNS = "http://www.w3.org/2000/svg";
 const SIZES = [6, 7, 8, 9, 10, 12, 14, 18, 24];
 const round1 = (v: number) => Math.round(v * 10) / 10;
@@ -40,7 +47,7 @@ const btn = (text: string, title: string) => {
  */
 export async function legendDialog(title: string, opts: LegendOptions, rows: LegendRow[]): Promise<{ title: string; options: LegendOptions } | null> {
   const ordered = orderRows(rows, opts);
-  const state = ordered.map((r) => ({ row: r as LegendRow, name: opts.rows[r.key]?.label ?? "", hidden: r.hidden }));
+  const state = ordered.map((r) => ({ row: r as LegendRow, name: opts.rows[r.key]?.label ?? "", hidden: r.hidden, columns: (opts.rows[r.key]?.columns ?? "") as LegendColumns | "" }));
   const hasTotals = rows.some((r) => totalText(r, { ...opts, format: undefined }));
   const areaRow = rows.find((r) => /^sq /.test(r.unit) && r.kind !== "count");
   const base = areaRow ? areaRow.unit.slice(3) : rows.find((r) => r.kind && r.unit && r.unit !== "items")?.unit ?? "ft";
@@ -118,7 +125,22 @@ export async function legendDialog(title: string, opts: LegendOptions, rows: Leg
       };
       up.addEventListener("click", () => move(-1, "up"));
       down.addEventListener("click", () => move(1, "down"));
-      el.append(show, sample(s.row), name, qty, up, down);
+      const cols = document.createElement("select");
+      cols.className = "legend-cols";
+      cols.title = "What this row shows";
+      cols.setAttribute("aria-label", `Columns for ${s.name || s.row.label}`);
+      for (const [v, t] of [["", "Same as legend"], ...COLUMN_CHOICES]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = t;
+        cols.append(o);
+      }
+      cols.value = s.columns;
+      cols.addEventListener("change", () => {
+        s.columns = cols.value as LegendColumns | "";
+        changed();
+      });
+      el.append(show, sample(s.row), name, qty, cols, up, down);
       showQty();
       list.append(el);
       if (focusKey === s.row.key) {
@@ -149,7 +171,7 @@ export async function legendDialog(title: string, opts: LegendOptions, rows: Leg
     {
       kind: "row",
       fields: [
-        { kind: "select", key: "columns", label: "Columns", value: opts.columns, options: [["both", "Count and total"], ["count", "Count only"], ["total", "Total only"]], hint: hasTotals ? undefined : "Totals appear for measurements." },
+        { kind: "select", key: "columns", label: "Columns", value: opts.columns, options: COLUMN_CHOICES, hint: hasTotals ? "For every row, unless a row picks its own above." : "Totals appear for measurements. A row can pick its own above." },
         { kind: "select", key: "size", label: "Text size", value: String(round1(opts.size)), options: sizes.map((s) => [String(s), `${s} pt`]) },
       ],
     },
@@ -187,7 +209,11 @@ export async function legendDialog(title: string, opts: LegendOptions, rows: Leg
     // Rows no longer on the page keep their settings, in case their markups come back.
     const here = new Set(state.map((s) => s.row.key));
     const keep = Object.fromEntries(Object.entries(opts.rows).filter(([k]) => !here.has(k)));
-    const mine = Object.fromEntries(state.filter((s) => s.name.trim() || s.hidden).map((s) => [s.row.key, { ...(s.name.trim() ? { label: s.name.trim() } : {}), ...(s.hidden ? { hidden: true } : {}) }]));
+    const mine = Object.fromEntries(
+      state
+        .filter((s) => s.name.trim() || s.hidden || s.columns)
+        .map((s) => [s.row.key, { ...(s.name.trim() ? { label: s.name.trim() } : {}), ...(s.hidden ? { hidden: true } : {}), ...(s.columns ? { columns: s.columns } : {}) }]),
+    );
     const options: LegendOptions = {
       columns: String(v.columns) as LegendColumns,
       headings: !!v.headings,
@@ -222,7 +248,7 @@ export async function legendDialog(title: string, opts: LegendOptions, rows: Leg
       svg.style.width = `${Math.round(l.width * 1.5)}px`;
       svg.style.aspectRatio = `${l.width} / ${l.height}`;
       svg.innerHTML = legendSvg(l);
-      showField(form, "headings", b.options.columns !== "total" || hasTotals);
+      showField(form, "headings", orderRows(rows, b.options).some((r) => !r.hidden && r.columns !== "none"));
     },
   });
   if (!v) return null;
