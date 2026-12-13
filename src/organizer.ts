@@ -340,6 +340,13 @@ export class Organizer {
       if (!moved) {
         // Held and let go: the page's menu.
         el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: ev.clientX, clientY: ev.clientY }));
+        // The lift that opens the menu isn't a tap on the menu item that opened under the finger.
+        const swallow = (c: Event) => {
+          c.stopPropagation();
+          c.preventDefault();
+        };
+        window.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 500);
         return;
       }
       if (at >= 0) void this.moveSelectionTo(at);
