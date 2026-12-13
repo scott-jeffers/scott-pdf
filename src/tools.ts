@@ -802,7 +802,7 @@ export const TOOLS: Tool[] = [
         description: "Finds the text in scanned pages and adds it invisibly behind the image, so you can search, select and copy it. Runs entirely on this device; the first run loads the 11 MB English text engine.",
         fields: [
           pagesField(ctx),
-          { kind: "checkbox", key: "skip", label: "Skip pages that already have text", value: true },
+          { kind: "checkbox", key: "skip", label: "Skip pages that already have text", value: false },
           { kind: "select", key: "dpi", label: "Quality", value: "300", options: [["200", "Fast (200 dpi)"], ["300", "Accurate (300 dpi)"], ["400", "Small print (400 dpi)"]] },
           { kind: "select", key: "lang", label: "Language", value: "eng", options: OCR_LANGUAGES },
           { kind: "note", text: "English is built in. Other languages download once (2–15 MB) from jsDelivr, a public file server; your document is never sent anywhere." },
@@ -869,7 +869,7 @@ export const TOOLS: Tool[] = [
       const withText = results.filter((r) => r.words.length).length;
       ctx.toast(
         stopped
-          ? `Stopped. The ${withText} page${withText === 1 ? "" : "s"} already done ${withText === 1 ? "is" : "are"} now searchable; run OCR again to finish the rest (it skips pages that have text).`
+          ? `Stopped. The ${withText} page${withText === 1 ? "" : "s"} already done ${withText === 1 ? "is" : "are"} now searchable; to finish the rest, run OCR again with “Skip pages that already have text” ticked.`
           : !added
             ? "That text was already on the page, so nothing was added."
             : `Recognized ${added.toLocaleString()} words on ${withText} page${withText === 1 ? "" : "s"}. They're now searchable.`,
