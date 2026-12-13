@@ -344,6 +344,23 @@ export class Viewer {
     this.scheduleRender();
   }
 
+  /**
+   * Resolves once a page refreshed with refresh() shows its new bitmap (or after `ms`), so
+   * something drawn over it for the meantime can be taken away without a blink.
+   */
+  redrawn(index: number, ms = 1500): Promise<void> {
+    const t0 = performance.now();
+    return new Promise((resolve) => {
+      const check = () => {
+        const view = this.pages[index];
+        // One more frame after the bitmap is drawn, so it's on screen.
+        if (!view || view.renderedScale > 0 || !this.visible.has(index) || performance.now() - t0 > ms) requestAnimationFrame(() => resolve());
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  }
+
   /** Replace document info without rebuilding (same pages, same sizes). */
   update(info: DocumentInfo): void {
     this.info = info;

@@ -8,7 +8,7 @@ import { openForm, showField } from "./dialog";
 import { Snapper, snapMarker, type SnapKind } from "./snap";
 import type { Viewer } from "./viewer";
 import type { MeasureKind } from "./engine/measurefmt";
-import { calloutLine, leadTo, placeCallout, type Box } from "./callout";
+import { calloutUpDown, calloutWidth, leadTo, placeCallout, type Box } from "./callout";
 import { arrowHeadPoints, squareField, stampFit } from "./shapes";
 
 export type ToolId =
@@ -248,6 +248,8 @@ export class Annotator {
   /** Other selected markups besides `selected` (multi-select), as "page:id". */
   private extra = new Set<string>();
   private gesture: Gesture | null = null;
+  /** Text typed into a new callout, left showing until the callout itself is drawn. */
+  private heldText: HTMLTextAreaElement | null = null;
   private poly: { page: number; pts: Pt[]; svg: SVGSVGElement } | null = null;
   /** Where the pointer last was while drawing point by point (snapped). */
   private polyCursor: Pt | null = null;
@@ -317,7 +319,7 @@ export class Annotator {
   private calloutSize(): { width: number; height: number } {
     // The typing box has no padding above or below its lines, so it is as tall as the finished
     // callout, which fits its height to its lines (1.2 x the font size each).
-    return { width: 160, height: this.styles.callout.fontSize * 1.2 + 2 };
+    return { width: calloutWidth(0, this.styles.callout.fontSize, Infinity), height: this.styles.callout.fontSize * 1.2 + 2 };
   }
 
   get style(): Style {
@@ -920,7 +922,7 @@ export class Annotator {
    * units) that grows down as lines are added. Resolves with the text when you click
    * away or press Esc or Ctrl+Enter (null when nothing was typed).
    */
-  typeOnPage(page: number, rect: { x: number; y: number; width: number; height: number }, opts: { text?: string; fontSize: number; font?: string; color?: RGB | null; background?: RGB | null; onResize?: (height: number) => void; tight?: boolean }): Promise<string | null> {
+  typeOnPage(page: number, rect: { x: number; y: number; width: number; height: number }, opts: { text?: string; fontSize: number; font?: string; color?: RGB | null; background?: RGB | null; onResize?: (height: number) => void; tight?: boolean; layout?: (ta: HTMLTextAreaElement) => void; hold?: boolean }): Promise<string | null> {
     this.typing?.finish();
     const layer = this.viewer.pageLayer(page);
     if (!layer) return Promise.resolve(null);
@@ -937,10 +939,13 @@ export class Annotator {
       minHeight: `${opts.tight ? rect.height : Math.max(rect.height, opts.fontSize * 1.4)}px`,
       font: `${opts.fontSize}px/1.2 ${family}`,
       color: opts.color ? css(opts.color) : "#000",
-      background: opts.background ? css(opts.background) : "#fff",
+      background: opts.background ? css(opts.background) : opts.tight ? "transparent" : "#fff",
     });
-    if (opts.tight) ta.style.padding = "0";
+    // A callout's text box looks like the callout: its border, no padding.
+    if (opts.tight) Object.assign(ta.style, { padding: "0", borderStyle: "solid", borderColor: "currentColor" });
     const fit = () => {
+      // The caller can resize the box to its text (a callout grows wider as you type) before its height is fitted.
+      opts.layout?.(ta);
       ta.style.height = "0";
       if (opts.tight) {
         // Whole lines and the border, the height the finished markup will have.
@@ -962,7 +967,13 @@ export class Annotator {
         done = true;
         if (this.typing?.finish === finish) this.typing = null;
         const text = ta.value.replace(/\s+$/, "");
-        ta.remove();
+        // Held: the typed text stays on the page, no longer editable, until the caller has the
+        // finished markup drawn in its place (so nothing blinks out in between).
+        if (opts.hold && text.trim()) {
+          ta.readOnly = true;
+          ta.classList.add("held");
+          this.heldText = ta;
+        } else ta.remove();
         resolve(text.trim() ? text : null);
       };
       this.typing = { finish };
@@ -1373,11 +1384,14 @@ export class Annotator {
     const g: Gesture = { page, mode, start: [start.x, start.y], points: [[start.x, start.y]], pressures: [e.pointerType === "pen" ? e.pressure : -1], svg, box, corner, quads: [], pending: false, additive: e.shiftKey || e.ctrlKey || e.metaKey };
     this.gesture = g;
     this.pagesEl.setPointerCapture(e.pointerId);
+    // A callout's tip shows as soon as it's pressed, so it's clear it took.
+    if (mode === "draw" && this.tool === "callout") svg.innerHTML = calloutTip(g.start, css(this.style.color));
 
     const move = (ev: PointerEvent) => {
       const events = typeof ev.getCoalescedEvents === "function" ? ev.getCoalescedEvents() : [ev];
       let kind: SnapKind = "none";
-      if (snapping) {
+      // A callout's tip snaps to the drawing; where its box goes doesn't (the box would jump about).
+      if (snapping && this.tool !== "callout") {
         const p = this.viewer.pointOnPage(page, ev.clientX, ev.clientY);
         const s = this.snapPt(page, [clamp(p.x, 0, size.width), clamp(p.y, 0, size.height)], ev, g.start);
         g.points.push(s.pt);
@@ -1411,7 +1425,7 @@ export class Annotator {
       // Click, move, click (as in Bluebeam) for tools that draw from one point to another.
       const last = g.points[g.points.length - 1];
       if (mode === "draw" && TWO_POINT.has(this.tool) && "pointerType" in ev && ev.pointerType !== "touch" && Math.hypot(last[0] - g.start[0], last[1] - g.start[1]) <= 2) {
-        this.awaitSecondClick(g, snapping);
+        this.awaitSecondClick(g, snapping && this.tool !== "callout");
         return;
       }
       await this.finish(g);
@@ -1527,8 +1541,14 @@ export class Annotator {
         break;
       case "callout": {
         // Exactly where the callout will go: its box, and the leader to the side facing the tip.
+        // Drawn as the finished callout looks (solid border, its fill if it has one). Until the
+        // pointer is far enough from the tip to place a box, only the tip and a line show.
+        if (Math.hypot(ex - sx, ey - sy) < CALLOUT_MIN) {
+          g.svg.innerHTML = calloutTip(g.start, color) + `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="1" stroke-dasharray="2 2"/>`;
+          break;
+        }
         const { rect, line } = placeCallout(g.start, [ex, ey], this.calloutSize(), this.viewer.document!.pages[g.page]);
-        g.svg.innerHTML = calloutGuide(line, color, 1) + `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" fill="none" stroke="${color}" stroke-dasharray="3 2"/>`;
+        g.svg.innerHTML = calloutGuide(line, color, 1) + `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" fill="${st.fill ? css(st.fill) : "none"}" stroke="${color}" stroke-width="1"/>`;
         break;
       }
       case "m-scale":
@@ -1712,10 +1732,19 @@ export class Annotator {
     }
     switch (this.tool) {
       case "callout": {
-        if (!moved) break;
+        // Too close to the tip for a box (the preview showed none): nothing is made.
+        if (Math.hypot(ex - sx, ey - sy) < CALLOUT_MIN) break;
         // The box goes where the preview showed it; type into it with the leader drawn to it meanwhile.
         const pageSize = this.viewer.document!.pages[g.page];
-        let { rect, line } = placeCallout(g.start, [ex, ey], this.calloutSize(), pageSize);
+        const start = this.calloutSize();
+        const tip = g.start;
+        let { rect, line } = placeCallout(tip, [ex, ey], start, pageSize);
+        // A box beside the tip keeps its top as lines are added (as the finished callout does);
+        // one above or below the tip keeps the side the leader meets.
+        const upDown = calloutUpDown(tip, [ex, ey]);
+        const top = rect.y;
+        // Room to widen into without moving the side the leader meets (past it, the text wraps).
+        const room = upDown ? pageSize.width : ex < sx ? rect.x + rect.width : pageSize.width - rect.x;
         const layer = this.viewer.pageLayer(g.page);
         const guide = document.createElementNS(SVG, "svg");
         guide.classList.add("draw-preview", "callout-guide");
@@ -1726,22 +1755,47 @@ export class Annotator {
         draw();
         g.svg.innerHTML = "";
         layer?.append(guide);
+        const measure = document.createElement("canvas").getContext("2d");
+        let width = start.width;
+        const place = (w: number, h: number) => {
+          ({ rect, line } = placeCallout(tip, upDown ? [ex, ey] : [ex, top + h / 2], { width: w, height: h }, pageSize, upDown));
+          draw();
+        };
         const typed = await this.typeOnPage(g.page, rect, {
           fontSize: st.fontSize,
           font: boxFont(st.family),
           color: st.color,
           background: st.fill,
           tight: true,
-          // The box grows down as lines are added; the leader stays on the middle of its side.
+          hold: true,
+          // The box widens as you type, up to a limit, away from the side the leader meets.
+          layout: (ta) => {
+            if (!measure) return;
+            measure.font = getComputedStyle(ta).font;
+            const longest = Math.max(0, ...ta.value.split("\n").map((l) => measure.measureText(l).width));
+            width = calloutWidth(longest, st.fontSize, room);
+            place(width, rect.height);
+            ta.style.left = `${rect.x}px`;
+            ta.style.top = `${rect.y}px`;
+            ta.style.width = `${rect.width}px`;
+          },
           onResize: (height) => {
-            rect = { ...rect, height };
-            line = calloutLine(rect, g.start);
-            draw();
+            place(width, height);
+            const ta = this.typing ? this.pagesEl.querySelector<HTMLElement>(".inline-text:not(.held)") : null;
+            if (ta) ta.style.top = `${rect.y}px`;
           },
         });
-        guide.remove();
-        if (!typed) break;
+        const held = this.heldText;
+        this.heldText = null;
+        if (!typed) {
+          guide.remove();
+          break;
+        }
         await this.create(g.page, { type: "FreeText", rect, contents: typed, fontSize: st.fontSize, font: boxFont(st.family), textColor: st.color, callout: line });
+        // Swap the typed text for the finished callout only once the page shows it.
+        await this.viewer.redrawn(g.page);
+        guide.remove();
+        held?.remove();
         break;
       }
       case "snapshot":
@@ -2283,6 +2337,14 @@ function textMarkPreview(tool: ToolId, q: number[], color: string, opacity: numb
 
 /** The red outline a redaction is marked with until it's applied (MuPDF draws it this colour). */
 const REDACT_MARK = "#ff0000";
+
+/** How far from its tip a callout's box has to be (in page units) before one is placed. */
+const CALLOUT_MIN = 18;
+
+/** A callout's tip while it's being placed: a small ring where the arrow will point. */
+function calloutTip(p: Pt, color: string): string {
+  return `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="none" stroke="${color}" stroke-width="1.2"/><circle cx="${p[0]}" cy="${p[1]}" r="0.9" fill="${color}"/>`;
+}
 
 /** A measurement's label as the finished one is drawn: 10 pt, centred on `at`. */
 function measureLabelEl(text: string, at: Pt, color: string): string {

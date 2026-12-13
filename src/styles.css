@@ -3527,6 +3527,13 @@ body.resizing-sidebar {
   overflow-wrap: anywhere;
 }
 
+/* A new callout's typed text, left showing (as the callout will look) until the callout is drawn. */
+.inline-text.held {
+  border-style: solid;
+  border-color: currentColor;
+  caret-color: transparent;
+}
+
 /* ---- Markups list (a table docked under the pages) ------------------------ */
 
 body.markups-open.has-doc .workspace {
