@@ -4,7 +4,7 @@
 import * as mupdf from "mupdf";
 import { now } from "./clock";
 import type { AnnotSpec, EditOp, Metadata, PageScale, Permission, Viewport, Pt, SaveOptions, StampSpec } from "./protocol";
-import { addLegend, readSpaces, refreshLegends, writeSpaces } from "./legend";
+import { addLegend, readSpaces, refreshLegends, updateLegend, writeSpaces } from "./legend";
 import { customLabels as readLabels, linkSheets, writeLabels } from "./sheets";
 import { DEFAULT_SCALE, measureOf, readFormat, scaleAt, type LabelFormat, type MeasureExtras, type MeasureKind } from "./measurefmt";
 import { boxAround, labelSpot, labelText, layoutLabel } from "./measurelabel";
@@ -310,6 +310,9 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
     case "legend-add":
       lastCreatedId = addLegend(doc, op.page, op.at, op.title);
       return "Add legend";
+    case "legend-update":
+      updateLegend(doc, op.page, op.id, op.title, op.options, op.at);
+      return op.at ? "Resize legend" : "Edit legend";
     case "page-labels":
       writeLabels(doc, op.labels);
       return "Name sheets";

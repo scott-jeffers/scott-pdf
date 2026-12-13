@@ -3,6 +3,8 @@
 
 import * as mupdf from "mupdf";
 import type { Pt, Space } from "./protocol";
+import { readFormat } from "./measurefmt";
+import { layoutLegend, readLegendOptions, type LegendOptions, type LegendRow } from "./legendlayout";
 
 // ---- Spaces ----------------------------------------------------------------------
 
@@ -63,29 +65,37 @@ const TYPE_NAMES: Record<string, string> = {
 };
 const MEASURE_NAMES: Record<string, string> = { distance: "Length", perimeter: "Perimeter", area: "Area", volume: "Volume", count: "Count", angle: "Angle", radius: "Radius", diameter: "Diameter", arc: "Arc" };
 
-interface Row {
-  label: string;
-  type: string;
-  color: number[];
-  fill: number[] | null;
-  n: number;
-  total: number;
-  unit: string;
+const f = (n: number) => String(Math.round(n * 100) / 100);
+
+// Windows-1252 codes for the characters Helvetica (WinAnsiEncoding) has beyond Latin-1.
+const CP1252: Record<string, number> = { "€": 0x80, "‚": 0x82, "„": 0x84, "…": 0x85, "•": 0x95, "–": 0x96, "—": 0x97, "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "™": 0x99 };
+
+/** A PDF string in WinAnsi, so ², °, × and · come out as themselves. */
+function pdfText(t: string): string {
+  let out = "";
+  for (const c of t) {
+    const code = c.charCodeAt(0);
+    if (c === "(" || c === ")" || c === "\\") out += "\\" + c;
+    else if (code >= 32 && code <= 126) out += c;
+    else {
+      const b = CP1252[c] ?? (code >= 0xa0 && code <= 0xff ? code : 0x3f);
+      out += b === 0x3f ? "?" : "\\" + b.toString(8).padStart(3, "0");
+    }
+  }
+  return out;
 }
 
-const ascii = (s: string) => s.replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/[×]/g, "x").replace(/[^\x20-\x7e]/g, "?");
-const esc = (s: string) => ascii(s).replace(/([\\()])/g, "\\$1");
-const f = (n: number) => String(Math.round(n * 100) / 100);
-const fmt = (n: number) => (Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(2).replace(/\.?0+$/, ""));
+const isLegend = (o: mupdf.PDFObject) => o.get("SPDFLegend").isBoolean();
 
-function rowsFor(page: mupdf.PDFPage, legend: mupdf.PDFAnnotation): Row[] {
-  const rows = new Map<string, Row>();
-  const self = legend.getObject();
+/** The kinds of markup on a page, one row each (the legend itself left out). */
+export function legendRows(page: mupdf.PDFPage, legend?: mupdf.PDFAnnotation | null): LegendRow[] {
+  const rows = new Map<string, LegendRow>();
+  const self = legend?.getObject();
   for (const a of page.getAnnotations()) {
     const o = a.getObject();
-    if (o.isIndirect() && self.isIndirect() && o.asIndirect() === self.asIndirect()) continue;
+    if (self && o.isIndirect() && self.isIndirect() && o.asIndirect() === self.asIndirect()) continue;
     const type = a.getType();
-    if (type === "Popup" || type === "Link" || type === "Widget" || o.get("SPDFLegend").isBoolean()) continue;
+    if (type === "Popup" || type === "Link" || type === "Widget" || isLegend(o)) continue;
     if (!o.get("IRT").isNull()) continue; // replies and measurement labels
     if (a.getFlags() & 2) continue; // hidden
     const m = o.get("SPDFMeasure");
@@ -95,8 +105,9 @@ function rowsFor(page: mupdf.PDFPage, legend: mupdf.PDFAnnotation): Row[] {
     let label: string;
     let unit = "";
     let value = 0;
+    let kind: string | undefined;
     if (m.isArray() && m.length >= 3) {
-      const kind = m.get(2).asString();
+      kind = m.get(2).asString();
       label = subj && subj !== "Measurement" ? subj : MEASURE_NAMES[kind] ?? kind;
       unit = m.get(1).asString();
       value = m.get(0).asNumber();
@@ -105,10 +116,14 @@ function rowsFor(page: mupdf.PDFPage, legend: mupdf.PDFAnnotation): Row[] {
       label = subj && !/^(Rectangle|Square|Circle|Ellipse|Polygon|Line|Ink|Stamp|Highlight|Text|FreeText)$/i.test(subj) ? subj : cloudy ? "Cloud" : TYPE_NAMES[type] ?? type;
     }
     const key = `${label}|${unit}|${color.map((v) => v.toFixed(2)).join(",")}`;
-    const r = rows.get(key) ?? { label, type: m.isArray() && m.get(2).asString() === "count" ? "Count" : type, color, fill, n: 0, total: 0, unit };
+    let r = rows.get(key);
+    if (!r) {
+      const fmt = kind ? readFormat(o.get("SPDFLabelFmt").isString() ? o.get("SPDFLabelFmt").asString() : null) : null;
+      r = { key, label, type: kind === "count" ? "Count" : type, color, fill, n: 0, total: 0, unit, ...(kind ? { kind, format: fmt } : {}) };
+      rows.set(key, r);
+    }
     r.n++;
     r.total += value;
-    rows.set(key, r);
   }
   return [...rows.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -121,41 +136,34 @@ function safe<T>(fn: () => T, fallback: T): T {
   }
 }
 
-/** Draw a legend's box: a title and one row per kind of markup on its page. */
+export function legendOptions(a: mupdf.PDFAnnotation): LegendOptions {
+  const v = a.getObject().get("SPDFLegendOpts");
+  return readLegendOptions(v.isString() ? v.asString() : null);
+}
+
+/** Draw a legend's box from its top-left corner: the layout the page previews with. */
 function drawLegend(doc: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnnotation): void {
   const o = a.getObject();
-  const rows = rowsFor(page, a);
-  const title = a.getContents() || "Legend";
-  const size = 8;
-  const rowH = size * 1.9;
-  const pad = 8;
-  const W = 230;
-  const H = pad * 2 + size * 1.8 + Math.max(1, rows.length) * rowH;
+  const opts = legendOptions(a);
+  const { width: W, height: H, prims } = layoutLegend(a.getContents() || "Legend", legendRows(page, a), opts);
   // Keep the top-left corner where it is (PDF space: y up, so the top is y1).
   const r = o.get("Rect");
   const x0 = r.get(0).asNumber();
   const top = r.get(3).asNumber();
   const rect = [x0, top - H, x0 + W, top];
   o.put("Rect", rect);
-  const rgb = (c: number[]) => (c.length >= 3 ? c.map(f).join(" ") : "0 0 0");
-  let s = `q 1 1 1 rg 0.35 0.35 0.35 RG 0.75 w ${f(x0 + 0.5)} ${f(top - H + 0.5)} ${f(W - 1)} ${f(H - 1)} re B Q\n`;
-  s += `BT /Helv ${f(size * 1.15)} Tf 0.1 0.1 0.1 rg ${f(x0 + pad)} ${f(top - pad - size)} Td (${esc(title)}) Tj ET\n`;
-  s += `q 0.8 0.8 0.8 RG 0.5 w ${f(x0 + pad)} ${f(top - pad - size * 1.5)} m ${f(x0 + W - pad)} ${f(top - pad - size * 1.5)} l S Q\n`;
-  if (!rows.length) s += `BT /Helv ${f(size)} Tf 0.5 0.5 0.5 rg ${f(x0 + pad)} ${f(top - pad - size * 1.8 - rowH + 4)} Td (No markups on this page yet) Tj ET\n`;
-  rows.forEach((row, i) => {
-    const yMid = top - pad - size * 1.8 - rowH * i - rowH / 2;
-    const sx = x0 + pad;
-    const c = rgb(row.color);
-    // A small sample of the markup.
-    if (row.type === "Line" || row.type === "PolyLine" || row.type === "Ink") s += `q ${c} RG 1.4 w ${f(sx)} ${f(yMid)} m ${f(sx + 16)} ${f(yMid)} l S Q\n`;
-    else if (row.type === "Circle" || row.type === "Count") s += `q ${c} RG ${row.fill || row.type === "Count" ? rgb(row.fill ?? row.color) : "1 1 1"} rg 1 w ${f(sx + 8)} ${f(yMid)} m ${circle(sx + 8, yMid, 4.5)} B Q\n`;
-    else if (row.type === "Highlight") s += `q ${c} rg ${f(sx)} ${f(yMid - 4)} 16 8 re f Q\n`;
-    else if (row.type === "FreeText" || row.type === "Text" || row.type === "Stamp") s += `BT /Helv ${f(size + 1)} Tf ${c} rg ${f(sx + 3)} ${f(yMid - 3)} Td (A) Tj ET\n`;
-    else s += `q ${c} RG ${row.fill ? rgb(row.fill) : "1 1 1"} rg 1.2 w ${f(sx + 1)} ${f(yMid - 4.5)} 14 9 re B Q\n`;
-    const qty = row.unit && row.unit !== "items" ? `${row.n} x  ${fmt(row.total)} ${row.unit}` : String(row.n);
-    s += `BT /Helv ${f(size)} Tf 0.12 0.12 0.12 rg ${f(sx + 24)} ${f(yMid - size / 3)} Td (${esc(row.label.length > 34 ? row.label.slice(0, 33) + "..." : row.label)}) Tj ET\n`;
-    s += `BT /Helv ${f(size)} Tf 0.25 0.25 0.25 rg ${f(x0 + W - pad - textWidth(qty, size))} ${f(yMid - size / 3)} Td (${esc(qty)}) Tj ET\n`;
-  });
+  const rgb = (c: number[]) => (c.length >= 3 ? c.slice(0, 3).map(f).join(" ") : "0 0 0");
+  const X = (x: number) => f(x0 + x);
+  const Y = (y: number) => f(top - y);
+  let s = "";
+  for (const p of prims) {
+    if (p.t === "rect") {
+      const paint = p.stroke && p.fill ? "B" : p.stroke ? "S" : "f";
+      s += `q ${p.fill ? rgb(p.fill) + " rg " : ""}${p.stroke ? rgb(p.stroke) + " RG " + f(p.lw) + " w " : ""}${X(p.x)} ${Y(p.y + p.h)} ${f(p.w)} ${f(p.h)} re ${paint} Q\n`;
+    } else if (p.t === "line") s += `q ${rgb(p.stroke)} RG ${f(p.lw)} w ${X(p.x1)} ${Y(p.y1)} m ${X(p.x2)} ${Y(p.y2)} l S Q\n`;
+    else if (p.t === "circle") s += `q ${rgb(p.stroke)} RG ${p.fill ? rgb(p.fill) + " rg " : ""}${f(p.lw)} w ${circle(x0 + p.cx, top - p.cy, p.r)} ${p.fill ? "B" : "S"} Q\n`;
+    else s += `BT /Helv ${f(p.size)} Tf ${rgb(p.color)} rg ${X(p.x)} ${Y(p.y)} Td (${pdfText(p.text)}) Tj ET\n`;
+  }
   const font = doc.newDictionary();
   font.put("Type", doc.newName("Font"));
   font.put("Subtype", doc.newName("Type1"));
@@ -180,13 +188,6 @@ function circle(cx: number, cy: number, r: number): string {
   return `${f(cx + r)} ${f(cy)} m ${f(cx + r)} ${f(cy + k)} ${f(cx + k)} ${f(cy + r)} ${f(cx)} ${f(cy + r)} c ${f(cx - k)} ${f(cy + r)} ${f(cx - r)} ${f(cy + k)} ${f(cx - r)} ${f(cy)} c ${f(cx - r)} ${f(cy - k)} ${f(cx - k)} ${f(cy - r)} ${f(cx)} ${f(cy - r)} c ${f(cx + k)} ${f(cy - r)} ${f(cx + r)} ${f(cy - k)} ${f(cx + r)} ${f(cy)} c h`;
 }
 
-/** Helvetica widths are close enough to right-align short numbers. */
-function textWidth(t: string, size: number): number {
-  let w = 0;
-  for (const c of t) w += /[0-9]/.test(c) ? 0.556 : c === " " ? 0.278 : c === "." ? 0.278 : /[a-z]/.test(c) ? 0.5 : 0.6;
-  return w * size;
-}
-
 /** Place a legend with its top-left corner at a point (page coordinates). */
 export function addLegend(doc: mupdf.PDFDocument, index: number, at: Pt, title: string): number {
   const page = doc.loadPage(index);
@@ -200,13 +201,53 @@ export function addLegend(doc: mupdf.PDFDocument, index: number, at: Pt, title: 
   o.put("SPDFLegend", true);
   o.put("Subj", doc.newString("Legend"));
   a.update();
-  // PDF space for the appearance: let MuPDF place the Rect, then draw from it.
+  // MuPDF pads the box for a border: put its top-left corner exactly at the point.
+  putTopLeft(page, o, [at[0] + ox, at[1] + oy]);
   drawLegend(doc, page, a);
   doc.getTrailer().get("Root").put("SPDFLegends", true);
   const id = o.asIndirect();
   page.update();
   page.destroy();
   return id;
+}
+
+/** Move a legend's box so its top-left corner is at a point (MuPDF page space, y down). */
+function putTopLeft(page: mupdf.PDFPage, o: mupdf.PDFObject, at: Pt): void {
+  // To PDF space (y up), where the top-left corner is (x0, y1).
+  const inv = mupdf.Matrix.invert(page.getTransform());
+  const x = inv[0] * at[0] + inv[2] * at[1] + inv[4];
+  const y = inv[1] * at[0] + inv[3] * at[1] + inv[5];
+  const r = o.get("Rect");
+  o.put("Rect", [x, y - (r.get(3).asNumber() - r.get(1).asNumber()), x + (r.get(2).asNumber() - r.get(0).asNumber()), y]);
+}
+
+/** Change a legend's title and options, and (optionally) put its top-left corner at a point. */
+export function updateLegend(doc: mupdf.PDFDocument, index: number, id: number, title: string, opts: LegendOptions, at?: Pt): void {
+  const page = doc.loadPage(index);
+  const a = page.getAnnotations().find((x) => x.getObject().asIndirect() === id);
+  if (!a) {
+    page.destroy();
+    throw new Error("That legend is no longer on the page.");
+  }
+  const o = a.getObject();
+  a.setContents(title);
+  o.put("SPDFLegendOpts", doc.newString(JSON.stringify(opts)));
+  if (at) {
+    const [ox, oy] = page.getBounds();
+    putTopLeft(page, o, [at[0] + ox, at[1] + oy]);
+  }
+  drawLegend(doc, page, a);
+  page.update();
+  page.destroy();
+}
+
+/** The rows a legend (or a new one on this page) would list. */
+export function legendRowsOf(doc: mupdf.PDFDocument, index: number, id?: number): LegendRow[] {
+  const page = doc.loadPage(index);
+  const a = id === undefined ? null : page.getAnnotations().find((x) => x.getObject().asIndirect() === id) ?? null;
+  const rows = legendRows(page, a);
+  page.destroy();
+  return rows;
 }
 
 /** Redraw every legend (after markups change). Cheap when there are none. */
@@ -218,11 +259,11 @@ export function refreshLegends(doc: mupdf.PDFDocument): void {
     if (!arr.isArray()) continue;
     let has = false;
     arr.forEach((ref) => {
-      if (ref.resolve().get("SPDFLegend").isBoolean()) has = true;
+      if (isLegend(ref.resolve())) has = true;
     });
     if (!has) continue;
     const page = doc.loadPage(i);
-    for (const a of page.getAnnotations()) if (a.getObject().get("SPDFLegend").isBoolean()) drawLegend(doc, page, a);
+    for (const a of page.getAnnotations()) if (isLegend(a.getObject())) drawLegend(doc, page, a);
     page.destroy();
   }
 }

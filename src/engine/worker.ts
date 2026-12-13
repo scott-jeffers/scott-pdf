@@ -27,7 +27,7 @@ import { pageGeometry } from "./geometry";
 import { hasSignatures, listSignatures, prepareSignature } from "./signatures";
 import { checkDocument, htmlToPdf, listMeasurements, visualCompare } from "./reports";
 import { openPdf } from "./edit";
-import { readSpaces } from "./legend";
+import { legendRowsOf, readSpaces } from "./legend";
 import { detectSheets, readLabels as readLabelsOf } from "./sheets";
 import { getAttachment, imagePng, listAttachments, listImages, listLayers } from "./extras";
 import { pageStructure, reflowToPdf, searchPage, searchRegex, textAt } from "./convert";
@@ -659,6 +659,7 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
     return out;
   },
   "text-quads": ({ page, from, to }) => textQuads(requireDoc(), page, from, to),
+  "legend-rows": ({ page, id }) => legendRowsOf(requireDoc(), page, id),
   "export-annots": () => exportAnnots(requireDoc()),
   widgets: ({ page }) => readWidgets(requireDoc(), page),
   "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),

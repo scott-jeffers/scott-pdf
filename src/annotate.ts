@@ -10,6 +10,8 @@ import type { Viewer } from "./viewer";
 import type { LabelFormat, MeasureKind } from "./engine/measurefmt";
 import { textWidth, type LabelLayout } from "./engine/measurelabel";
 import { calloutUpDown, calloutWidth, leadTo, placeCallout, type Box } from "./callout";
+import { legendGhost } from "./legendedit";
+import type { LegendRow } from "./engine/legendlayout";
 import { arrowHeadPoints, dimensionShape, readableLine, squareField, stampFit } from "./shapes";
 
 export type ToolId =
@@ -117,6 +119,8 @@ export interface AnnotatorHost {
   measureLabel(page: number, kind: MeasureKind, points: Pt[]): LabelLayout;
   /** Change what a measurement's label shows and how. */
   editMeasureLabel(a: AnnotData): Promise<void>;
+  /** Edit a legend: title, rows, columns, units, text size. */
+  editLegend(a: AnnotData): Promise<void>;
   author(): string;
   onChange(): void;
   onToolChange(tool: ToolId, style: Style): void;
@@ -126,6 +130,9 @@ export interface AnnotatorHost {
 
 /** Tools that snap to the page's line work. */
 const TWO_POINT = new Set<ToolId>(["callout", "line", "arrow", "m-scale", "m-distance", "m-radius", "m-diameter"]);
+/** Text sizes a legend can be scaled between, in points. */
+const LEGEND_MIN = 4;
+const LEGEND_MAX = 48;
 const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-viewport", "m-space"]);
 
 /** Tools drawn by clicking points one at a time. */
@@ -262,6 +269,8 @@ export class Annotator {
 
   readonly snapper: Snapper;
   private hover: { page: number; svg: SVGSVGElement } | null = null;
+  /** Rows a new legend would list, per page, for its placement preview. */
+  private ghostRows = new Map<number, LegendRow[] | "loading">();
 
   constructor(
     private engine: Engine,
@@ -348,24 +357,48 @@ export class Annotator {
 
   /** Before drawing starts: show what the pointer would snap to. */
   private onHover(e: PointerEvent): void {
+    if (this.tool === "legend" && !this.gesture && e.pointerType !== "touch") return this.legendHover(e);
     if (!SNAP_TOOLS.has(this.tool) || this.gesture || this.poly || e.pointerType === "touch") return this.clearHover();
     const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
     if (!hit) return this.clearHover();
     const s = this.snapPt(hit.page, [hit.x, hit.y], e);
-    if (!this.hover || this.hover.page !== hit.page) {
+    const svg = this.hoverLayer(hit.page);
+    if (svg) svg.innerHTML = this.marker(s.pt, s.kind);
+  }
+
+  /** The hover layer on a page (made when the pointer moves onto it). */
+  private hoverLayer(page: number): SVGSVGElement | null {
+    if (!this.hover || this.hover.page !== page) {
       this.clearHover();
-      const layer = this.viewer.pageLayer(hit.page);
-      if (!layer) return;
-      const size = this.viewer.document!.pages[hit.page];
+      const layer = this.viewer.pageLayer(page);
+      if (!layer) return null;
+      const size = this.viewer.document!.pages[page];
       const svg = document.createElementNS(SVG, "svg");
       svg.classList.add("draw-preview");
       svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
       svg.style.width = `${size.width}px`;
       svg.style.height = `${size.height}px`;
       layer.append(svg);
-      this.hover = { page: hit.page, svg };
+      this.hover = { page, svg };
     }
-    this.hover.svg.innerHTML = this.marker(s.pt, s.kind);
+    return this.hover.svg;
+  }
+
+  /** Placing a legend: the legend as it will be, its top-left corner at the pointer. */
+  private legendHover(e: PointerEvent): void {
+    const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
+    if (!hit) return this.clearHover();
+    const svg = this.hoverLayer(hit.page);
+    if (!svg) return;
+    const rows = this.ghostRows.get(hit.page);
+    if (rows === undefined) {
+      this.ghostRows.set(hit.page, "loading");
+      void this.engine.call("legend-rows", { page: hit.page }).then(
+        (r) => this.ghostRows.set(hit.page, r),
+        () => this.ghostRows.delete(hit.page),
+      );
+    }
+    svg.innerHTML = rows === undefined || rows === "loading" ? "" : legendGhost(rows, hit.x, hit.y);
   }
 
   private clearHover(): void {
@@ -621,6 +654,7 @@ export class Annotator {
     const layer = this.layers.get(page);
     if (!layer) return;
     this.annots.set(page, list);
+    this.ghostRows.delete(page);
     this.renderBoxes(page);
   }
 
@@ -1058,6 +1092,7 @@ export class Annotator {
       if (parent?.measure) return this.editContents(parent);
     }
     if (a.measure && a.measure.kind !== "count") return this.host.editMeasureLabel(a);
+    if (a.legend) return this.host.editLegend(a);
     const label = this.labelOf(a);
     if (label) {
       // Measurements: the label on the page and the markup's text change together.
@@ -1636,6 +1671,19 @@ export class Annotator {
       y += dy;
       height -= dy;
     } else height += dy;
+    if (a.legend) {
+      // A legend scales as a whole (its text size follows), from the opposite corner.
+      const w0 = a.rect.width;
+      const h0 = a.rect.height;
+      const k = Math.max(LEGEND_MIN / a.legend.size, Math.min(LEGEND_MAX / a.legend.size, Math.max(width / w0, height / h0)));
+      const right = a.rect.x + w0;
+      const bottom = a.rect.y + h0;
+      width = w0 * k;
+      height = h0 * k;
+      x = g.corner?.includes("w") ? right - width : a.rect.x;
+      y = g.corner?.includes("n") ? bottom - height : a.rect.y;
+      return { x, y, width, height };
+    }
     if (width < 4) width = 4;
     if (height < 4) height = 4;
     return { x, y, width, height };
@@ -1665,7 +1713,10 @@ export class Annotator {
     }
     if (g.mode === "resize") {
       const r = this.resizedRect(g);
-      if (moved && sel && r) await this.host.edit({ op: "annot-update", page: g.page, id: sel.id, spec: { rect: r } });
+      if (moved && sel?.legend && r) {
+        const options = { ...sel.legend, size: Math.round(((sel.legend.size * r.width) / sel.rect.width) * 100) / 100 };
+        await this.host.edit({ op: "legend-update", page: g.page, id: sel.id, title: sel.contents || "Legend", options, at: [r.x, r.y] });
+      } else if (moved && sel && r) await this.host.edit({ op: "annot-update", page: g.page, id: sel.id, spec: { rect: r } });
       return;
     }
     const st = this.style;

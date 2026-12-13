@@ -58,7 +58,7 @@ export function saveLabelDefaults(kind: string, s: LabelSettings): void {
 const SIZES = [6, 7, 8, 9, 10, 12, 14, 18, 24];
 
 /** The units a label can be written in (one list: the unit and, for feet and inches, the style). */
-const UNITS: [string, string, { unit?: string; lengths: LabelFormat["lengths"] }][] = [
+export const UNITS: [string, string, { unit?: string; lengths: LabelFormat["lengths"] }][] = [
   ["ft-in", `Feet and inches (5' 8 1/2")`, { unit: "ft", lengths: "ft-in" }],
   ["ft", "Decimal feet (5.71')", { unit: "ft", lengths: "decimal" }],
   ["in-frac", `Inches and fractions (8 1/2")`, { unit: "in", lengths: "ft-in" }],
@@ -82,11 +82,11 @@ function unitsChoice(f: LabelFormat, unit: string): string {
 }
 
 /** A Units choice as the format's unit and length style. */
-function unitsOf(choice: string): { unit?: string; lengths: LabelFormat["lengths"] } {
+export function unitsOf(choice: string): { unit?: string; lengths: LabelFormat["lengths"] } {
   return UNITS.find(([id]) => id === choice)?.[2] ?? { unit: undefined, lengths: "ft-in" };
 }
 
-const EXTRA_AREAS: [LabelFormat["areaUnit"], string][] = [["sqyd", "sq yd"], ["ac", "Acres (ac)"], ["ha", "Hectares (ha)"]];
+export const EXTRA_AREAS: [LabelFormat["areaUnit"], string][] = [["sqyd", "sq yd"], ["ac", "Acres (ac)"], ["ha", "Hectares (ha)"]];
 
 /**
  * The label options dialog. `preview` writes the label for the settings being chosen.
