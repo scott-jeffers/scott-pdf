@@ -22,6 +22,8 @@ interface Char {
   font: mupdf.Font;
   size: number;
   color: number[];
+  /** Drawn invisibly (text render mode 3), like the recognized-text layer over a scan. */
+  hidden?: boolean;
 }
 
 interface Line {
@@ -55,7 +57,140 @@ function readBlocks(page: mupdf.PDFPage): Line[][] {
     },
   });
   st.destroy();
+  markHidden(page, blocks);
   return blocks;
+}
+
+/** Flag the characters that are drawn invisibly (OCR text sits invisibly over the scanned picture). */
+function markHidden(page: mupdf.PDFPage, blocks: Line[][]): void {
+  const at = new Set<string>();
+  const key = (x: number, y: number) => `${Math.round(x * 10)}|${Math.round(y * 10)}`;
+  const dev = new mupdf.Device({
+    ignoreText(text, ctm) {
+      text.walk({
+        showGlyph(_f, trm) {
+          const [a, b, c, d, e, f] = ctm;
+          at.add(key(trm[4] * a + trm[5] * c + e, trm[4] * b + trm[5] * d + f));
+        },
+      });
+    },
+  });
+  page.run(dev, mupdf.Matrix.identity);
+  dev.close();
+  if (!at.size) return;
+  for (const b of blocks) for (const l of b) for (const ch of l.chars) if (at.has(key(ch.origin[0], ch.origin[1]))) ch.hidden = true;
+}
+
+/**
+ * Where the scanned lettering under a recognized line sits: its baseline, and
+ * the font size whose capital (or x-) height matches it. Null if unclear.
+ */
+function scannedInk(page: mupdf.PDFPage, bbox: mupdf.Rect, baseline: number, text: string): { baseline: number; size: number } | null {
+  const scale = 4;
+  const [x0, y0, x1, y1] = bbox;
+  const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [Math.floor(x0 * scale), Math.floor(y0 * scale), Math.ceil(x1 * scale), Math.ceil(y1 * scale)], false);
+  pix.clear(255);
+  const dev = new mupdf.DrawDevice(mupdf.Matrix.scale(scale, scale), pix);
+  page.run(dev, mupdf.Matrix.identity);
+  dev.close();
+  const w = pix.getWidth();
+  const h = pix.getHeight();
+  const px = pix.getPixels();
+  const rows: number[] = [];
+  for (let j = 0; j < h; j++) {
+    let n = 0;
+    for (let i = 0; i < w; i++) if (px[j * w + i] < 128) n++;
+    rows.push(n > w * 0.6 ? 0 : n); // an underline or a drawing line, not lettering
+  }
+  const ref = [...rows].sort((a, b) => a - b)[Math.floor(rows.length * 0.9)] ?? 0;
+  if (ref < 2) {
+    pix.destroy();
+    return null;
+  }
+  // Lettering of a label above or below can reach into the box. Take the band
+  // of rows whose ink spans the phrase's width best (then the one nearest the
+  // recognized baseline, which is only rough).
+  const on = rows.map((n) => n >= ref * 0.15);
+  const b0 = (baseline - y0) * scale;
+  let top = -1;
+  let end = -1;
+  let best = -Infinity;
+  for (let j = 0; j < h; ) {
+    if (!on[j]) {
+      j++;
+      continue;
+    }
+    let k = j;
+    while (k < h && (on[k] || on[k + 1])) k++;
+    let cols = 0;
+    for (let i = 0; i < w; i++) {
+      for (let r = j; r < k; r++)
+        if (px[r * w + i] < 128) {
+          cols++;
+          break;
+        }
+    }
+    const d = b0 < j ? j - b0 : b0 > k ? b0 - k : 0;
+    const score = Math.round((cols / w) * 10) - d / (h || 1);
+    if (score > best) {
+      best = score;
+      top = j;
+      end = k;
+    }
+    j = k + 1;
+  }
+  pix.destroy();
+  // Tops of capitals are sparse; descenders are sparser than the body of the letters.
+  let bottom = -1;
+  for (let j = end - 1; j >= top && top >= 0; j--)
+    if (rows[j] >= ref * 0.35) {
+      bottom = j + 1;
+      break;
+    }
+  const inkH = (bottom - top) / scale;
+  if (top < 0 || bottom <= top || inkH < 2 || inkH > (y1 - y0) * 1.05) return null;
+  const tall = /[A-Z0-9bdfhklt]/.test(text);
+  return { baseline: Math.floor(y0 * scale) / scale + bottom / scale, size: inkH / (tall ? 0.72 : 0.52) };
+}
+
+/**
+ * Recognized (OCR) text is laid out word by word over a drawing, so MuPDF often
+ * puts far-apart labels on one line, and stacks unrelated labels into one block.
+ * Split lines at wide gaps and keep just the phrase under the point.
+ */
+function ocrPhrase(block: Line[], px: number, py: number): { lines: Line[]; dist: number } {
+  const segs: Line[] = [];
+  for (const l of block) {
+    let cur: Char[] = [];
+    let lastRight = -Infinity;
+    const flush = () => {
+      while (cur.length && !cur[cur.length - 1].c.trim()) cur.pop();
+      if (cur.length) {
+        const xs = cur.flatMap((c) => [c.quad[0], c.quad[2], c.quad[4], c.quad[6]]);
+        segs.push({ chars: cur, bbox: [Math.min(...xs), l.bbox[1], Math.max(...xs), l.bbox[3]], dir: l.dir });
+      }
+      cur = [];
+    };
+    for (const ch of l.chars) {
+      if (!ch.c.trim()) {
+        if (cur.length) cur.push(ch);
+        continue;
+      }
+      const left = Math.min(ch.quad[0], ch.quad[4]);
+      if (cur.length && left - lastRight > ch.size * 1.2) flush();
+      cur.push(ch);
+      lastRight = Math.max(ch.quad[2], ch.quad[6]);
+    }
+    flush();
+  }
+  const distTo = (l: Line) => {
+    const [x0, y0, x1, y1] = l.bbox;
+    return Math.hypot(px < x0 ? x0 - px : px > x1 ? px - x1 : 0, py < y0 ? y0 - py : py > y1 ? py - y1 : 0);
+  };
+  let hit = segs[0];
+  for (const s of segs) if (distTo(s) < distTo(hit)) hit = s;
+  if (!hit) return { lines: [], dist: Infinity };
+  return { lines: [hit], dist: distTo(hit) };
 }
 
 const rgbOf = (color: number[]): [number, number, number] =>
@@ -115,7 +250,15 @@ export function blockAt(doc: mupdf.PDFDocument, index: number, x: number, y: num
     }
   }
   if (!best || bestDist > 4) return null;
-  const lines = best;
+  let lines: Line[] = best;
+  // Recognized text: edit just the phrase under the click; it's replaced by visible text.
+  const shown = best.flatMap((l) => l.chars).filter((c) => c.c.trim());
+  const ocr = shown.length > 0 && shown.filter((c) => c.hidden).length > shown.length / 2;
+  if (ocr) {
+    const phrase = ocrPhrase(best, px, py);
+    if (phrase.dist > 4) return null;
+    lines = phrase.lines;
+  }
   const horizontal = lines.every((l) => Math.abs(l.dir[1]) < 0.01 && l.dir[0] > 0);
 
   // Dominant style: the font, size and colour used by the most characters.
@@ -169,14 +312,39 @@ export function blockAt(doc: mupdf.PDFDocument, index: number, x: number, y: num
   });
 
   const fontName = main.font.getName();
+  let stretch = 1;
+  let size = main.size;
+  let firstBaseline = baselines[0];
+  if (ocr) {
+    // OCR word boxes are rough, so size and place the new text from the scanned
+    // lettering itself.
+    const pg = doc.loadPage(index);
+    const ink = scannedInk(pg, lines[0].bbox, baselines[0], lineText(lines[0]));
+    pg.destroy();
+    if (ink) {
+      size = ink.size;
+      firstBaseline = ink.baseline;
+    }
+    // Drawings often use narrow lettering: narrow the font to match each line's width.
+    const font = new mupdf.Font(standardFontFor({ family: familyOf(main.font), bold: false, italic: false }));
+    for (const l of lines) {
+      const t = lineText(l);
+      const natural = [...t].reduce((a, ch) => a + font.advanceGlyph(font.encodeCharacter(ch.codePointAt(0)!), 0), 0) * size;
+      const room = l.bbox[2] - l.bbox[0];
+      if (natural > room && room > 0) stretch = Math.min(stretch, room / natural);
+    }
+    stretch = Math.round(Math.max(0.6, stretch) * 100) / 100;
+  }
   return {
     text,
-    rect: { x: x0 - ox, y: y0 - oy, width, height: y1 - y0 },
+    // Recognized text: the box where the scanned lettering is, as the editor shows it.
+    rect: ocr ? { x: x0 - ox, y: firstBaseline - oy - size * 0.95, width, height: size * 1.2 } : { x: x0 - ox, y: y0 - oy, width, height: y1 - y0 },
     lines: lines.map((l) => ({ x: l.bbox[0] - ox, y: l.bbox[1] - oy, width: l.bbox[2] - l.bbox[0], height: l.bbox[3] - l.bbox[1] })),
     x: x0 - ox,
-    firstBaseline: baselines[0] - oy,
-    lineGap,
-    size: Math.round(main.size * 100) / 100,
+    firstBaseline: firstBaseline - oy,
+    lineGap: ocr ? size * 1.2 : lineGap,
+    size: Math.round(size * 100) / 100,
+    ...(stretch < 1 ? { stretch } : {}),
     color: rgbOf(main.color),
     family: familyOf(main.font),
     bold: isBold(main.font),
@@ -184,8 +352,9 @@ export function blockAt(doc: mupdf.PDFDocument, index: number, x: number, y: num
     fontName,
     displayFont: fontName.replace(/^[A-Z]{6}\+/, ""),
     align,
-    mixedStyles: mixed,
+    mixedStyles: mixed && !ocr, // recognized words each have their own stretch, not a style
     horizontal,
+    ocr,
   };
 }
 
@@ -283,6 +452,8 @@ export interface WriteStyle {
   family: "serif" | "sans" | "mono";
   bold: boolean;
   italic: boolean;
+  /** Horizontal scale of the letters (1 = normal). */
+  stretch?: number;
 }
 
 /** Lay out and write text. Returns how many characters had to use the stand-in font. */
@@ -300,20 +471,21 @@ export function writeParagraph(
   const std = w.standardFont(stdName);
   let stdKey: string | null = null;
   let substituted = 0;
+  const hs = style.stretch ?? 1;
 
   const glyph = (ch: string): Glyph => {
     const cp = ch.codePointAt(0)!;
     if (own && ownKey) {
       const gid = own.encodeCharacter(cp);
       if (gid > 0 || (ch === " " && gid >= 0 && own.encodeCharacter(32) > 0)) {
-        return { ch, f: 0, code: gid.toString(16).padStart(4, "0"), advance: own.advanceGlyph(gid, 0) * style.size };
+        return { ch, f: 0, code: gid.toString(16).padStart(4, "0"), advance: own.advanceGlyph(gid, 0) * style.size * hs };
       }
     }
     if (ch.trim()) substituted++;
     stdKey ??= w.fontKey(index, stdName);
     const b = winAnsi(cp) ?? 63; // "?"
     const gid = std.encodeCharacter(b === 63 && cp !== 63 ? 63 : cp);
-    return { ch, f: 1, code: String.fromCharCode(b), advance: std.advanceGlyph(gid, 0) * style.size };
+    return { ch, f: 1, code: String.fromCharCode(b), advance: std.advanceGlyph(gid, 0) * style.size * hs };
   };
 
   // Words, each a list of glyphs; paragraphs split on newlines.
@@ -356,7 +528,7 @@ export function writeParagraph(
     return s;
   };
 
-  let content = `BT ${style.color.map(fmt).join(" ")} rg\n`;
+  let content = `BT ${style.color.map(fmt).join(" ")} rg${hs !== 1 ? ` ${fmt(hs * 100)} Tz` : ""}\n`;
   out.forEach((line, li) => {
     const baseline = box.firstBaseline + li * box.lineGap;
     const y = H - baseline;
@@ -383,17 +555,73 @@ export function writeParagraph(
 
 /** Replace a paragraph with new text, re-flowed in its box. */
 export function replaceBlock(doc: mupdf.PDFDocument, index: number, block: TextBlock, text: string, w: TextWriter): { substituted: number; extraLines: number } {
+  if (block.ocr) coverScan(doc, index, block, w);
   removeText(doc, index, block.lines);
   if (!text.trim()) return { substituted: 0, extraLines: 0 };
   const r = writeParagraph(
     doc,
     index,
     text,
-    { x: block.x, width: block.rect.width, firstBaseline: block.firstBaseline, lineGap: block.lineGap, align: block.align, wrap: true },
+    // A one-line recognized label grows to fit, like a typed label would.
+    { x: block.x, width: block.rect.width, firstBaseline: block.firstBaseline, lineGap: block.lineGap, align: block.align, wrap: !(block.ocr && block.lines.length === 1) },
     block,
     w,
   );
   return { substituted: r.substituted, extraLines: Math.max(0, r.lines - block.lines.length) };
+}
+
+/**
+ * Recognized text is invisible; what shows is the scanned picture under it.
+ * Paint over the old words in the paper's colour so the edited text replaces them.
+ */
+function coverScan(doc: mupdf.PDFDocument, index: number, block: TextBlock, w: TextWriter): void {
+  const page = doc.loadPage(index);
+  const [ox, oy] = page.getBounds();
+  const H = w.pageHeight(index);
+  let content = "";
+  block.lines.forEach((r, i) => {
+    // From the top of the capitals to the bottom of descenders, a little wider than the words.
+    const baseline = block.firstBaseline + i * block.lineGap;
+    const box = { x: r.x - 1.5, y: baseline - block.size * 0.85, width: r.width + 3, height: block.size * 1.15 };
+    const [cr, cg, cb] = paperColor(page, box.x + ox, box.y + oy, box.width, box.height);
+    content += `${fmt(cr)} ${fmt(cg)} ${fmt(cb)} rg ${fmt(box.x)} ${fmt(H - box.y - box.height)} ${fmt(box.width)} ${fmt(box.height)} re f\n`;
+  });
+  page.destroy();
+  w.write(index, content);
+}
+
+/** The background colour around a box: the light pixels along its edge, which on a scan are the paper. */
+function paperColor(page: mupdf.PDFPage, x: number, y: number, width: number, height: number): [number, number, number] {
+  const scale = 2;
+  const bbox: mupdf.Rect = [Math.floor(x * scale), Math.floor(y * scale), Math.ceil((x + width) * scale), Math.ceil((y + height) * scale)];
+  const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, bbox, false);
+  pix.clear(255);
+  const dev = new mupdf.DrawDevice(mupdf.Matrix.scale(scale, scale), pix);
+  page.run(dev, mupdf.Matrix.identity);
+  dev.close();
+  const pw = pix.getWidth();
+  const ph = pix.getHeight();
+  const px = pix.getPixels();
+  const edge: [number, number, number][] = [];
+  const at = (i: number, j: number) => {
+    const o = (j * pw + i) * 3;
+    edge.push([px[o], px[o + 1], px[o + 2]]);
+  };
+  for (let i = 0; i < pw; i++) {
+    at(i, 0);
+    at(i, ph - 1);
+  }
+  for (let j = 1; j < ph - 1; j++) {
+    at(0, j);
+    at(pw - 1, j);
+  }
+  pix.destroy();
+  if (!edge.length) return [1, 1, 1];
+  // Lines and lettering crossing the edge are dark; the paper is the lighter majority.
+  edge.sort((a, b) => a[0] + a[1] + a[2] - (b[0] + b[1] + b[2]));
+  const light = edge.slice(Math.floor(edge.length * 0.5));
+  const avg = [0, 1, 2].map((k) => light.reduce((a, p) => a + p[k], 0) / light.length / 255);
+  return [avg[0], avg[1], avg[2]];
 }
 
 /** Replace one line (find & replace, single-line edits) keeping its font. */

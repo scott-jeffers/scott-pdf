@@ -741,9 +741,15 @@ async function openTextEditor(page: number, x: number, y: number, mode: "edit" |
     color: css(block.color),
     textAlign: block.align,
   });
+  if (block.ocr) {
+    // A recognized label is one line that grows as you type, in lettering narrowed to match the scan.
+    const k = block.stretch ?? 1;
+    Object.assign(ed.style, { whiteSpace: "pre", width: "max-content", minWidth: `${block.rect.width / k + 4}px`, transform: k === 1 ? "" : `scaleX(${k})`, transformOrigin: "0 0" });
+    box.style.width = "max-content";
+  }
   const bar = document.createElement("div");
   bar.className = "text-editor-bar";
-  bar.textContent = `${block.displayFont} · ${block.size} pt${block.mixedStyles ? " · mixed styles become the main style" : ""} · Ctrl+Enter to save · Esc to cancel`;
+  bar.textContent = `${block.ocr ? "Recognized text" : block.displayFont} · ${block.size} pt${block.mixedStyles ? " · mixed styles become the main style" : ""} · Ctrl+Enter to save · Esc to cancel`;
   box.append(bar, ed);
   layer.append(box);
   // Show the paragraph in the PDF's own font where the browser can load it.

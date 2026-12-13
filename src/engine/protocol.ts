@@ -454,6 +454,10 @@ export interface TextBlock {
   /** More than one font, size or colour (they become the main style). */
   mixedStyles: boolean;
   horizontal: boolean;
+  /** Recognized (OCR) text, invisible over a scan: editing it paints over the scanned words. */
+  ocr?: boolean;
+  /** Horizontal scale of the letters, when recognized text is narrower than the font (1 = normal). */
+  stretch?: number;
 }
 
 export interface StructLine {
