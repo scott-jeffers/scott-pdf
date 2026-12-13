@@ -52,6 +52,15 @@ describe("number formats", () => {
     expect(slab.text).toBe("3.40 m³");
   });
 
+  it("writes areas in square yards, acres or hectares", () => {
+    const lot = rect(0, 0, 18 * 208.71, 18 * 208.71); // about an acre, in feet at 1/4"
+    expect(formatArea(18 * 18 * 9, quarter, fmt({ areaUnit: "sqyd" }))).toBe("1.00 sq yd");
+    expect(measureOf("area", lot, quarter, {}, fmt({ areaUnit: "ac" })).text).toBe("1.00 ac");
+    expect(formatArea(18 * 18 * 107639.104, quarter, fmt({ areaUnit: "ha" }))).toBe("1.00 ha");
+    // Whatever units the lengths are in.
+    expect(formatArea(18 * 18 * 9, quarter, fmt({ unit: "m", areaUnit: "sqyd" }))).toBe("1.00 sq yd");
+  });
+
   it("keeps two digits in small values, whatever the decimal places", () => {
     expect(formatArea(18 * 18 * 1.49, quarter, fmt({ decimals: 0 }))).toBe("1.5 sq ft");
     expect(formatArea(18 * 18 * 0.37, quarter, fmt({ decimals: 0 }))).toBe("0.37 sq ft");

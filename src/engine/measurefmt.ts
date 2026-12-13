@@ -34,8 +34,8 @@ export interface LabelFormat {
   frac: number;
   /** Decimal places for decimal lengths, areas, volumes and angles. */
   decimals: number;
-  /** How areas are written: "sq" (sq ft), "abbr" (SF) or "sup" (ft²). */
-  areaUnit: "sq" | "abbr" | "sup";
+  /** How areas are written: in the length unit squared as "sq" (sq ft), "abbr" (SF) or "sup" (ft²); or in square yards, acres or hectares. */
+  areaUnit: "sq" | "abbr" | "sup" | "sqyd" | "ac" | "ha";
   /** The units to write it in ("" or missing: the scale's own), e.g. m on a drawing scaled in feet. */
   unit?: string;
   /** Text size of the label on the page, in points. */
@@ -107,7 +107,12 @@ export function formatLength(points: number, pageScale: PageScale, fmt?: LabelFo
 }
 
 /** The unit an area is written in: sq ft, SF or ft². */
+/** Areas in their own units, in square feet. */
+const AREA_SQFT: Record<string, number> = { sqyd: 9, ac: 43560, ha: 10000 / (0.3048 * 0.3048) };
+const AREA_NAMES: Record<string, string> = { sqyd: "sq yd", ac: "ac", ha: "ha" };
+
 export function areaUnitName(unit: string, style: LabelFormat["areaUnit"] = "sq"): string {
+  if (style in AREA_NAMES) return AREA_NAMES[style];
   if (style === "sup") return `${unit}²`;
   if (style === "abbr" && (unit === "ft" || unit === "yd")) return unit === "ft" ? "SF" : "SY";
   return unit === "ft" || unit === "in" || unit === "yd" ? `sq ${unit}` : `${unit}²`;
@@ -119,6 +124,10 @@ export function formatArea(points2: number, pageScale: PageScale, fmt?: LabelFor
   if (!fmt) {
     const unit = scale.unit === "ft" ? "sq ft" : scale.unit === "in" ? "sq in" : `${scale.unit}²`;
     return `${v.toLocaleString(undefined, { maximumFractionDigits: v < 100 ? 2 : 1 })} ${unit}`;
+  }
+  if (fmt.areaUnit in AREA_SQFT && scale.unit in UNIT_FEET) {
+    const sqft = v * UNIT_FEET[scale.unit] * UNIT_FEET[scale.unit];
+    return `${readable(sqft / AREA_SQFT[fmt.areaUnit], fmt.decimals)} ${AREA_NAMES[fmt.areaUnit]}`;
   }
   return `${readable(v, fmt.decimals)} ${areaUnitName(scale.unit, fmt.areaUnit)}`;
 }
