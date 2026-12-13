@@ -34,6 +34,7 @@ import { pageStructure, reflowToPdf, searchPage, searchRegex, textAt } from "./c
 import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, readViewports, saveOptionString, type EncryptionState } from "./edit";
 import { exportAnnots, readAnnots, textQuads } from "./annots";
 import { pageIsSearchable } from "./ocrprep";
+import { clearScanLines, scanLines } from "./scanlines";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -67,6 +68,7 @@ let logChangedFrom = 0;
 let pendingReplay: { log: LogEntry[]; pos: number; savedLog: number | null } | null = null;
 
 function closeDocument(): void {
+  clearScanLines();
   doc?.destroy();
   doc = null;
   source = null;
@@ -662,6 +664,7 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),
   "text-block-at": ({ page, x, y }) => blockAt(requireDoc(), page, x, y),
   "page-geometry": ({ page }) => pageGeometry(requireDoc(), page),
+  "page-scan-lines": ({ page }) => scanLines(requireDoc(), page),
   "font-file": ({ page, name }) => fontFile(requireDoc(), page, name),
   check: () => checkDocument(requireDoc()),
   measurements: () => listMeasurements(requireDoc()),

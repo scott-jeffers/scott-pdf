@@ -2763,7 +2763,10 @@ function snapMenu(): MenuEntry[] {
   const item = (key: keyof SnapSettings, label: string, hint?: string): MenuEntry => ({
     label: `${s[key] ? "✓" : "\u2003"} ${label}`,
     hint,
-    run: () => annotator.snapper.setSetting(key, !s[key]),
+    run: () => {
+      annotator.snapper.setSetting(key, !s[key]);
+      if (key === "scans" || key === "showScans") annotator.updateScanLines();
+    },
   });
   return [
     item("ends", "Endpoints and corners"),
@@ -2774,6 +2777,9 @@ function snapMenu(): MenuEntry[] {
     item("lines", "Anywhere on a line"),
     "-",
     item("ortho", "Ortho: horizontal and vertical only", "Shift: 15°"),
+    "-",
+    item("scans", "Lines in scanned drawings"),
+    item("showScans", "Show lines found in scans"),
   ];
 }
 {
@@ -2798,6 +2804,7 @@ function snapMenu(): MenuEntry[] {
 snapBtn.addEventListener("click", () => {
   const on = !annotator.snapper.enabled;
   annotator.snapper.setEnabled(on);
+  annotator.updateScanLines();
   snapBtn.setAttribute("aria-pressed", String(on));
   toast(on ? "Snapping on: lines and measurements stick to corners, ends and lines in the drawing." : "Snapping off.");
 });

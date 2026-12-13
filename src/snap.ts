@@ -18,8 +18,12 @@ export interface SnapSettings {
   perpendicular: boolean;
   lines: boolean;
   ortho: boolean;
+  /** Lines found in scanned drawings (which have no real lines to snap to). */
+  scans: boolean;
+  /** Draw the lines found in scans faintly while a snapping tool is in use. */
+  showScans: boolean;
 }
-const DEFAULTS: SnapSettings = { ends: true, mids: true, intersections: true, centers: true, perpendicular: true, lines: true, ortho: false };
+const DEFAULTS: SnapSettings = { ends: true, mids: true, intersections: true, centers: true, perpendicular: true, lines: true, ortho: false, scans: true, showScans: false };
 const SETTINGS_KEY = "scottpdf.snapSettings";
 
 /** What each snap is called, for the marker's label and the settings menu. */
@@ -67,8 +71,20 @@ export class Snapper {
     }
   }
   private pages = new Map<number, Index | "loading">();
+  /** Line work found in each page's scanned pictures (none on other pages). */
+  private scans = new Map<number, Index | "loading">();
+  /** Whether the latest snap() landed on line work found in a scan (for the marker's label). */
+  lastFromScan = false;
+  /** Called when a page's scanned lines are ready. */
+  onScanReady: ((page: number) => void) | null = null;
 
   constructor(private engine: Engine) {}
+
+  /** Lines found in a page's scans, once ready (x0,y0,x1,y1 quadruples). */
+  scanSegments(page: number): number[] | null {
+    const idx = this.scans.get(page);
+    return idx && idx !== "loading" && idx.segments.length ? idx.segments : null;
+  }
 
   setEnabled(on: boolean): void {
     this.enabled = on;
@@ -81,18 +97,50 @@ export class Snapper {
 
   /** Forget a page's line work (after it changes), or all pages. */
   invalidate(pages?: number[]): void {
-    if (!pages) this.pages.clear();
-    else for (const p of pages) this.pages.delete(p);
+    // Scanned lines stay: the engine remembers them per page until the page's
+    // drawing itself changes, so asking again after an edit is quick, and
+    // keeping the old ones meanwhile means snapping and the overlay never drop out.
+    if (!pages) {
+      this.pages.clear();
+      this.scanStale = new Set(this.scans.keys());
+    } else
+      for (const p of pages) {
+        this.pages.delete(p);
+        if (this.scans.has(p)) this.scanStale.add(p);
+      }
   }
+  private scanStale = new Set<number>();
 
-  /** Start loading a page's line work so snapping is ready when drawing starts. */
-  prepare(page: number): void {
-    if (this.pages.has(page)) return;
-    this.pages.set(page, "loading");
+  /**
+   * Start loading a page's line work so snapping is ready when drawing starts.
+   * `scans` also looks for lines in the page's scanned pictures; that takes a
+   * moment the first time, so it's asked for only on the page being worked on.
+   */
+  prepare(page: number, scans = true): void {
+    if (!this.pages.has(page)) {
+      this.pages.set(page, "loading");
+      this.engine
+        .call("page-geometry", { page })
+        .then((g) => this.pages.set(page, index(g.points, g.segments, g.centers ?? [])))
+        .catch(() => this.pages.delete(page));
+    }
+    if (!scans || !this.settings.scans || !this.enabled) return;
+    const had = this.scans.get(page);
+    if (had && !this.scanStale.has(page)) return;
+    this.scanStale.delete(page);
+    if (!had) this.scans.set(page, "loading");
     this.engine
-      .call("page-geometry", { page })
-      .then((g) => this.pages.set(page, index(g.points, g.segments, g.centers ?? [])))
-      .catch(() => this.pages.delete(page));
+      .call("page-scan-lines", { page })
+      .then((g) => {
+        const before = this.scans.get(page);
+        const had = before && before !== "loading" ? before.segments : [];
+        if (before !== "loading" && sameNumbers(had, g.segments)) return;
+        this.scans.set(page, index(g.points, g.segments, []));
+        if (had.length || g.segments.length) this.onScanReady?.(page);
+      })
+      .catch(() => {
+        if (this.scans.get(page) === "loading") this.scans.delete(page);
+      });
   }
 
   /**
@@ -114,21 +162,30 @@ export class Snapper {
       target = [fx + Math.cos(ang) * len, fy + Math.sin(ang) * len];
       kind = "angle";
     }
+    this.lastFromScan = false;
     const idx = this.pages.get(page);
-    const ready = idx && idx !== "loading" ? idx : null;
+    const vector = idx && idx !== "loading" ? idx : null;
+    const sidx = set.scans ? this.scans.get(page) : undefined;
+    const scan = sidx && sidx !== "loading" && sidx.segments.length ? sidx : null;
+    const all = [vector, scan].filter((x): x is Index => !!x);
     let best: Pt | null = null;
     let bestKind: SnapKind = "none";
+    let bestScan = false;
     let bestD = radius;
+    let fromScan = false;
     const consider = (q: Pt, k: SnapKind, bias = 0) => {
-      const d = Math.hypot(q[0] - target[0], q[1] - target[1]) - bias;
+      // The drawing's real lines win a close call against lines read from a scan.
+      const d = Math.hypot(q[0] - target[0], q[1] - target[1]) - bias + (fromScan ? radius * 0.05 : 0);
       if (d < bestD) {
         bestD = d;
         best = q;
         bestKind = k;
+        bestScan = fromScan;
       }
     };
     for (const q of opts.extra ?? []) consider(q, "point", radius * 0.15);
-    if (ready) {
+    for (const ready of all) {
+      fromScan = ready === scan;
       // Ends and corners win a close call against other kinds.
       if (set.ends) for (const i of near(ready.cells, target, radius)) consider([ready.points[i], ready.points[i + 1]], "point", radius * 0.15);
       if (set.centers) for (const i of near(ready.centerCells, target, radius)) consider([ready.centers[i], ready.centers[i + 1]], "center");
@@ -142,39 +199,60 @@ export class Snapper {
           }
       }
     }
-    if (best) return { pt: best, kind: bestKind };
-    if (ready && opts.from && set.perpendicular) {
+    if (best) {
+      this.lastFromScan = bestScan;
+      return { pt: best, kind: bestKind };
+    }
+    if (opts.from && set.perpendicular) {
       // The foot of the perpendicular from the last point, if the pointer is near it.
       let perp: Pt | null = null;
       let perpD = radius;
-      for (const s of nearbySegments(ready, target, radius, 400)) {
-        const q = footOnSegment(ready.segments, s, opts.from);
-        if (!q) continue;
-        const d = Math.hypot(q[0] - target[0], q[1] - target[1]);
-        if (d < perpD) {
-          perpD = d;
-          perp = q;
+      let perpScan = false;
+      for (const ready of all)
+        for (const s of nearbySegments(ready, target, radius, 400)) {
+          const q = footOnSegment(ready.segments, s, opts.from);
+          if (!q) continue;
+          const d = Math.hypot(q[0] - target[0], q[1] - target[1]);
+          if (d < perpD) {
+            perpD = d;
+            perp = q;
+            perpScan = ready === scan;
+          }
         }
+      if (perp) {
+        this.lastFromScan = perpScan;
+        return { pt: perp, kind: "perpendicular" };
       }
-      if (perp) return { pt: perp, kind: "perpendicular" };
     }
     if (kind === "angle") return { pt: target, kind };
     // Otherwise: the nearest point along a line, if close.
-    if (ready && set.lines) {
+    if (set.lines) {
       let lineBest: Pt | null = null;
       let lineD = radius * 0.8;
-      for (const s of nearbySegments(ready, target, radius, 2000)) {
-        const q = closestOnSegment(ready.segments, s, target);
-        const d = Math.hypot(q[0] - target[0], q[1] - target[1]);
-        if (d < lineD) {
-          lineD = d;
-          lineBest = q;
+      let lineScan = false;
+      for (const ready of all)
+        for (const s of nearbySegments(ready, target, radius, 2000)) {
+          const q = closestOnSegment(ready.segments, s, target);
+          const d = Math.hypot(q[0] - target[0], q[1] - target[1]);
+          if (d < lineD) {
+            lineD = d;
+            lineBest = q;
+            lineScan = ready === scan;
+          }
         }
+      if (lineBest) {
+        this.lastFromScan = lineScan;
+        return { pt: lineBest, kind: "line" };
       }
-      if (lineBest) return { pt: lineBest, kind: "line" };
     }
     return { pt: target, kind };
   }
+}
+
+function sameNumbers(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 function nearbySegments(idx: Index, p: Pt, radius: number, limit: number): number[] {
@@ -279,7 +357,7 @@ function closestOnSegment(seg: number[], s: number, p: Pt): Pt {
 }
 
 /** A small marker showing what was snapped to, as SVG, labelled with the kind. */
-export function snapMarker(pt: Pt, kind: SnapKind, size: number): string {
+export function snapMarker(pt: Pt, kind: SnapKind, size: number, fromScan = false): string {
   if (kind === "none") return "";
   const [x, y] = pt;
   const s = size;
@@ -307,7 +385,8 @@ export function snapMarker(pt: Pt, kind: SnapKind, size: number): string {
     default:
       shape = `<circle cx="${x}" cy="${y}" r="${s}" ${attrs}/>`;
   }
-  const label = SNAP_NAMES[kind];
+  // Lines read from a scan are only as true as the scan: say so.
+  const label = SNAP_NAMES[kind] + (fromScan ? " (scan)" : "");
   const fs = s * 2.6;
   return `${shape}<text x="${x + s * 2}" y="${y - s * 1.6}" font-size="${fs}" font-family="system-ui, sans-serif" fill="#e11d48" stroke="white" stroke-width="${fs / 5}" paint-order="stroke">${label}</text>`;
 }
