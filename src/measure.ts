@@ -63,14 +63,14 @@ export async function chooseScale(
   const vp = viewport ? [{ kind: "text" as const, key: "name", label: "Viewport name", value: viewport.name, placeholder: "e.g. Detail 3, Section A", required: true }] : [];
   const all: Field[] = viewport ? [] : [{ kind: "checkbox", key: "all", label: "Use for all pages", value: true }];
   const v = await openForm({
-    title: viewport?.title ?? (known ? "Calibrate from a known length" : "Set drawing scale"),
+    title: viewport?.title ?? (known ? "Calibrate from a known length" : "Set scale"),
     description: viewport
       ? known
         ? "Enter the real length of the line you drew. Measurements inside this viewport will use it."
         : "Measurements that start inside this viewport use its scale instead of the page's."
       : known
       ? "Enter the real length of the line you drew. Measurements on these pages will use it."
-      : `Current: ${current?.label ?? "none (measures in inches at full size)"}. Tip: for drawings without a printed scale, choose “Calibrate” in the Markup tools and draw over a known dimension.`,
+      : `Current: ${current?.label ?? "none (measures in inches at full size)"}. Tip: for drawings without a printed scale, choose “Calibrate scale” in the Measure tools and draw over a known dimension.`,
     fields: known
       ? [
           ...vp,

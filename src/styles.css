@@ -11,6 +11,8 @@
   --accent: #c8402b;
   --accent-ink: #ffffff;
   --accent-soft: #f7e3df;
+  /* Behind white text (primary buttons): at least 4.5:1 in both themes. */
+  --accent-fill: #c8402b;
   /* Accent for text and icons on light fills (meets WCAG AA contrast). */
   --accent-text: #a5321f;
   /* Text boxes and dropdowns. */
@@ -37,6 +39,7 @@
     --desk: #161514;
     --accent: #e2594a;
     --accent-soft: #3a2420;
+    --accent-fill: #c94a3a;
     --accent-text: #ff8b7c;
     --field-bg: #161514;
     --field-ink: #f1eeea;
@@ -167,13 +170,13 @@ body:not(.has-doc) .doc-only {
 }
 
 .btn.primary {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-ink);
-  border-color: var(--accent);
+  border-color: var(--accent-fill);
 }
 
 .btn.primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, black);
+  background: color-mix(in srgb, var(--accent-fill) 88%, black);
 }
 
 #toggle-sidebar[aria-pressed="true"] {
@@ -236,13 +239,25 @@ body:not(.has-doc) .title-wrap {
   display: none;
 }
 /* Too little room for a useful name: leave it to the window title. */
-@container (max-width: 140px) {
+@container (max-width: 110px) {
   .title-wrap {
     display: none;
   }
 }
 .toolbar > .group {
   flex: none;
+}
+/* Laptops: Open and Save become icons first (tooltips keep their names), so the file name has room. */
+@media (max-width: 1440px) {
+  .toolbar #open-btn,
+  .toolbar #save-btn {
+    font-size: 0;
+    gap: 0;
+  }
+  body:not(.has-doc) .toolbar #open-btn {
+    font-size: inherit;
+    gap: 6px;
+  }
 }
 /* Mid-size windows: Markup, Organize and Tools become icons (their names stay as tooltips). */
 @media (max-width: 1280px) {
@@ -2142,6 +2157,15 @@ body.presenting .tabbar {
   .org-tip {
     display: none;
   }
+  /* The bar scrolls sideways: Done stays pinned to its right edge so there's always a way out. */
+  .org-bar [data-org="done"] {
+    position: sticky;
+    right: 0;
+    order: 99;
+    margin-left: auto;
+    /* Bands of bar colour either side hide the buttons scrolling underneath. */
+    box-shadow: -16px 0 0 var(--chrome), 16px 0 0 var(--chrome);
+  }
   .style-controls {
     flex-wrap: nowrap;
   }
@@ -2185,7 +2209,8 @@ body.presenting .tabbar {
     gap: 8px;
   }
   .org-card {
-    width: 46vw;
+    /* Two columns: the grid's 20px padding each side and the 8px gap between. */
+    width: calc((100vw - 48px) / 2);
     height: auto;
   }
   .searchbar {
@@ -2230,7 +2255,7 @@ body.presenting .tabbar {
   right: -4px;
   padding: 0 5px;
   border-radius: 7px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
   font: 600 8px/14px system-ui, sans-serif;
 }
@@ -3183,6 +3208,19 @@ body.dragging .dropzone {
   .markup-bar .style-controls::-webkit-scrollbar { display: none; }
   .markup-bar .style-controls > * { flex: none; }
   .markup-bar > .org-sep { display: none; }
+  /* The how-to hint gets its own line under the tools: one line, always there, so the bar keeps its height. */
+  .markup-bar .markup-hint {
+    display: block;
+    flex: 1 1 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0 6px 2px;
+    min-height: 1.4em;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .menu { max-height: calc(100dvh - var(--toolbar-bottom, 50px) - 18px); }
 }
 

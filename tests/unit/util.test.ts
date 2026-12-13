@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { formatRanges, parseRanges, sniffKind } from "../../src/util";
+import { formatRanges, parseRanges, sniffKind, touchHint } from "../../src/util";
 import { area, formatArea, formatLength, length } from "../../src/measure";
 import { parseXfdf, toCsv, toXfdf } from "../../src/xfdf";
 
@@ -55,5 +55,14 @@ describe("XFDF and CSV", () => {
   it("quotes CSV cells", () => {
     const csv = toCsv([{ page: 1, type: "Note", author: "S", modified: "", contents: 'He said "hi", ok', status: "", replyTo: "" }]);
     expect(csv.split("\r\n")[1]).toBe('1,Note,S,,,,"He said ""hi"", ok"');
+  });
+});
+
+describe("touch hints", () => {
+  it("speaks of taps and drops keyboard-only steps", () => {
+    expect(touchHint("Click each corner · double-click or Enter to finish")).toBe("Tap each corner · double-tap to finish");
+    expect(touchHint("Click (or drag a box) and type · click away or Esc to finish")).toBe("Tap (or drag a box) and type");
+    expect(touchHint("Drag over anything, like a marker pen · hold Shift for a straight stroke")).toBe("Drag over anything, like a marker pen");
+    expect(touchHint("Click the centre, then the edge (or drag)")).toBe("Tap the centre, then the edge");
   });
 });

@@ -33,7 +33,7 @@ import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./
 import { Organizer } from "./organizer";
 import { Search } from "./search";
 import { buildToolsMenu, extractPages, runTool, type Progress, type ToolContext } from "./tools";
-import { baseName, download, fileKind, sniffKind } from "./util";
+import { baseName, download, fileKind, sniffKind, touchHint } from "./util";
 import { rememberZoomMode, Viewer, type ZoomMode } from "./viewer";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -170,7 +170,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     const scale = scaleFor(page, pts[0]);
     if (!state.info.scales[page] && viewportIndexAt(page, pts[0]) < 0 && !scaleHintShown && kind !== "angle") {
       scaleHintShown = true;
-      toast("No scale set for this page, so measuring at full size. Set one with the Scale tool.");
+      toast("No scale set for this page, so measuring at full size. Choose Set scale… in the Measure tools.");
     }
     let extras: MeasureExtras = {};
     const item = takeoff.current && takeoff.current.kind === kind ? takeoff.current : null;
@@ -219,7 +219,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
         count > 1 ? "rect" : a.type,
       );
     else showToolState(annotator.tool, annotator.style);
-    if (count > 1) $("markup-hint").textContent = `${count} markups selected · drag to move them · arrow keys nudge · Del deletes · colours and styles apply to all`;
+    if (count > 1) setHint(`${count} markups selected · drag to move them · arrow keys nudge · Del deletes · colours and styles apply to all`);
   },
 });
 
@@ -962,6 +962,27 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   ink: "Draw with the mouse, pen or finger",
 };
 
+/**
+ * On touch screens the hint speaks of taps and drags. Two-point tools (callout, distance, line…)
+ * only draw by dragging there, since a lifted finger can't hover to the second point.
+ */
+const TOUCH_HINTS: Partial<Record<ToolId, string>> = {
+  select: "Tap a markup to select it · drag to move it · double-tap to edit",
+  callout: "Drag from the target to where the box goes, then type",
+  line: "Drag from one end to the other",
+  arrow: "Drag from the tail to the tip",
+  "m-scale": "Drag along a dimension you know",
+  "m-distance": "Drag from one point to the other to measure",
+  "m-radius": "Drag from the centre to the edge",
+  "m-diameter": "Drag from the centre to the edge",
+  text: "Tap (or drag a box) and type · tap away to finish",
+};
+const coarsePointer = window.matchMedia("(pointer: coarse)");
+function setHint(text: string, tool?: ToolId): void {
+  const touch = coarsePointer.matches;
+  $("markup-hint").textContent = touch ? (tool && TOUCH_HINTS[tool]) || touchHint(text) : text;
+}
+
 const toHex = (c: [number, number, number]) => "#" + c.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
 const fromHex = (h: string): [number, number, number] => {
   const n = parseInt(h.slice(1), 16);
@@ -979,7 +1000,7 @@ const chest = new ToolChest({
     }
     annotator.select(null);
     annotator.setTool("chest");
-    $("markup-hint").textContent = `${tool.name}: click to place it · Esc when you're done`;
+    setHint(`${tool.name}: click to place it · Esc when you're done`);
   },
   preset: (t) => {
     if (!t.preset) return;
@@ -994,7 +1015,7 @@ document.querySelector('.tool-family[data-family="measure"]')?.after(chest.wrap)
 function showToolState(tool: ToolId, style: Style): void {
   for (const b of document.querySelectorAll<HTMLElement>(".tool-btn")) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
   showFamilyTool(tool);
-  $("markup-hint").textContent = TOOL_HINTS[tool] ?? "";
+  setHint(TOOL_HINTS[tool] ?? "", tool);
   showStyle(style, tool);
 }
 
@@ -1837,7 +1858,7 @@ const toolContext: ToolContext = {
     setMarkup(true);
     annotator.select(null);
     annotator.setTool("vsearch");
-    $("markup-hint").textContent = "Visual search: drag a box around the symbol to find · Esc to cancel";
+    setHint("Visual search: drag a box around the symbol to find · Esc to cancel");
     toast("Drag a box around the symbol you want to find.");
   },
 };
@@ -2232,6 +2253,16 @@ function toast(message: string, action?: { label: string; run: () => void }): vo
     });
     el.append(" ", b);
   }
+  // Sit above whatever is docked at the bottom (the Markups list, the organizer's tips line).
+  let bottom = 24;
+  for (const id of ["markups-dock", "organizer"]) {
+    const dock = document.getElementById(id);
+    const edge = id === "organizer" ? dock?.querySelector(".org-tip") : dock;
+    if (!dock || dock.hidden || !edge) continue;
+    const top = edge.getBoundingClientRect().top;
+    if (top > 0 && top < innerHeight) bottom = Math.max(bottom, innerHeight - top + 12);
+  }
+  el.style.bottom = `${bottom}px`;
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (el.hidden = true), action ? 10000 : 5000);
@@ -3405,7 +3436,7 @@ const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
     annotator.select(null);
     annotator.setTool(`m-${item.kind}` as ToolId);
     void annotator.setStyle({ color: item.color });
-    $("markup-hint").textContent = `Takeoff: ${item.name} · ${TOOL_HINTS[annotator.tool] ?? ""}`;
+    setHint(`Takeoff: ${item.name} · ${(coarsePointer.matches && TOUCH_HINTS[annotator.tool]) || TOOL_HINTS[annotator.tool] || ""}`);
     if (window.matchMedia("(max-width: 720px)").matches) {
       $("sidebar").classList.remove("open-mobile");
       $("toggle-sidebar").setAttribute("aria-pressed", "false");
