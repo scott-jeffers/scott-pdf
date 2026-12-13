@@ -2,6 +2,7 @@
 // Every request carries an id; the worker answers with the same id.
 
 import type { ButtonAction, CalcSpec, FormatSpec, ValidateSpec } from "./formcalc";
+import type { LabelFormat } from "./measurefmt";
 export type { ButtonAction, CalcSpec, FormatSpec, ValidateSpec } from "./formcalc";
 
 export interface PageSize {
@@ -146,7 +147,7 @@ export interface AnnotData {
   hatch?: HatchPattern;
   locked?: boolean;
   group?: string;
-  measure?: { kind: string; template: string; value: number; unit: string; depth?: number; slope?: number; slopeText?: string; cutouts?: number; subject?: string; cost?: number };
+  measure?: { kind: string; template: string; format?: LabelFormat; value: number; unit: string; depth?: number; slope?: number; slopeText?: string; cutouts?: number; subject?: string; cost?: number };
   quads?: number[][];
   vertices?: Pt[];
   ink?: Pt[][];
@@ -408,8 +409,8 @@ export type EditOp =
   | { op: "viewport-update"; page: number; index: number; viewport: Viewport }
   | { op: "viewport-delete"; page: number; index: number }
   /** A measurement's label: {value} stands for the calculated value. */
-  | { op: "measure-label"; page: number; id: number; template: string }
-  | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "volume" | "count" | "angle" | "radius" | "diameter" | "arc"; points: Pt[]; label: string; color: RGB; width: number; author?: string; value?: number; unit?: string; depth?: number; slope?: number; slopeText?: string; subject?: string; cost?: number }
+  | { op: "measure-label"; page: number; id: number; template: string; format?: LabelFormat }
+  | { op: "measure"; page: number; kind: "distance" | "perimeter" | "area" | "volume" | "count" | "angle" | "radius" | "diameter" | "arc"; points: Pt[]; label: string; color: RGB; width: number; author?: string; value?: number; unit?: string; depth?: number; slope?: number; slopeText?: string; subject?: string; cost?: number; template?: string; format?: LabelFormat }
   /** Depth (area → volume) and slope of a measurement; null removes. */
   | { op: "measure-props"; page: number; id: number; depth: number | null; slope: number | null; slopeText: string | null }
   /** Cut a hole out of an area measurement. */

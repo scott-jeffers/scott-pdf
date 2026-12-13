@@ -226,6 +226,34 @@ await markPage.waitForTimeout(800);
 check((await markPage.getAttribute("#undo-btn", "title")).includes("distance"), "measures a distance with two clicks");
 }
 
+// An area's label: just the area by default (flagged while there's no scale), centred in the
+// shape in the preview as in the result, and Edit label can stack the perimeter under it.
+if (!device?.hasTouch) {
+  await markPage.click('.tool-family[data-family="measure"] .family-main');
+  if (!(await markPage.$(".tool-menu:not([hidden])"))) await markPage.click('.tool-family[data-family="measure"] .family-main');
+  await markPage.click('.tool-menu:not([hidden]) [data-tool="m-area"]');
+  const corners = [[0.62, 0.55], [0.9, 0.55], [0.9, 0.7], [0.62, 0.7]].map(([x, y]) => [box.x + box.width * x, box.y + box.height * y]);
+  for (const [x, y] of corners) await markPage.mouse.click(x, y, { modifiers: ["Alt"] });
+  await markPage.mouse.move(corners[0][0], corners[0][1]);
+  const lines = await markPage.$$eval('#pages svg text[text-anchor="middle"]', (ts) => ts.map((t) => ({ text: t.textContent, r: t.getBoundingClientRect().toJSON() })));
+  const mid = lines.length ? (lines[0].r.y + lines[lines.length - 1].r.y + lines[lines.length - 1].r.height) / 2 : 0;
+  check(
+    lines.length === 2 && /sq in$/.test(lines[0].text) && lines[1].text === "(no scale set)" && Math.abs(lines[0].r.x + lines[0].r.width / 2 - (corners[0][0] + corners[1][0]) / 2) < 2 && Math.abs(mid - (corners[0][1] + corners[2][1]) / 2) < 3,
+    "previews an area's label centred in it: the area, flagged with no scale",
+  );
+  await markPage.keyboard.press("Enter");
+  await markPage.waitForTimeout(800);
+  await markPage.keyboard.press("Escape");
+  await markPage.click('[data-tool="select"]');
+  await markPage.mouse.dblclick(corners[0][0] + 6, corners[0][1] + 6);
+  await markPage.waitForSelector('dialog[open] [data-key="show"]');
+  await markPage.selectOption('dialog[open] [data-key="show"]', "both");
+  const shown = await markPage.textContent("dialog[open] .form-note");
+  await markPage.click("dialog[open] button[type=submit]");
+  await markPage.waitForTimeout(800);
+  check(/Perimeter/.test(shown) && /edit label/i.test(await markPage.getAttribute("#undo-btn", "title")), "Edit label stacks the perimeter under the area");
+}
+
 // Line styles: a dashed rectangle stays dashed (read back from the saved annotation).
 await markPage.click(drawFamily);
 if (!(await markPage.$(".tool-menu:not([hidden])"))) await markPage.click(drawFamily);

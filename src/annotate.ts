@@ -7,7 +7,8 @@ import { imageSize } from "./sign";
 import { openForm, showField } from "./dialog";
 import { Snapper, snapMarker, type SnapKind } from "./snap";
 import type { Viewer } from "./viewer";
-import type { MeasureKind } from "./engine/measurefmt";
+import type { LabelFormat, MeasureKind } from "./engine/measurefmt";
+import type { LabelLayout } from "./engine/measurelabel";
 import { calloutUpDown, calloutWidth, leadTo, placeCallout, type Box } from "./callout";
 import { arrowHeadPoints, squareField, stampFit } from "./shapes";
 
@@ -80,7 +81,8 @@ export interface AnnotatorHost {
   /** Ask for a signature or initials image (PNG), or null if cancelled. */
   signature(kind: "signature" | "initials"): Promise<ArrayBuffer | null>;
   /** Finish a measurement drawn on a page. */
-  measure(page: number, kind: MeasureKind | "calibrate", points: Pt[], style: Style): Promise<void>;
+  /** `label`: the label's template and format (copies keep the original's); else the tool's defaults. */
+  measure(page: number, kind: MeasureKind | "calibrate", points: Pt[], style: Style, label?: { template: string; format?: LabelFormat }): Promise<void>;
   /** A length typed while drawing, in points, or null if it doesn't read as one. */
   parseLength(page: number, text: string, at?: Pt): number | null;
   /** Viewports on a page, drawn as labelled frames while marking up. */
@@ -111,9 +113,10 @@ export interface AnnotatorHost {
   addLink(page: number, rect: { x: number; y: number; width: number; height: number }): void;
   /** Select an image on the page for moving, resizing, replacing or deleting. */
   pickImage(page: number, x: number, y: number): void;
-  /** Live reading while drawing a measurement. */
-  /** The calculated label; `full` gives what a finished measurement shows (areas add their perimeter). */
-  measureLabel(page: number, kind: MeasureKind, points: Pt[], full?: boolean): string;
+  /** A measurement's label as the finished one will show it (for previews while drawing). */
+  measureLabel(page: number, kind: MeasureKind, points: Pt[]): LabelLayout;
+  /** Change what a measurement's label shows and how. */
+  editMeasureLabel(a: AnnotData): Promise<void>;
   author(): string;
   onChange(): void;
   onToolChange(tool: ToolId, style: Style): void;
@@ -892,7 +895,7 @@ export class Annotator {
     const measures: MarkupClip["measures"] = [];
     for (const a of usable) {
       if (a.measure) {
-        measures.push({ kind: a.measure.kind as MeasureKind, pts: (a.line ? [...a.line] : a.vertices!).map(rel), color: a.color, width: a.borderWidth || 1 });
+        measures.push({ kind: a.measure.kind as MeasureKind, pts: (a.line ? [...a.line] : a.vertices!).map(rel), color: a.color, width: a.borderWidth || 1, label: a.measure.format ? { template: a.measure.template, format: a.measure.format } : undefined });
       } else {
         const sp = specOf(a, -center[0], -center[1]);
         sp.group = a.group ?? undefined;
@@ -920,7 +923,7 @@ export class Annotator {
     const n = specs.length + c.measures.length;
     if (specs.length) await this.host.edit({ op: "annot-add-many", page, specs, label: `${verb} ${n === 1 ? "markup" : `${n} markups`}` });
     for (const m of c.measures) {
-      await this.host.measure(page, m.kind, m.pts.map((p) => [p[0] + at[0], p[1] + at[1]] as Pt), { ...this.style, color: m.color ?? this.style.color, width: m.width });
+      await this.host.measure(page, m.kind, m.pts.map((p) => [p[0] + at[0], p[1] + at[1]] as Pt), { ...this.style, color: m.color ?? this.style.color, width: m.width }, m.label);
     }
     this.setTool("select");
     if (this.layers.has(page)) await this.reload([page]);
@@ -1054,26 +1057,7 @@ export class Annotator {
       const parent = (this.annots.get(a.page) ?? []).find((x) => x.id === a.replyTo);
       if (parent?.measure) return this.editContents(parent);
     }
-    if (a.measure && a.measure.kind !== "count") {
-      const pts: Pt[] = a.line ? [...a.line] : a.vertices ?? [];
-      const calculated = this.host.measureLabel(a.page, a.measure.kind === "area" ? "area" : a.measure.kind === "perimeter" ? "perimeter" : "distance", pts, true);
-      const auto = a.measure.template === "{value}";
-      const v = await openForm({
-        title: "Edit label",
-        fields: [
-          { kind: "checkbox", key: "auto", label: "Show the calculated value", value: auto, hint: `Now: ${calculated}. Updates when the scale or shape changes.` },
-          { kind: "textarea", key: "contents", label: "Label", value: auto ? calculated : a.measure.template, rows: 3, hint: "Type {value} where the measurement should go, e.g. North wall: {value}. It stays up to date." },
-        ],
-        submitLabel: "Save",
-        onChange: (values, form) => showField(form, "contents", !values.auto),
-      });
-      if (!v) return;
-      const text = String(v.contents);
-      // Text that's just today's number becomes the live value again.
-      const template = v.auto || text.trim() === calculated ? "{value}" : text;
-      await this.host.edit({ op: "measure-label", page: a.page, id: a.id, template });
-      return;
-    }
+    if (a.measure && a.measure.kind !== "count") return this.host.editMeasureLabel(a);
     const label = this.labelOf(a);
     if (label) {
       // Measurements: the label on the page and the markup's text change together.
@@ -1591,20 +1575,20 @@ export class Annotator {
         break;
       case "m-distance":
         // As the finished dimension: ticks at both ends and the length along the middle of the line.
-        g.svg.innerHTML = dimensionPreview([sx, sy], [ex, ey], this.host.measureLabel(g.page, "distance", [g.start, [ex, ey]]), color, w);
+        g.svg.innerHTML = dimensionPreview([sx, sy], [ex, ey], this.host.measureLabel(g.page, "distance", [g.start, [ex, ey]]).lines.join(" "), color, w);
         break;
       case "m-radius":
       case "m-diameter": {
         const r = Math.hypot(ex - sx, ey - sy);
         const kind = this.tool === "m-radius" ? "radius" : "diameter";
-        const text = this.host.measureLabel(g.page, kind, [g.start, [ex, ey]]);
+        const label = this.host.measureLabel(g.page, kind, [g.start, [ex, ey]]);
         const across = kind === "diameter" && r > 0 ? `<line x1="${2 * sx - ex}" y1="${2 * sy - ey}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}"/>` : `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}"/>`;
         // The circle and its label as they'll be; the line to the pointer is only a guide.
         g.svg.innerHTML =
           `<circle cx="${sx}" cy="${sy}" r="${r}" fill="none" stroke="${color}" stroke-width="${w}"/>` +
           across.replace("/>", ` stroke-dasharray="3 3" stroke-opacity="0.6"/>`) +
           `<circle cx="${sx}" cy="${sy}" r="1.5" fill="${color}"/>` +
-          measureLabelEl(text, [sx, sy - 12], color);
+          measureLabelEl(label, color);
         break;
       }
       case "line":
@@ -2002,25 +1986,12 @@ export class Annotator {
     const color = css(st.color);
     const shape = this.tool === "m-arc" && pts.length === 3 ? arcPoints(pts[0], pts[1], pts[2]) : pts;
     const area = (this.tool === "m-area" || this.tool === "m-volume") && pts.length > 2;
-    // The label where the finished measurement puts it (see addMeasurement): an area's in its middle,
-    // an angle's above its corner, a length's above its middle point.
-    let label = "";
-    let at: Pt = cursor;
-    if (area) {
-      label = this.host.measureLabel(page, "area", pts, this.tool === "m-area");
-      at = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
-    } else if (this.tool === "m-perimeter" && pts.length > 1) {
-      label = this.host.measureLabel(page, "perimeter", pts);
-      const mid = pts[Math.floor(pts.length / 2)];
-      at = [mid[0], mid[1] - 10];
-    } else if (this.tool === "m-angle" && pts.length === 3) {
-      label = this.host.measureLabel(page, "angle", pts);
-      at = [pts[1][0], pts[1][1] - 14];
-    } else if (this.tool === "m-arc" && pts.length === 3) {
-      label = this.host.measureLabel(page, "arc", shape);
-      const mid = shape[Math.floor(shape.length / 2)];
-      at = [mid[0], mid[1] - 10];
-    }
+    // The label as the finished measurement will have it (see layoutLabel).
+    let label: LabelLayout | null = null;
+    if (area) label = this.host.measureLabel(page, this.tool === "m-volume" ? "volume" : "area", pts);
+    else if (this.tool === "m-perimeter" && pts.length > 1) label = this.host.measureLabel(page, "perimeter", pts);
+    else if (this.tool === "m-angle" && pts.length === 3) label = this.host.measureLabel(page, "angle", pts);
+    else if (this.tool === "m-arc" && pts.length === 3) label = this.host.measureLabel(page, "arc", shape);
     // Guidance next to the pointer while a three-point measurement is half done.
     const hint = (this.tool === "m-angle" || this.tool === "m-arc") && pts.length === 2 ? (this.tool === "m-arc" ? "Click a point on the arc" : "Click the corner") : "";
     const space = this.tool === "m-space";
@@ -2029,7 +2000,7 @@ export class Annotator {
     this.poly.svg.innerHTML =
       `<polyline points="${shape.map((p) => p.join(",")).join(" ")}${closed && pts.length > 2 ? " " + pts[0].join(",") : ""}" ${closed && pts.length > 2 ? fill : `fill="none"`} stroke="${color}" stroke-width="${space ? 1.2 : Math.max(st.width, 0.75)}" stroke-dasharray="${dash}"/>` +
       this.poly.pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${color}"/>`).join("") +
-      (label ? measureLabelEl(label, at, color) : "") +
+      (label ? measureLabelEl(label, color) : "") +
       (hint ? `<text x="${cursor[0] + 8}" y="${cursor[1] - 8}" class="measure-readout" fill="${color}">${esc(hint)}</text>` : "");
   }
 
@@ -2238,7 +2209,7 @@ export function markupName(a: Pick<AnnotData, "type" | "callout" | "lineEnds" | 
 /** Markups copied with Ctrl+C, relative to their centre. Shared by every open document. */
 interface MarkupClip {
   specs: AnnotSpec[];
-  measures: { kind: MeasureKind; pts: Pt[]; color: RGB | null; width: number }[];
+  measures: { kind: MeasureKind; pts: Pt[]; color: RGB | null; width: number; label?: { template: string; format?: LabelFormat } }[];
   center: Pt;
   page: number;
   /** How many times it has been pasted where it was copied from (each paste steps down and right). */
@@ -2381,9 +2352,12 @@ function calloutTip(p: Pt, color: string): string {
   return `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="none" stroke="${color}" stroke-width="1.2"/><circle cx="${p[0]}" cy="${p[1]}" r="0.9" fill="${color}"/>`;
 }
 
-/** A measurement's label as the finished one is drawn: 10 pt, centred on `at`. */
-function measureLabelEl(text: string, at: Pt, color: string): string {
-  return `<text x="${at[0]}" y="${at[1] - 1}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="${color}" stroke="none">${esc(text)}</text>`;
+/** A measurement's label as MuPDF draws the finished one: each line centred, on its baseline. */
+function measureLabelEl(label: LabelLayout, color: string): string {
+  const cx = label.center[0];
+  return label.lines
+    .map((line, i) => `<text x="${cx}" y="${label.baselines[i]}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="${label.size}" fill="${color}" stroke="none" xml:space="preserve">${esc(line)}</text>`)
+    .join("");
 }
 
 /** A distance as the finished dimension line: ticks across both ends, the length along its middle. */

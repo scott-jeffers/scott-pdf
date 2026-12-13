@@ -5,6 +5,7 @@
 import * as mupdf from "mupdf";
 import { now } from "./clock";
 import type { AnnotData, AnnotSpec, Pt, XfdfAnnot } from "./protocol";
+import { readFormat } from "./measurefmt";
 
 /** Annotation types ScottPDF can draw and edit. Others are listed but left alone. */
 const EDITABLE = new Set(["Text", "FreeText", "Line", "Square", "Circle", "Polygon", "PolyLine", "Highlight", "Underline", "Squiggly", "StrikeOut", "Ink", "Stamp", "Caret", "FileAttachment", "Redact"]);
@@ -601,6 +602,7 @@ function measureInfo(a: mupdf.PDFAnnotation): { measure?: AnnotData["measure"] }
     measure: {
       kind: m.get(2).asString(),
       template: t.isString() ? t.asString() : "{value}",
+      format: readFormat(o.get("SPDFLabelFmt").isString() ? o.get("SPDFLabelFmt").asString() : null) ?? undefined,
       value: m.get(0).asNumber(),
       unit: m.get(1).asString(),
       depth: num("SPDFDepth"),
