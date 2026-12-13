@@ -267,6 +267,7 @@ export class Annotator {
     private host: AnnotatorHost,
   ) {
     this.snapper = new Snapper(engine);
+    this.snapper.onScanReady = (page) => this.updateScanLines(page);
     pagesEl.addEventListener("pointermove", (e) => this.onHover(e));
     pagesEl.addEventListener("pointerleave", () => this.clearHover());
     // Fingers on the page: one draws; a second one means pan or pinch, so drawing stops.
@@ -339,7 +340,7 @@ export class Annotator {
   }
 
   private marker(pt: Pt, kind: SnapKind): string {
-    return snapMarker(pt, kind, 4 / this.viewer.scale);
+    return snapMarker(pt, kind, 4 / this.viewer.scale, this.snapper.lastFromScan);
   }
 
   /** Before drawing starts: show what the pointer would snap to. */
@@ -531,7 +532,9 @@ export class Annotator {
     }
     this.tool = tool;
     this.clearHover();
-    if (SNAP_TOOLS.has(tool)) for (const p of this.layers.keys()) this.snapper.prepare(p);
+    // Scanned sheets are read for lines only once the pointer is on them.
+    if (SNAP_TOOLS.has(tool)) for (const p of this.layers.keys()) this.snapper.prepare(p, false);
+    this.updateScanLines();
     this.pagesEl.classList.toggle("drawing", tool !== "select");
     this.pagesEl.dataset.tool = tool;
     if (tool !== "select") this.select(null);
@@ -735,7 +738,39 @@ export class Annotator {
       }
       frag.append(box);
     }
+    const scan = this.scanLinesSvg(page);
+    if (scan) frag.prepend(scan);
     layer.replaceChildren(frag);
+  }
+
+  /** The lines found in a page's scan, drawn faintly, when they're asked to be shown. */
+  private scanLinesSvg(page: number): SVGSVGElement | null {
+    if (!SNAP_TOOLS.has(this.tool) || !this.snapper.enabled || !this.snapper.settings.scans || !this.snapper.settings.showScans) return null;
+    const segs = this.snapper.scanSegments(page);
+    const size = this.viewer.document?.pages[page];
+    if (!segs || !size) return null;
+    const svg = document.createElementNS(SVG, "svg");
+    svg.classList.add("draw-preview", "scan-lines");
+    svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
+    svg.style.width = `${size.width}px`;
+    svg.style.height = `${size.height}px`;
+    let d = "";
+    for (let i = 0; i < segs.length; i += 4) d += `M${segs[i].toFixed(1)} ${segs[i + 1].toFixed(1)}L${segs[i + 2].toFixed(1)} ${segs[i + 3].toFixed(1)}`;
+    svg.innerHTML = `<path d="${d}" fill="none" stroke="#0ea5e9" stroke-opacity="0.75" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+    return svg;
+  }
+
+  /** Show, refresh or hide the scanned lines on pages on screen (or one page). */
+  updateScanLines(page?: number): void {
+    for (const p of page === undefined ? [...this.layers.keys()] : [page]) {
+      const layer = this.layers.get(p);
+      if (!layer) continue;
+      const old = layer.querySelector(":scope > svg.scan-lines");
+      const svg = this.scanLinesSvg(p);
+      if (svg && old) old.replaceWith(svg);
+      else if (svg) layer.prepend(svg);
+      else old?.remove();
+    }
   }
 
   select(target: { page: number; id: number } | null): void {

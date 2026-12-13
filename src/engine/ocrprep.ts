@@ -14,23 +14,34 @@ const LARGE_IMAGE = 0.1;
 /** Letters over a picture before it counts as already recognized. */
 const MIN_CHARS = 20;
 
-/** Bounds of the pictures on a page (in page space, from the page's top-left), largest first. */
-function largeImages(page: mupdf.Page): Box[] {
+export interface PageImage {
+  /** Bounds in page space, from the page's top-left. */
+  box: Box;
+  /** The picture's own pixels per page point (its scan resolution / 72). */
+  density: number;
+}
+
+/** The large pictures on a page (possible scans), largest first. */
+export function largeImages(page: mupdf.Page): PageImage[] {
   const [ox, oy, ox1, oy1] = page.getBounds();
   const pageArea = Math.max(1, (ox1 - ox) * (oy1 - oy));
-  const boxes: Box[] = [];
-  const add = (ctm: mupdf.Matrix) => {
+  const boxes: PageImage[] = [];
+  const add = (img: mupdf.Image, ctm: mupdf.Matrix) => {
     // An image fills the unit square under its matrix.
     const [a, b, c, d, e, f] = ctm;
     const xs = [e, a + e, c + e, a + c + e];
     const ys = [f, b + f, d + f, b + d + f];
     const box: Box = [Math.max(ox, Math.min(...xs)) - ox, Math.max(oy, Math.min(...ys)) - oy, Math.min(ox1, Math.max(...xs)) - ox, Math.min(oy1, Math.max(...ys)) - oy];
     const area = (box[2] - box[0]) * (box[3] - box[1]);
-    if (box[2] > box[0] && box[3] > box[1] && area >= LARGE_IMAGE * pageArea) boxes.push(box);
+    if (box[2] > box[0] && box[3] > box[1] && area >= LARGE_IMAGE * pageArea) {
+      // Pixels per point, from the whole picture (before clipping to the page).
+      const full = Math.abs(a * d - b * c);
+      boxes.push({ box, density: full > 0 ? Math.sqrt((img.getWidth() * img.getHeight()) / full) : 1 });
+    }
   };
   const dev = new mupdf.Device({
-    fillImage: (_img, ctm) => add(ctm),
-    fillImageMask: (_img, ctm) => add(ctm),
+    fillImage: (img, ctm) => add(img, ctm),
+    fillImageMask: (img, ctm) => add(img, ctm),
   });
   try {
     page.run(dev, mupdf.Matrix.identity);
@@ -38,7 +49,8 @@ function largeImages(page: mupdf.Page): Box[] {
     dev.close();
     dev.destroy();
   }
-  return boxes.sort((p, q) => (q[2] - q[0]) * (q[3] - q[1]) - (p[2] - p[0]) * (p[3] - p[1]));
+  const area = (b: Box) => (b[2] - b[0]) * (b[3] - b[1]);
+  return boxes.sort((p, q) => area(q.box) - area(p.box));
 }
 
 /** Boxes of the letters already on a page (in page space, from the page's top-left). */
@@ -71,7 +83,7 @@ export function pageIsSearchable(doc: mupdf.Document, index: number): boolean {
   const page = doc.loadPage(index);
   try {
     const letters = letterBoxes(page);
-    const images = largeImages(page);
+    const images = largeImages(page).map((i) => i.box);
     if (!images.length) return letters.length > MIN_CHARS;
     return images.every((img) => {
       let n = 0;
