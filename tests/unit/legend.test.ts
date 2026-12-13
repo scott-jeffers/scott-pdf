@@ -86,6 +86,18 @@ describe("legend layout", () => {
     ]);
   });
 
+  it("lets each row pick its own columns, or none", () => {
+    const rows = legendRowsOf(sheet(), 0);
+    const area = rows.find((r) => r.label === "Area")!.key;
+    const line = rows.find((r) => r.label === "Line")!.key;
+    const texts = (o: LegendOptions) => layoutLegend("Legend", rows, o).prims.filter((p) => p.t === "text").map((p) => (p as { text: string }).text);
+    // None everywhere: symbol and name only, no headings.
+    expect(texts({ ...DEFAULT_LEGEND, columns: "none" })).toEqual(["Legend", "Area", "Line", "A", "Note"]);
+    // Area shows its total only, the line shows nothing, the note keeps the legend's count.
+    const mixed = texts({ ...DEFAULT_LEGEND, columns: "count", rows: { [area]: { columns: "total" }, [line]: { columns: "none" } } });
+    expect(mixed).toEqual(["Legend", "Count", "Total", "Area", "11 sq ft", "Line", "A", "Note", "1"]);
+  });
+
   it("grows in proportion to its text size, so a corner drag can scale it", () => {
     const rows = legendRowsOf(sheet(), 0);
     const a = layoutLegend("Legend", rows, DEFAULT_LEGEND);
