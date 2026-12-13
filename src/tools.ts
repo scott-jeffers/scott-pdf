@@ -862,12 +862,17 @@ export const TOOLS: Tool[] = [
         ctx.toast(stopped ? "Stopped. No pages were changed." : "No text was found on those pages.");
         return;
       }
-      if (!(await ctx.edit({ op: "ocr-text", pages: results }))) return;
+      const info = (await ctx.edit({ op: "ocr-text", pages: results })) as { count?: number } | null;
+      if (!info) return;
+      // Words already on the page as real text aren't added twice.
+      const added = info.count ?? total;
       const withText = results.filter((r) => r.words.length).length;
       ctx.toast(
         stopped
           ? `Stopped. The ${withText} page${withText === 1 ? "" : "s"} already done ${withText === 1 ? "is" : "are"} now searchable; run OCR again to finish the rest (it skips pages that have text).`
-          : `Recognized ${total.toLocaleString()} words on ${withText} page${withText === 1 ? "" : "s"}. They're now searchable.`,
+          : !added
+            ? "That text was already on the page, so nothing was added."
+            : `Recognized ${added.toLocaleString()} words on ${withText} page${withText === 1 ? "" : "s"}. They're now searchable.`,
       );
     },
   },

@@ -15,6 +15,7 @@ import { replaceBlock, replaceLine, writeParagraph, type TextWriter } from "./te
 import { addFields, copyAnnotsWithin, copyPageAnnots, rearrangeKeepingForm } from "./pagecopy";
 import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers, flattenLayers } from "./extras";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField, recalculate } from "./forms";
+import { withoutExistingText } from "./ocrprep";
 
 type Rect = [number, number, number, number];
 
@@ -191,8 +192,12 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
       return "Convert to PDF/A";
     }
     case "ocr-text": {
-      for (const p of op.pages) addInvisibleText(doc, p.page, p.words);
-      lastCount = op.pages.reduce((n, p) => n + p.words.length, 0);
+      lastCount = 0;
+      for (const p of op.pages) {
+        const words = withoutExistingText(doc, p.page, p.words);
+        addInvisibleText(doc, p.page, words);
+        lastCount += words.length;
+      }
       return "Recognize text";
     }
     case "compare": {
