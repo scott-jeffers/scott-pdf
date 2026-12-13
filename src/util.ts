@@ -224,3 +224,19 @@ export function downloadFiles(files: { name: string; data: Uint8Array; type: str
   if (files.length === 1) download(files[0].data as BlobPart, files[0].name, files[0].type);
   else download(zip(files), zipName, "application/zip");
 }
+
+/** Rewords a mouse hint for fingers: taps instead of clicks, no keyboard-only steps. */
+export function touchHint(text: string): string {
+  return text
+    .split(" · ")
+    .filter((part) => !/\b(Esc|Shift|Del|Ctrl|arrow keys)\b/.test(part))
+    .map((part) =>
+      part
+        .replace(/double-click or Enter/g, "double-tap")
+        .replace(/double-click/g, "double-tap")
+        .replace(/\bClick/g, "Tap")
+        .replace(/\bclick/g, "tap")
+        .replace(/ \(or drag\)/g, ""),
+    )
+    .join(" · ");
+}

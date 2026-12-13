@@ -191,7 +191,9 @@ export function groupTools(bar: HTMLElement, pick: (tool: string) => void): (too
   (snap ?? anchor)?.after(sep);
 
   document.addEventListener("pointerdown", (e) => {
-    if (openMenu && !(e.target as HTMLElement).closest(".tool-menu, .family-more")) closeMenus();
+    // Any other ▾ (the Tool Chest's, Snap's) opens its own menu, so this one closes.
+    const t = e.target as HTMLElement;
+    if (openMenu && !t.closest(".tool-menu") && !openMenu.more.contains(t)) closeMenus();
   });
   window.addEventListener("resize", closeMenus);
   bar.addEventListener("scroll", closeMenus);
