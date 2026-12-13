@@ -33,6 +33,7 @@ import { getAttachment, imagePng, listAttachments, listImages, listLayers } from
 import { pageStructure, reflowToPdf, searchPage, searchRegex, textAt } from "./convert";
 import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetadata, readViewports, saveOptionString, type EncryptionState } from "./edit";
 import { exportAnnots, readAnnots, textQuads } from "./annots";
+import { pageIsSearchable } from "./ocrprep";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -751,14 +752,7 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
     return adoptCreated(created);
   },
   "page-has-text": ({ pages }) =>
-    pages.map((i) => {
-      const page = requireDoc().loadPage(i);
-      const st = page.toStructuredText("");
-      const has = st.asText().replace(/\s/g, "").length > 20;
-      st.destroy();
-      page.destroy();
-      return has;
-    }),
+    pages.map((i) => pageIsSearchable(requireDoc(), i)),
   "form-data": () => formData(requireDoc()),
   close: () => {
     closeDocument();

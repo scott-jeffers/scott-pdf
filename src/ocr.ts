@@ -136,18 +136,33 @@ export interface OcrWord {
 
 type Recognized = Awaited<ReturnType<TesseractWorker["recognize"]>>["data"];
 
+/** A word worth keeping: it has a letter or digit, and short ones need to be sure.
+ *  On drawings, line work (leaders, hatching, wall ends) reads as "|", "=", "Il"
+ *  and the like at low confidence; those would turn up in search and selection. */
+export function keepWord(text: string, confidence: number): boolean {
+  const t = text.trim();
+  if (!t || confidence < 30) return false;
+  const alnum = t.replace(/[^\p{L}\p{N}]/gu, "").length;
+  if (!alnum) return false;
+  if (alnum <= 2 && confidence < 60) return false;
+  return true;
+}
+
 function wordsFrom(data: Recognized, dpi: number): OcrWord[] {
   const k = 72 / dpi;
   const words: OcrWord[] = [];
   for (const block of data.blocks ?? [])
     for (const para of block.paragraphs)
-      for (const line of para.lines)
-        for (const word of line.words) {
-          if (word.confidence < 30 || !word.text.trim()) continue;
-          // Use the line's height for every word so the text layer lines up evenly.
-          const top = Math.min(word.bbox.y0, line.bbox.y0);
-          const bottom = Math.max(word.bbox.y1, line.bbox.y1);
-          words.push({ text: word.text, x: word.bbox.x0 * k, y: top * k, width: (word.bbox.x1 - word.bbox.x0) * k, height: (bottom - top) * k });
-        }
+      for (const line of para.lines) {
+        const kept = line.words.filter((w) => keepWord(w.text, w.confidence));
+        if (!kept.length) continue;
+        // Give every word on a line the same height so the text layer lines up
+        // evenly. Take it from the words kept, not the whole line: on drawings a
+        // line often includes a leader or wall line that makes it far too tall.
+        const top = Math.min(...kept.map((w) => w.bbox.y0));
+        const bottom = Math.max(...kept.map((w) => w.bbox.y1));
+        for (const word of kept)
+          words.push({ text: word.text.trim(), x: word.bbox.x0 * k, y: top * k, width: (word.bbox.x1 - word.bbox.x0) * k, height: (bottom - top) * k });
+      }
   return words;
 }
