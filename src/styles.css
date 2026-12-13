@@ -2369,7 +2369,8 @@ body.presenting .tabbar {
 [data-family="forms"] { --tool: var(--c-form); }
 [data-family="chest"] { --tool: var(--c-file); }
 [data-family="measure"],
-#scale-btn { --tool: var(--c-measure); }
+#scale-btn,
+#labels-btn { --tool: var(--c-measure); }
 
 /* At rest the family colour is softened toward the text colour, so it guides
    the eye without competing with the colour swatches; the chosen tool is full colour. */
@@ -2400,7 +2401,8 @@ body.presenting .tabbar {
 }
 
 .tool-btn[data-tool]:not([data-tool="select"]),
-#scale-btn {
+#scale-btn,
+#labels-btn {
   color: var(--tool);
 }
 

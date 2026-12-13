@@ -24,7 +24,10 @@ import { engineImage, formatRanges, parseRanges } from "./util";
 import { groupTools } from "./toolgroups";
 import type { SnapSettings } from "./snap";
 import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme";
-import { DEFAULT_SCALE, area as polyArea, chooseScale, formatArea, formatLength, length as polyLength, measureText, measureOf, parseLength, parseSlope, scaleAt, type MeasureKind, type MeasureExtras } from "./measure";
+import { DEFAULT_SCALE, chooseScale, formatLength, length as polyLength, measureOf, parseLength, parseSlope, scaleAt, type MeasureKind, type MeasureExtras } from "./measure";
+import { labelSpot, labelText, layoutLabel } from "./engine/measurelabel";
+import { UNIT_FEET } from "./engine/measurefmt";
+import { KIND_NAMES, kindOfTool, labelDefaults, labelDialog, saveLabelDefaults, type LabelSettings } from "./measurelabels";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
 import { Organizer } from "./organizer";
@@ -97,13 +100,16 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   addLink: (page, rect) => void addLinkDialog(page, rect),
   snapshot: (page, rect) => void snapshot(page, rect),
   pickImage: (page, x, y) => void pickImage(page, x, y),
-  measureLabel(page, kind, pts, full) {
+  measureLabel(page, kind, pts) {
     const scale = scaleFor(page, pts[0]);
-    if (full) return measureText(kind, pts, scale);
-    if (kind === "area") return `${formatArea(polyArea(pts), scale)}`;
-    if (kind === "distance" || kind === "perimeter") return formatLength(polyLength(pts), scale);
-    return measureOf(kind as MeasureKind, pts, scale).text;
+    const d = labelDefaults(kind);
+    const m = measureOf(kind, pts, scale, {}, d.format);
+    // A volume's depth is asked for after it's drawn: until then it shows its area.
+    const template = kind === "volume" ? "{value}" : d.template;
+    const text = labelText(template, m.text, m.parts, scale === DEFAULT_SCALE, kind === "distance");
+    return layoutLabel(kind, text, pts, d.format, labelSpot(kind, pts));
   },
+  editMeasureLabel: (a) => editMeasureLabel(a),
   notify: (text) => toast(text),
   parseLength: (page, text, at) => parseLength(text, scaleFor(page, at)),
   viewports: (page) => state.info?.viewports?.[page] ?? [],
@@ -147,7 +153,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     await this.measure(page, kind, r.points, style);
   },
   addViewport: (page, rect) => void addViewport(page, rect),
-  async measure(page, kind, pts, style) {
+  async measure(page, kind, pts, style, copied) {
     if (!state.info) return;
     if (kind === "calibrate") {
       const vi = viewportIndexAt(page, pts[0]);
@@ -175,13 +181,14 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
       if (!props) return;
       extras = { depth: props.depth ?? undefined, slope: props.slope ?? undefined, slopeText: props.slopeText ?? undefined };
     }
-    const m = measureOf(kind, pts, scale, extras);
-    let label = m.text;
+    const labels = kind === "count" ? null : copied?.format ? { template: copied.template, format: copied.format } : labelDefaults(kind);
+    const m = measureOf(kind, pts, scale, extras, labels?.format);
+    let label = labels ? labelText(labels.template, m.text, m.parts, scale === DEFAULT_SCALE, kind === "distance") : m.text;
     if (kind === "count") {
       countIndex++;
       label = `Count ${countIndex}`;
     }
-    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras, subject: item?.name, cost: item?.cost });
+    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras, subject: item?.name, cost: item?.cost, template: labels?.template, format: labels?.format });
   },
   author: authorName,
   onChange: () => {
@@ -2301,6 +2308,7 @@ onInstallAvailability((available) => ($("install-btn").hidden = !available));
 $("install-btn").addEventListener("click", () => void install(appHost));
 void afterStart(appHost);
 
+$("labels-btn").addEventListener("click", () => void editLabelDefaults());
 $("scale-btn").addEventListener("click", async () => {
   if (!state.info) return;
   const page = viewer.currentPage;
@@ -3295,6 +3303,81 @@ function viewportIndexAt(page: number, pt: Pt | undefined): number {
 }
 
 /** The scale measurements use at a point: its viewport's, else the page's. */
+/** Edit label: what a measurement's label shows and how its numbers are written. */
+async function editMeasureLabel(a: AnnotData): Promise<void> {
+  const m = a.measure;
+  if (!m) return;
+  const kind = m.kind;
+  const pts: Pt[] = a.line ? [...a.line] : a.vertices ?? [];
+  if (kind === "radius" || kind === "diameter") {
+    const r = a.rect.width / 2;
+    pts.splice(0, pts.length, [a.rect.x + r, a.rect.y + r], [a.rect.x + 2 * r, a.rect.y + r]);
+  }
+  const scale = scaleFor(a.page, pts[0]);
+  // Older measurements: an area's label also gave its perimeter.
+  const legacy = !m.format ? { area: "{value}\n{perimeter}", volume: "{value}\n{area} × {depth}" }[kind as string] : undefined;
+  const template = legacy ? m.template.replaceAll("{value}", legacy) : m.template;
+  const current: LabelSettings = { template, format: m.format ?? labelDefaults(kind).format };
+  const extras: MeasureExtras = { depth: m.depth, slope: m.slope, slopeText: m.slopeText };
+  const res = await labelDialog({
+    kind,
+    unit: scale.unit,
+    settings: current,
+    title: "Edit label",
+    forDefaults: false,
+    preview: (s) => {
+      const v = measureOf(kind as MeasureKind, pts, scale, extras, s.format);
+      return labelText(s.template, v.text, v.parts, scale === DEFAULT_SCALE, kind === "distance");
+    },
+  });
+  if (!res) return;
+  const settings = { template: res.template, format: res.format };
+  if (res.makeDefault) saveLabelDefaults(kind, settings);
+  await edit({ op: "measure-label", page: a.page, id: a.id, ...settings });
+}
+
+/** Labels for new measurements: the defaults for the measuring tool in use (or last used). */
+async function editLabelDefaults(): Promise<void> {
+  let kind = kindOfTool(annotator.tool);
+  if (!kind) {
+    try {
+      kind = kindOfTool(JSON.parse(localStorage.getItem("scottpdf.toolFamilies") ?? "{}").measure ?? "") ;
+    } catch {
+      kind = null;
+    }
+  }
+  kind ??= "area";
+  const page = viewer.currentPage;
+  // Defaults are for every page: with no scale set here, show them as they'd be in feet.
+  const here = scaleFor(page);
+  const scale = here === DEFAULT_SCALE ? { unitsPerPoint: 1 / 18, unit: "ft", label: "" } : here;
+  // A sample to preview with: a 12' × 10' 6" room, or a 12' 4 1/2" line, at this page's scale.
+  const ft = (f: number) => f / UNIT_FEET[scale.unit] / scale.unitsPerPoint;
+  const sample: Pt[] =
+    kind === "area" || kind === "volume"
+      ? [[0, 0], [ft(12), 0], [ft(12), ft(10.5)], [0, ft(10.5)]]
+      : kind === "angle"
+        ? [[ft(10), 0], [0, 0], [ft(5), ft(5)]]
+        : [[0, 0], [ft(12.375), 0]];
+  const extras: MeasureExtras = kind === "volume" ? { depth: (4 / 12) / UNIT_FEET[scale.unit] } : {};
+  const res = await labelDialog({
+    kind,
+    unit: scale.unit,
+    settings: labelDefaults(kind),
+    title: `Labels for new ${KIND_NAMES[kind]} measurements`,
+    description: "Measurements already on the page keep their own labels: change one with Edit label (double-click it).",
+    forDefaults: true,
+    submitLabel: "Use for new measurements",
+    preview: (s) => {
+      const v = measureOf(kind as MeasureKind, sample, scale, extras, s.format);
+      return labelText(s.template, v.text, v.parts, false, kind === "distance");
+    },
+  });
+  if (!res) return;
+  saveLabelDefaults(kind, { template: res.template, format: res.format });
+  toast(`New ${KIND_NAMES[kind]} measurements will use these labels.`);
+}
+
 function scaleFor(page: number, pt?: Pt): PageScale {
   return scaleAt(state.info?.scales[page] ?? DEFAULT_SCALE, state.info?.viewports?.[page], pt);
 }

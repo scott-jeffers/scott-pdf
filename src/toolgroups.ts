@@ -22,7 +22,7 @@ export const FAMILIES: Family[] = [
     id: "measure",
     label: "Measure",
     tools: ["m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-fill", "m-space", "m-viewport", "m-scale"],
-    extras: ["scale-btn"],
+    extras: ["scale-btn", "labels-btn"],
   },
 ];
 

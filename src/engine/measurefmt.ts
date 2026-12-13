@@ -23,38 +23,83 @@ export function area(pts: Pt[]): number {
   return Math.abs(a) / 2;
 }
 
-export function formatLength(points: number, scale: PageScale): string {
-  const v = points * scale.unitsPerPoint;
-  if (scale.unit === "ft") {
-    // Feet and inches to the nearest 1/8".
-    let totalEighths = Math.round(v * 12 * 8);
-    const feet = Math.floor(totalEighths / 96);
-    totalEighths -= feet * 96;
-    const inches = Math.floor(totalEighths / 8);
-    let frac = totalEighths % 8;
-    let den = 8;
-    while (frac && frac % 2 === 0) {
-      frac /= 2;
-      den /= 2;
-    }
-    const inch = `${inches}${frac ? ` ${frac}/${den}` : ""}"`;
-    return feet ? `${feet}' ${inch}` : inch;
+/**
+ * How a measurement's numbers are written. Stored with each measurement (so a label
+ * recalculates the same way) and remembered per tool for new ones.
+ */
+export interface LabelFormat {
+  /** Lengths in feet (and inches): feet-inches (5' 8 1/2") or decimals (5.71'). */
+  lengths: "ft-in" | "decimal";
+  /** Feet-inches round to 1/n of an inch: 1, 2, 4, 8 or 16. */
+  frac: number;
+  /** Decimal places for decimal lengths, areas, volumes and angles. */
+  decimals: number;
+  /** How areas are written: "sq" (sq ft), "abbr" (SF) or "sup" (ft²). */
+  areaUnit: "sq" | "abbr" | "sup";
+  /** Text size of the label on the page, in points. */
+  size: number;
+  /** Shrink an area's label so it fits inside the shape. */
+  fit: boolean;
+}
+
+export const DEFAULT_FORMAT: LabelFormat = { lengths: "ft-in", frac: 8, decimals: 2, areaUnit: "sq", size: 10, fit: true };
+
+/** A stored format, filled in from the defaults (null if there is none: an older measurement). */
+export function readFormat(json: string | null | undefined): LabelFormat | null {
+  if (!json) return null;
+  try {
+    const f = JSON.parse(json) as Partial<LabelFormat>;
+    return { ...DEFAULT_FORMAT, ...f };
+  } catch {
+    return null;
   }
-  if (scale.unit === "in") return `${v.toFixed(2)}"`;
-  return `${v.toFixed(v < 10 ? 3 : 2)} ${scale.unit}`;
 }
 
-export function formatArea(points2: number, scale: PageScale): string {
+const fixed = (v: number, d: number) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+/** Inches to the nearest 1/den, written as 8 1/2". */
+function feetInches(feetValue: number, den: number, withFeet: boolean): string {
+  let total = Math.round(feetValue * 12 * den);
+  const feet = withFeet ? Math.floor(total / (12 * den)) : 0;
+  total -= feet * 12 * den;
+  const inches = Math.floor(total / den);
+  let frac = total % den;
+  let d = den;
+  while (frac && frac % 2 === 0) {
+    frac /= 2;
+    d /= 2;
+  }
+  const inch = `${inches}${frac ? ` ${frac}/${d}` : ""}"`;
+  return feet ? `${feet}' ${inch}` : inch;
+}
+
+export function formatLength(points: number, scale: PageScale, fmt?: LabelFormat | null): string {
+  const v = points * scale.unitsPerPoint;
+  if (!fmt) {
+    // How measurements made before label options were written.
+    if (scale.unit === "ft") return feetInches(v, 8, true);
+    if (scale.unit === "in") return `${v.toFixed(2)}"`;
+    return `${v.toFixed(v < 10 ? 3 : 2)} ${scale.unit}`;
+  }
+  if (scale.unit === "ft") return fmt.lengths === "ft-in" ? feetInches(v, fmt.frac, true) : `${fixed(v, fmt.decimals)}'`;
+  if (scale.unit === "in") return fmt.lengths === "ft-in" ? feetInches(v / 12, fmt.frac, false) : `${fixed(v, fmt.decimals)}"`;
+  return `${fixed(v, fmt.decimals)} ${scale.unit}`;
+}
+
+/** The unit an area is written in: sq ft, SF or ft². */
+export function areaUnitName(unit: string, style: LabelFormat["areaUnit"] = "sq"): string {
+  if (style === "sup") return `${unit}²`;
+  if (style === "abbr" && (unit === "ft" || unit === "yd")) return unit === "ft" ? "SF" : "SY";
+  return unit === "ft" || unit === "in" || unit === "yd" ? `sq ${unit}` : `${unit}²`;
+}
+
+export function formatArea(points2: number, scale: PageScale, fmt?: LabelFormat | null): string {
   const v = points2 * scale.unitsPerPoint * scale.unitsPerPoint;
-  const unit = scale.unit === "ft" ? "sq ft" : scale.unit === "in" ? "sq in" : `${scale.unit}²`;
-  return `${v.toLocaleString(undefined, { maximumFractionDigits: v < 100 ? 2 : 1 })} ${unit}`;
-}
-
-
-/** The calculated label for a measurement's shape: a length, or an area with its perimeter. */
-export function measureText(kind: string, pts: Pt[], scale: PageScale): string {
-  if (kind === "area") return `${formatArea(area(pts), scale)} (perimeter ${formatLength(length(pts, true), scale)})`;
-  return formatLength(length(pts), scale);
+  if (!fmt) {
+    const unit = scale.unit === "ft" ? "sq ft" : scale.unit === "in" ? "sq in" : `${scale.unit}²`;
+    return `${v.toLocaleString(undefined, { maximumFractionDigits: v < 100 ? 2 : 1 })} ${unit}`;
+  }
+  return `${fixed(v, fmt.decimals)} ${areaUnitName(scale.unit, fmt.areaUnit)}`;
 }
 
 /** The raw value in real units (square units for areas). */
@@ -82,8 +127,8 @@ export interface MeasureExtras {
 /** Length units in feet, for converting depths and typed lengths. */
 export const UNIT_FEET: Record<string, number> = { in: 1 / 12, ft: 1, yd: 3, mi: 5280, mm: 1 / 304.8, cm: 1 / 30.48, m: 1 / 0.3048, km: 1000 / 0.3048 };
 
-function volumeText(cubic: number, unit: string): string {
-  const n = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: v < 100 ? 2 : 1 });
+function volumeText(cubic: number, unit: string, fmt?: LabelFormat | null): string {
+  const n = (v: number) => (fmt ? fixed(v, fmt.decimals) : v.toLocaleString(undefined, { maximumFractionDigits: v < 100 ? 2 : 1 }));
   // Imperial volumes read best in cubic yards (concrete, earthwork) with cubic feet alongside.
   if (unit === "ft") return `${n(cubic / 27)} cu yd (${n(cubic)} cu ft)`;
   if (unit === "in") return `${n(cubic)} cu in`;
@@ -99,39 +144,54 @@ function angleAt(a: Pt, v: Pt, c: Pt): number {
   return d;
 }
 
-/** Value, unit and label for a measurement's shape on a page with this scale. */
-export function measureOf(kind: MeasureKind, pts: Pt[], scale: PageScale, x: MeasureExtras = {}): { value: number; unit: string; text: string } {
+/** What a label can show besides its main value: {perimeter}, {area} and {depth}. */
+export type LabelParts = Record<string, string>;
+
+/**
+ * Value, unit and label for a measurement's shape on a page with this scale. With a format,
+ * `text` is just the main value (an area without its perimeter) and `parts` has the rest;
+ * without one, it's the label older measurements had.
+ */
+export function measureOf(kind: MeasureKind, pts: Pt[], scale: PageScale, x: MeasureExtras = {}, fmt?: LabelFormat | null): { value: number; unit: string; text: string; parts: LabelParts } {
   const slope = x.slope && x.slope > 1 ? x.slope : 1;
   const slopeNote = slope > 1 ? ` @ ${x.slopeText ?? `×${slope.toFixed(3)}`}` : "";
   const u = scale.unitsPerPoint;
   switch (kind) {
     case "count":
-      return { value: 1, unit: "items", text: "" };
+      return { value: 1, unit: "items", text: "", parts: {} };
     case "angle": {
       const deg = pts.length >= 3 ? angleAt(pts[0], pts[1], pts[2]) : 0;
-      return { value: deg, unit: "°", text: `${deg.toFixed(1)}°` };
+      return { value: deg, unit: "°", text: `${fmt ? fixed(deg, Math.min(fmt.decimals, 1)) : deg.toFixed(1)}°`, parts: {} };
     }
     case "radius":
     case "diameter": {
       const r = pts.length >= 2 ? Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) : 0;
       const len = kind === "radius" ? r : r * 2;
-      return { value: len * u, unit: scale.unit, text: `${kind === "radius" ? "R" : "Ø"} ${formatLength(len, scale)}` };
+      return { value: len * u, unit: scale.unit, text: `${kind === "radius" ? "R" : "Ø"} ${formatLength(len, scale, fmt)}`, parts: {} };
     }
     case "area":
     case "volume": {
       const net = Math.max(0, area(pts) - (x.holes ?? []).reduce((s, h) => s + area(h), 0)) * slope;
-      const perim = `perimeter ${formatLength(length(pts, true) * slope, scale)}`;
+      const perimeter = formatLength(length(pts, true) * slope, scale, fmt);
+      const areaText = formatArea(net, scale, fmt);
       if (kind === "volume" && x.depth) {
         const cubic = net * u * u * x.depth;
-        const depthText = formatLength(x.depth / u, scale);
-        return { value: scale.unit === "ft" ? cubic / 27 : cubic, unit: scale.unit === "ft" ? "cu yd" : `cu ${scale.unit}`, text: `${volumeText(cubic, scale.unit)} · ${formatArea(net, scale)} × ${depthText}${slopeNote}` };
+        const depthText = formatLength(x.depth / u, scale, fmt);
+        const value = scale.unit === "ft" ? cubic / 27 : cubic;
+        const unit = scale.unit === "ft" ? "cu yd" : `cu ${scale.unit}`;
+        const parts = { perimeter, area: areaText, depth: depthText };
+        if (!fmt) return { value, unit, text: `${volumeText(cubic, scale.unit)} · ${areaText} × ${depthText}${slopeNote}`, parts };
+        // Cubic yards on their own for imperial drawings (how concrete and earthwork are ordered).
+        const text = scale.unit === "ft" ? `${fixed(cubic / 27, fmt.decimals)} cu yd` : volumeText(cubic, scale.unit, fmt);
+        return { value, unit, text: `${text}${slopeNote}`, parts };
       }
-      return { value: net * u * u, unit: unitOf("area", scale), text: `${formatArea(net, scale)} (${perim})${slopeNote}` };
+      const parts = { perimeter, area: areaText, depth: "" };
+      return { value: net * u * u, unit: unitOf("area", scale), text: fmt ? `${areaText}${slopeNote}` : `${areaText} (perimeter ${perimeter})${slopeNote}`, parts };
     }
     default: {
       // distance, perimeter, arc
       const len = length(pts) * slope;
-      return { value: len * u, unit: scale.unit, text: `${formatLength(len, scale)}${slopeNote}` };
+      return { value: len * u, unit: scale.unit, text: `${formatLength(len, scale, fmt)}${slopeNote}`, parts: {} };
     }
   }
 }

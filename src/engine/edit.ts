@@ -6,7 +6,8 @@ import { now } from "./clock";
 import type { AnnotSpec, EditOp, Metadata, PageScale, Permission, Viewport, Pt, SaveOptions, StampSpec } from "./protocol";
 import { addLegend, readSpaces, refreshLegends, writeSpaces } from "./legend";
 import { customLabels as readLabels, linkSheets, writeLabels } from "./sheets";
-import { DEFAULT_SCALE, measureOf, scaleAt, type MeasureExtras, type MeasureKind } from "./measurefmt";
+import { DEFAULT_SCALE, measureOf, readFormat, scaleAt, type LabelFormat, type MeasureExtras, type MeasureKind } from "./measurefmt";
+import { boxAround, labelSpot, labelText, layoutLabel } from "./measurelabel";
 import { addAnnot, cutoutsOf, deleteAnnots, finishAppearance, reorderAnnot, importAnnot, rotateAnnots, setCutouts, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
@@ -391,6 +392,7 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
       page.destroy();
       if (!a) throw new Error("That measurement no longer exists.");
       a.getObject().put("SPDFLabel", doc.newString(op.template));
+      if (op.format) a.getObject().put("SPDFLabelFmt", doc.newString(JSON.stringify(op.format)));
       refreshMeasurements(doc, [op.page], op.id);
       return "Edit label";
     }
@@ -999,13 +1001,15 @@ export function refreshMeasurements(doc: mupdf.PDFDocument, pages: number[], onl
       if (!pts) continue;
       if (kind === "count") continue;
       const scale = scaleAt(base, viewports, pts[0]);
-      const m2 = measureOf(kind as MeasureKind, pts, scale, extrasOf(page, a));
+      const fmt = readFormat(o.get("SPDFLabelFmt").isString() ? o.get("SPDFLabelFmt").asString() : null);
+      const m2 = measureOf(kind as MeasureKind, pts, scale, extrasOf(page, a), fmt);
       const v = doc.newArray();
       v.push(m2.value);
       v.push(doc.newString(m2.unit));
       v.push(doc.newString(kind));
       o.put("SPDFMeasure", v);
-      const text = labelTemplate(o).replaceAll("{value}", m2.text);
+      // Measurements made with label options say when the page has no scale (they're at full size).
+      const text = fmt ? labelText(labelTemplate(o), m2.text, m2.parts, scale === DEFAULT_SCALE, kind === "distance") : labelTemplate(o).replaceAll("{value}", m2.text);
       if (a.getContents() !== text) {
         a.setContents(text);
         a.update();
@@ -1015,6 +1019,10 @@ export function refreshMeasurements(doc: mupdf.PDFDocument, pages: number[], onl
       for (const l of annots) {
         const irt = l.getObject().get("IRT");
         if (l.getType() !== "FreeText" || !irt.isIndirect() || !o.isIndirect() || irt.asIndirect() !== o.asIndirect()) continue;
+        if (fmt) {
+          placeLabel(doc, l, kind, text, pts, fmt);
+          continue;
+        }
         if (l.getContents() === text) continue;
         const size = safeSize(l);
         const longest = Math.max(...text.split("\n").map((x) => x.length), 1);
@@ -1029,6 +1037,39 @@ export function refreshMeasurements(doc: mupdf.PDFDocument, pages: number[], onl
     }
     page.update();
     page.destroy();
+  }
+}
+
+/**
+ * Size and place a measurement's label (see layoutLabel). A label still where it was put
+ * automatically follows its shape; one that was moved by hand stays where it was moved to.
+ */
+function placeLabel(doc: mupdf.PDFDocument, l: mupdf.PDFAnnotation, kind: string, text: string, pts: Pt[], fmt: LabelFormat): void {
+  const lo = l.getObject();
+  const [x0, y0, x1, y1] = l.getRect();
+  const now: Pt = [(x0 + x1) / 2, (y0 + y1) / 2];
+  const at = lo.get("SPDFAt");
+  const auto = at.isArray() && Math.hypot(at.get(0).asNumber() - now[0], at.get(1).asNumber() - now[1]) < 0.5;
+  const center = auto ? labelSpot(kind, pts) : now;
+  const lay = layoutLabel(kind, text, pts, fmt, center);
+  const r = lay.rect;
+  let da: { size: number; color: number[] } | null = null;
+  try {
+    da = l.getDefaultAppearance() as { size: number; color: number[] };
+  } catch {
+    /* no appearance string yet */
+  }
+  const same = l.getContents() === text && da?.size === lay.size && Math.abs(x0 - r.x) < 0.01 && Math.abs(y0 - r.y) < 0.01 && Math.abs(x1 - (r.x + r.width)) < 0.01 && Math.abs(y1 - (r.y + r.height)) < 0.01;
+  if (same) return;
+  l.setRect([r.x, r.y, r.x + r.width, r.y + r.height]);
+  l.setDefaultAppearance("Helv", lay.size, (da?.color as [number, number, number] | undefined) ?? [0, 0, 0]);
+  l.setContents(text);
+  l.update();
+  if (auto) {
+    const p = doc.newArray();
+    p.push(lay.center[0]);
+    p.push(lay.center[1]);
+    lo.put("SPDFAt", p);
   }
 }
 
@@ -1055,7 +1096,9 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
   let main: mupdf.PDFAnnotation;
   if (kind === "distance") {
     main = page.createAnnotation("Line");
-    main.setLine(abs(op.points[0]), abs(op.points[1]));
+    // MuPDF writes the length from the first point to the second: start at the left so it reads the right way up (as the preview shows it).
+    const [p0, p1] = op.points[1][0] < op.points[0][0] ? [op.points[1], op.points[0]] : [op.points[0], op.points[1]];
+    main.setLine(abs(p0), abs(p1));
     main.setLineEndingStyles("Butt", "Butt");
     main.getObject().put("Cap", true);
     main.getObject().put("IT", doc.newName("LineDimension"));
@@ -1094,7 +1137,8 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
   v.push(doc.newString(op.unit ?? ""));
   v.push(doc.newString(kind));
   o.put("SPDFMeasure", v);
-  o.put("SPDFLabel", doc.newString("{value}"));
+  o.put("SPDFLabel", doc.newString(op.template ?? "{value}"));
+  if (op.format) o.put("SPDFLabelFmt", doc.newString(JSON.stringify(op.format)));
   main.setContents(op.label);
   stamp(main);
   main.update();
@@ -1102,27 +1146,38 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
 
   // Everything but plain distances and counts gets a text label on the page.
   if (kind !== "distance" && kind !== "count") {
-    let cx: number;
-    let cy: number;
-    if (kind === "area" || kind === "volume") {
-      cx = op.points.reduce((a, p) => a + p[0], 0) / op.points.length;
-      cy = op.points.reduce((a, p) => a + p[1], 0) / op.points.length;
-    } else if (kind === "angle") {
-      [cx, cy] = op.points[1];
-      cy -= 14;
-    } else if (kind === "radius" || kind === "diameter") {
-      [cx, cy] = op.points[0];
-      cy -= 12;
-    } else {
-      const mid = op.points[Math.floor(op.points.length / 2)];
-      [cx, cy] = [mid[0], mid[1] - 10];
-    }
-    const size = 10;
-    const w = Math.max(40, op.label.length * size * 0.55 + 8);
     const label = page.createAnnotation("FreeText");
-    label.setRect([cx + ox - w / 2, cy + oy - size, cx + ox + w / 2, cy + oy + size * 0.6]);
+    if (op.format) {
+      // Where the label goes is worked out with its text (refreshMeasurements → placeLabel).
+      const spot = labelSpot(kind, op.points);
+      const r = boxAround(op.label, op.format.size, spot).rect;
+      label.setRect([r.x + ox, r.y + oy, r.x + r.width + ox, r.y + r.height + oy]);
+      const at = doc.newArray();
+      at.push(spot[0] + ox);
+      at.push(spot[1] + oy);
+      label.getObject().put("SPDFAt", at);
+    } else {
+      let cx: number;
+      let cy: number;
+      if (kind === "area" || kind === "volume") {
+        cx = op.points.reduce((a, p) => a + p[0], 0) / op.points.length;
+        cy = op.points.reduce((a, p) => a + p[1], 0) / op.points.length;
+      } else if (kind === "angle") {
+        [cx, cy] = op.points[1];
+        cy -= 14;
+      } else if (kind === "radius" || kind === "diameter") {
+        [cx, cy] = op.points[0];
+        cy -= 12;
+      } else {
+        const mid = op.points[Math.floor(op.points.length / 2)];
+        [cx, cy] = [mid[0], mid[1] - 10];
+      }
+      const size = 10;
+      const w = Math.max(40, op.label.length * size * 0.55 + 8);
+      label.setRect([cx + ox - w / 2, cy + oy - size, cx + ox + w / 2, cy + oy + size * 0.6]);
+    }
     label.setContents(op.label);
-    label.setDefaultAppearance("Helv", size, op.color);
+    label.setDefaultAppearance("Helv", op.format?.size ?? 10, op.color);
     label.setBorderWidth(0);
     label.setQuadding(1); // centred on the shape
     label.getObject().put("IRT", mainRef);
