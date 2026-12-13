@@ -254,6 +254,48 @@ if (!device?.hasTouch) {
   check(/Perimeter/.test(shown) && /edit label/i.test(await markPage.getAttribute("#undo-btn", "title")), "Edit label stacks the perimeter under the area");
 }
 
+// Legends: the placement preview is the legend itself; Edit legend renames rows and its preview
+// is the same size as the result; a corner drag scales it to exactly the box it showed.
+if (!device?.hasTouch) {
+  await markPage.evaluate(() => document.querySelector('[data-tool="legend"]').click());
+  const lat = [box.x + box.width * 0.08, box.y + box.height * 0.08];
+  await markPage.mouse.move(lat[0] - 10, lat[1] - 10);
+  await markPage.mouse.move(lat[0], lat[1], { steps: 2 });
+  await markPage.waitForTimeout(400);
+  await markPage.mouse.move(lat[0], lat[1]);
+  await markPage.waitForTimeout(100);
+  const ghost = await markPage.evaluate(() => { const r = document.querySelector(".draw-preview g")?.getBoundingClientRect(); return r && { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  await markPage.mouse.click(lat[0], lat[1]);
+  await markPage.waitForTimeout(1000);
+  const legendBox = () => markPage.evaluate(() => { const b = [...document.querySelectorAll(".annot-box")].find((x) => x.title === "Legend"); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + 2, y: r.y + 2, w: r.width - 4, h: r.height - 4 }; });
+  const lb = await legendBox();
+  check(!!ghost && !!lb && Math.abs(ghost.x - lb.x) < 1.5 && Math.abs(ghost.w - lb.w) < 1.5 && Math.abs(ghost.h - lb.h) < 1.5, "previews a new legend at the size it's placed");
+  await markPage.mouse.click(lb.x + 10, lb.y + 6);
+  await markPage.waitForTimeout(300);
+  await markPage.mouse.click(lb.x + 10, lb.y + 6);
+  await markPage.mouse.click(lb.x + 10, lb.y + 6);
+  await markPage.waitForSelector("dialog[open] .legend-row", { timeout: 5000 });
+  await markPage.locator("dialog[open] .legend-row input[type=text]").first().fill("Renamed row");
+  await markPage.selectOption('dialog[open] [data-key="size"]', "10");
+  const vb = (await markPage.getAttribute("dialog[open] .legend-preview svg", "viewBox")).split(" ").map(Number);
+  await markPage.click("dialog[open] button[type=submit]");
+  await markPage.waitForTimeout(1000);
+  const edited = await legendBox();
+  const k = box.width / 612;
+  check(/edit legend/i.test(await markPage.getAttribute("#undo-btn", "title")) && Math.abs(edited.w - vb[2] * k) < 1.5 && Math.abs(edited.h - vb[3] * k) < 1.5, "Edit legend saves, the size its preview showed");
+  await markPage.mouse.click(edited.x + 10, edited.y + 6);
+  await markPage.waitForTimeout(300);
+  const se = await markPage.locator(".annot-box.selected .annot-handle.se").boundingBox();
+  await markPage.mouse.move(se.x + 4, se.y + 4);
+  await markPage.mouse.down();
+  await markPage.mouse.move(se.x + 50, se.y + 10, { steps: 5 });
+  const during = await markPage.evaluate(() => { const r = document.querySelector(".annot-box.selected").getBoundingClientRect(); return { x: r.x + 2, y: r.y + 2, w: r.width - 4, h: r.height - 4 }; });
+  await markPage.mouse.up();
+  await markPage.waitForTimeout(1000);
+  const scaled = await legendBox();
+  check(Math.abs(during.w / edited.w - during.h / edited.h) < 0.01 && Math.abs(scaled.x - during.x) < 1 && Math.abs(scaled.w - during.w) < 1 && Math.abs(scaled.h - during.h) < 1, "a legend scales from its corner to the box the drag showed");
+}
+
 // Line styles: a dashed rectangle stays dashed (read back from the saved annotation).
 await markPage.click(drawFamily);
 if (!(await markPage.$(".tool-menu:not([hidden])"))) await markPage.click(drawFamily);

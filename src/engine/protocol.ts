@@ -3,6 +3,7 @@
 
 import type { ButtonAction, CalcSpec, FormatSpec, ValidateSpec } from "./formcalc";
 import type { LabelFormat } from "./measurefmt";
+import type { LegendOptions, LegendRow } from "./legendlayout";
 export type { ButtonAction, CalcSpec, FormatSpec, ValidateSpec } from "./formcalc";
 
 export interface PageSize {
@@ -166,6 +167,8 @@ export interface AnnotData {
   calloutPinned?: boolean;
   /** Callout text boxes: the box the text sits in (`rect` also takes in the arrow). */
   textRect?: { x: number; y: number; width: number; height: number };
+  /** A legend: what it shows (its title is `contents`). */
+  legend?: LegendOptions;
 }
 
 /** What to create or change. */
@@ -402,6 +405,8 @@ export type EditOp =
   | { op: "space-delete"; page: number; index: number }
   /** A live legend of the page's markups, top-left at a point. */
   | { op: "legend-add"; page: number; at: Pt; title: string }
+  /** Change a legend's title and options; `at` moves its top-left corner (a resize). */
+  | { op: "legend-update"; page: number; id: number; title: string; options: LegendOptions; at?: Pt }
   /** Link every mention of a sheet number to that sheet (in this file, or in another file of a set beside it). */
   | { op: "link-sheets"; sheets: { page: number; number: string }[]; external?: { number: string; file: string; page: number }[] }
   /** Replace pages with a new revision's, keeping their markups, scale and viewports. */
@@ -714,6 +719,8 @@ export interface EngineCalls {
   "all-annots": { args: Record<string, never>; result: AnnotData[] };
   "detect-sheets": { args: Record<string, never>; result: { number: string | null; title: string | null }[] };
   "text-quads": { args: { page: number; from: Pt; to: Pt }; result: number[][] };
+  /** The rows a legend lists (without `id`: a new legend on the page). */
+  "legend-rows": { args: { page: number; id?: number }; result: LegendRow[] };
   "export-annots": { args: Record<string, never>; result: XfdfAnnot[] };
   widgets: { args: { page: number }; result: WidgetData[] };
   "text-block-at": { args: { page: number; x: number; y: number }; result: TextBlock | null };

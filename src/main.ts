@@ -27,6 +27,7 @@ import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme"
 import { DEFAULT_SCALE, chooseScale, formatLength, length as polyLength, measureOf, parseLength, parseSlope, scaleAt, type MeasureKind, type MeasureExtras } from "./measure";
 import { labelSpot, labelText, layoutLabel } from "./engine/measurelabel";
 import { UNIT_FEET } from "./engine/measurefmt";
+import { legendDialog } from "./legendedit";
 import { KIND_NAMES, kindOfTool, labelDefaults, labelDialog, saveLabelDefaults, type LabelSettings } from "./measurelabels";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
@@ -110,12 +111,13 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     return layoutLabel(kind, text, pts, d.format, labelSpot(kind, pts));
   },
   editMeasureLabel: (a) => editMeasureLabel(a),
+  editLegend: (a) => editLegend(a),
   notify: (text) => toast(text),
   parseLength: (page, text, at) => parseLength(text, scaleFor(page, at)),
   viewports: (page) => state.info?.viewports?.[page] ?? [],
   spaces: (page) => state.info?.spaces?.[page] ?? [],
   addSpace: (page, points) => void addSpace(page, points),
-  addLegend: (page, at) => void edit({ op: "legend-add", page, at, title: "Legend" }).then((r) => r && toast("Legend added: it keeps itself up to date as markups change. Double-click it to change its title.")),
+  addLegend: (page, at) => void edit({ op: "legend-add", page, at, title: "Legend" }).then((r) => r && toast("Legend added: it keeps itself up to date as markups change. Double-click it to rename, hide or reorder rows, or drag a corner to resize it.")),
   visualSearch: (page, rect) => void runVisualSearch(page, rect),
   signAndSeal: (page, rect) => void signAndSeal(page, rect),
   async placeChest(page, at) {
@@ -362,7 +364,7 @@ function annotMenu(a: AnnotData): MenuEntry[] {
   const kind = a.type === "Text" ? "note" : isText ? "text" : "markup";
   const copyable = (a.contents ?? "").trim();
   return [
-    { label: annotator.labelOf(a) || (a.measure && a.measure.kind !== "count") ? "Edit label" : isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
+    { label: a.legend ? "Edit legend…" : annotator.labelOf(a) || (a.measure && a.measure.kind !== "count") ? "Edit label" : isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
     ...(a.measure && ["area", "volume", "distance", "perimeter", "arc"].includes(a.measure.kind)
       ? [{ label: "Measurement properties…", disabled: !a.editable, run: () => editMeasureProps(a) }]
       : []),
@@ -3334,6 +3336,14 @@ async function editMeasureLabel(a: AnnotData): Promise<void> {
   const settings = { template: res.template, format: res.format };
   if (res.makeDefault) saveLabelDefaults(kind, settings);
   await edit({ op: "measure-label", page: a.page, id: a.id, ...settings });
+}
+
+/** Edit legend: rows, names, order, columns, units and text size. */
+async function editLegend(a: AnnotData): Promise<void> {
+  if (!a.legend) return;
+  const rows = await engine.call("legend-rows", { page: a.page, id: a.id });
+  const res = await legendDialog(a.contents || "Legend", a.legend, rows);
+  if (res) await edit({ op: "legend-update", page: a.page, id: a.id, title: res.title, options: res.options });
 }
 
 /** Labels for new measurements: the defaults for the measuring tool in use (or last used). */

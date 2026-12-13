@@ -11,7 +11,9 @@ export type Field =
   | { kind: "range"; key: string; label: string; value: number; min: number; max: number; step: number; format?: (v: number) => string }
   | { kind: "file"; key: string; label: string; accept: string; multiple?: boolean; hint?: string }
   | { kind: "note"; text: string; tone?: "info" | "warn" }
-  | { kind: "row"; fields: Field[] };
+  | { kind: "row"; fields: Field[] }
+  /** Anything else: an element the caller builds and reads itself (it fires input events to refresh onChange). */
+  | { kind: "custom"; el: HTMLElement };
 
 export type FormValues = Record<string, string | number | boolean | File[]>;
 
@@ -132,6 +134,7 @@ function renderField(f: Field): HTMLElement {
     p.textContent = f.text;
     return p;
   }
+  if (f.kind === "custom") return f.el;
   if (f.kind === "row") {
     const row = document.createElement("div");
     row.className = "form-row";

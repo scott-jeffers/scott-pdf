@@ -6,6 +6,7 @@ import * as mupdf from "mupdf";
 import { now } from "./clock";
 import type { AnnotData, AnnotSpec, Pt, XfdfAnnot } from "./protocol";
 import { readFormat } from "./measurefmt";
+import { readLegendOptions } from "./legendlayout";
 
 /** Annotation types ScottPDF can draw and edit. Others are listed but left alone. */
 const EDITABLE = new Set(["Text", "FreeText", "Line", "Square", "Circle", "Polygon", "PolyLine", "Highlight", "Underline", "Squiggly", "StrikeOut", "Ink", "Stamp", "Caret", "FileAttachment", "Redact"]);
@@ -100,6 +101,7 @@ export function readAnnots(doc: mupdf.PDFDocument, index: number): AnnotData[] {
       replyTo: irt && irt.isIndirect() ? irt.asIndirect() : null,
       rotatable: canRotate(a),
       ...measureInfo(a),
+      ...(obj.get("SPDFLegend").isBoolean() ? { legend: readLegendOptions(obj.get("SPDFLegendOpts").isString() ? obj.get("SPDFLegendOpts").asString() : null) } : {}),
       ...(obj.get("SPDFHatch").isName() ? { hatch: obj.get("SPDFHatch").asName() as AnnotData["hatch"] } : {}),
       ...(a.getFlags() & 128 ? { locked: true } : {}),
       ...(obj.get("SPDFGroup").isString() ? { group: obj.get("SPDFGroup").asString() } : {}),
