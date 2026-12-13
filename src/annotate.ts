@@ -8,9 +8,9 @@ import { openForm, showField } from "./dialog";
 import { Snapper, snapMarker, type SnapKind } from "./snap";
 import type { Viewer } from "./viewer";
 import type { LabelFormat, MeasureKind } from "./engine/measurefmt";
-import type { LabelLayout } from "./engine/measurelabel";
+import { textWidth, type LabelLayout } from "./engine/measurelabel";
 import { calloutUpDown, calloutWidth, leadTo, placeCallout, type Box } from "./callout";
-import { arrowHeadPoints, squareField, stampFit } from "./shapes";
+import { arrowHeadPoints, dimensionShape, readableLine, squareField, stampFit } from "./shapes";
 
 export type ToolId =
   | "select" | "highlight" | "underline" | "strikeout" | "squiggly" | "note" | "text"
@@ -2360,23 +2360,19 @@ function measureLabelEl(label: LabelLayout, color: string): string {
     .join("");
 }
 
-/** A distance as the finished dimension line: ticks across both ends, the length along its middle. */
-function dimensionPreview(a: Pt, b: Pt, text: string, color: string, w: number): string {
-  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  if (len < 0.5) return "";
-  const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
-  const t = 4;
-  const tick = (p: Pt) => `<line x1="${p[0] - nx * t}" y1="${p[1] - ny * t}" x2="${p[0] + nx * t}" y2="${p[1] + ny * t}" stroke="${color}" stroke-width="${w}"/>`;
-  let deg = (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
-  if (deg > 90) deg -= 180;
-  else if (deg < -90) deg += 180;
-  const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+/** A distance as the finished dimension line (see dimensionShape): ticks across both ends, the length in a gap along its middle. */
+function dimensionPreview(start: Pt, end: Pt, text: string, color: string, w: number): string {
+  if (Math.hypot(end[0] - start[0], end[1] - start[1]) < 0.5) return "";
+  const [a, b] = readableLine(start, end);
+  const d = dimensionShape(a, b, textWidth(text, 12), w);
+  const seg = ([p, q]: [Pt, Pt]) => `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke="${color}" stroke-width="${w}"/>`;
+  const [ox, oy] = d.origin;
   return (
-    `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="${w}"/>` + tick(a) + tick(b) +
-    `<text x="${mx}" y="${my}" dy="0.35em" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#000" stroke="#fff" stroke-width="3" paint-order="stroke" transform="rotate(${deg} ${mx} ${my})">${esc(text)}</text>`
+    d.segments.map(seg).join("") +
+    d.ticks.map(seg).join("") +
+    `<text x="${ox}" y="${oy}" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#000" stroke="none" xml:space="preserve" transform="rotate(${d.angle} ${ox} ${oy})">${esc(text)}</text>`
   );
 }
-
 
 /** A ready-made stamp's outline and words, for placing it. */
 function stampPreview(r: Box, icon: string, color: string): string {

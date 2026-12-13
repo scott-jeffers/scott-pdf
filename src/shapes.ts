@@ -29,3 +29,29 @@ export function arrowHeadPoints(from: Pt, tip: Pt, w: number): [Pt, Pt, Pt] {
     [tip[0] - ux * back + uy * side, tip[1] - uy * back - ux * side],
   ];
 }
+
+/** The end the text of a distance reads from: MuPDF writes a dimension's caption from its first point to its second, so new ones start at the left (or as drawn, if vertical). */
+export function readableLine(a: Pt, b: Pt): [Pt, Pt] {
+  return b[0] < a[0] ? [b, a] : [a, b];
+}
+
+/**
+ * A distance (a LineDimension with its caption inside) as MuPDF draws it: 12 pt black
+ * text centred along the line, its baseline 3.6 below it (0.3 × size, so the text sits on
+ * the line's middle), the line broken 3 pt either side of the text, and ticks 3 × width
+ * (at least 3) to each side. When the text doesn't fit, the line is whole and the text
+ * sits above it (baseline 2.4 above).
+ */
+export function dimensionShape(a: Pt, b: Pt, textW: number, w: number): { segments: [Pt, Pt][]; ticks: [Pt, Pt][]; origin: Pt; angle: number } {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const u: Pt = len ? [(b[0] - a[0]) / len, (b[1] - a[1]) / len] : [1, 0];
+  // Down the page, for text along a→b (a's right side).
+  const n: Pt = [-u[1], u[0]];
+  const at = (s: number, d = 0): Pt => [a[0] + u[0] * s + n[0] * d, a[1] + u[1] * s + n[1] * d];
+  const t = 3 * Math.max(1, w);
+  const ticks: [Pt, Pt][] = [[at(0, -t), at(0, t)], [at(len, -t), at(len, t)]];
+  const gap = textW + 6;
+  const fits = gap <= len;
+  const segments: [Pt, Pt][] = fits ? [[at(0), at((len - gap) / 2)], [at((len + gap) / 2), at(len)]] : [[at(0), at(len)]];
+  return { segments, ticks, origin: at((len - textW) / 2, fits ? 3.6 : -2.4), angle: (Math.atan2(u[1], u[0]) * 180) / Math.PI };
+}

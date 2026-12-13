@@ -1,6 +1,7 @@
 import * as mupdf from "mupdf";
 import { describe, expect, it } from "vitest";
-import { arrowHeadPoints, squareField, stampFit } from "../../src/shapes";
+import { arrowHeadPoints, dimensionShape, readableLine, squareField, stampFit } from "../../src/shapes";
+import { textWidth } from "../../src/engine/measurelabel";
 
 // The previews are checked against what MuPDF itself draws for the finished markups.
 function blankPage(): mupdf.PDFPage {
@@ -62,4 +63,51 @@ describe("preview shapes match MuPDF", () => {
     expect(squareField({ x: 10, y: 20, width: 40, height: 60 })).toEqual({ x: 10, y: 30, width: 40, height: 40 });
     expect(squareField({ x: 10, y: 20, width: 4, height: 6 }).width).toBe(10);
   });
+
+  it("draws a distance the way MuPDF does: the text in a gap, or above a short line", () => {
+    const page = blankPage();
+    const cases: [[number, number], [number, number], number, string][] = [
+      [[100, 400], [300, 400], 1, `13' 7 1/4"`],
+      [[100, 400], [300, 400], 2, "10.20'"],
+      [[100, 100], [200, 200], 0.5, "10.20' (no scale set)"],
+      [[100, 400], [100, 200], 1, "10.20'"],
+      [[100, 400], [110, 400], 1, "10.20'"],
+      [[300, 500], [100, 450], 1, "6' 2 1/2\""],
+    ];
+    for (const [s0, e0, w, text] of cases) {
+      const [a, b] = readableLine(s0, e0);
+      const l = page.createAnnotation("Line");
+      l.setLine(a, b);
+      l.setLineEndingStyles("Butt", "Butt");
+      l.getObject().put("Cap", true);
+      l.setBorderWidth(w);
+      l.setContents(text);
+      l.update();
+      const paths: [number, number][][] = [];
+      let origin: number[] = [];
+      let size = 0;
+      l.toDisplayList().run(
+        new mupdf.Device({
+          strokePath(path: mupdf.Path) {
+            const pts: [number, number][] = [];
+            path.walk({ moveTo: (x: number, y: number) => pts.push([x, 792 - y]), lineTo: (x: number, y: number) => pts.push([x, 792 - y]) });
+            for (let i = 0; i + 1 < pts.length; i += 2) paths.push([pts[i], pts[i + 1]]);
+          },
+          fillText(t: mupdf.Text, ctm: mupdf.Matrix) {
+            origin = [ctm[4], ctm[5]];
+            t.walk({ showGlyph: (_f: mupdf.Font, trm: mupdf.Matrix) => void (size = trm[0]) });
+          },
+        }),
+        mupdf.Matrix.identity,
+      );
+      const d = dimensionShape(a, b, textWidth(text, 12), w);
+      expect(size).toBe(12);
+      expect(origin[0]).toBeCloseTo(d.origin[0], 1);
+      expect(origin[1]).toBeCloseTo(d.origin[1], 1);
+      const ours = [...d.segments, ...d.ticks].map((s) => s.flat().map((n) => Math.round(n * 10) / 10).sort().join());
+      const theirs = paths.map((s) => s.flat().map((n) => Math.round(n * 10) / 10).sort().join());
+      expect(ours.sort()).toEqual(theirs.sort());
+    }
+  });
 });
+

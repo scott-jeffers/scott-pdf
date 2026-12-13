@@ -1096,7 +1096,9 @@ function addMeasurement(doc: mupdf.PDFDocument, op: Extract<EditOp, { op: "measu
   let main: mupdf.PDFAnnotation;
   if (kind === "distance") {
     main = page.createAnnotation("Line");
-    main.setLine(abs(op.points[0]), abs(op.points[1]));
+    // MuPDF writes the length from the first point to the second: start at the left so it reads the right way up (as the preview shows it).
+    const [p0, p1] = op.points[1][0] < op.points[0][0] ? [op.points[1], op.points[0]] : [op.points[0], op.points[1]];
+    main.setLine(abs(p0), abs(p1));
     main.setLineEndingStyles("Butt", "Butt");
     main.getObject().put("Cap", true);
     main.getObject().put("IT", doc.newName("LineDimension"));
