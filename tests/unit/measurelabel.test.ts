@@ -39,6 +39,26 @@ describe("number formats", () => {
     expect(formatArea(a, quarter, fmt({ areaUnit: "sup", decimals: 1 }))).toBe("76.6 ft²");
   });
 
+  it("writes a drawing scaled in feet in metric, and back", () => {
+    const room = rect(0, 0, 18 * 12, 18 * 10); // 12' x 10'
+    const m = measureOf("area", room, quarter, {}, fmt({ unit: "m", areaUnit: "sup" }));
+    expect(m.text).toBe("11.15 m²");
+    expect(m.parts.perimeter).toBe("13.41 m");
+    expect(m.value).toBeCloseTo(120); // the stored value stays in the scale's units
+    expect(formatLength(18 * 10, quarter, fmt({ unit: "mm", decimals: 0 }))).toBe("3,048 mm");
+    expect(formatLength(72, metric, fmt({ unit: "ft", lengths: "ft-in", frac: 1 }))).toBe(`8' 4"`);
+    expect(formatArea(18 * 18 * 9, quarter, fmt({ unit: "yd", areaUnit: "abbr" }))).toBe("1.00 SY");
+    const slab = measureOf("volume", room, quarter, { depth: 1 }, fmt({ unit: "m" }));
+    expect(slab.text).toBe("3.40 m³");
+  });
+
+  it("keeps two digits in small values, whatever the decimal places", () => {
+    expect(formatArea(18 * 18 * 1.49, quarter, fmt({ decimals: 0 }))).toBe("1.5 sq ft");
+    expect(formatArea(18 * 18 * 0.37, quarter, fmt({ decimals: 0 }))).toBe("0.37 sq ft");
+    expect(formatArea(18 * 18 * 149, quarter, fmt({ decimals: 0 }))).toBe("149 sq ft");
+    expect(formatLength(18 * 1.49, quarter, fmt({ lengths: "decimal", decimals: 2 }))).toBe("1.49'");
+  });
+
   it("leaves measurements made before label options as they were", () => {
     const room = rect(0, 0, 18 * 12, 18 * 10);
     expect(measureOf("area", room, quarter).text).toBe(`120 sq ft (perimeter 44' 0")`);
