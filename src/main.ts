@@ -941,7 +941,7 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   squiggly: "Drag across text",
   note: "Click where the note goes",
   text: "Click (or drag a box) and type · click away or Esc to finish",
-  callout: "Drag from what you are pointing at to where the text goes, then type · click away or Esc to finish",
+  callout: "Click what you are pointing at, then click (or drag) where the box goes · type · click away or Esc to finish",
   stamp: "Click or drag where the stamp goes",
   polygon: "Click each corner · double-click or Enter to finish",
   polyline: "Click each point · double-click or Enter to finish",
