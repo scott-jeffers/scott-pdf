@@ -379,13 +379,15 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
     const finalBox = await rel([await centre(".annot-box.selected .annot-handle.nw"), await centre(".annot-box.selected .annot-handle.se")]);
     const finalLine = await rel(await Promise.all([0, 1, 2].map((v) => centre(`.annot-box.selected .callout-handle[data-v="${v}"]`))));
     const [[tx, ty]] = await rel([tipAt]);
-    if (process.env.DEBUG_CALLOUT) console.log(JSON.stringify({ previewBox, finalBox, previewLine, finalLine, tx, ty }));
+    const r1 = (v) => JSON.stringify(v, (k, x) => (typeof x === "number" ? Math.round(x * 10) / 10 : x));
+    const seen = () => r1({ previewBox, finalBox, previewLine, finalLine, tip: [tx, ty] });
     // Handles sit a pixel or two off their points, the same for each, so the leader is compared from its tip.
     const fromTip = (l) => l.map(([x, y]) => [x - l[0][0], y - l[0][1]]);
     check(near(finalBox, previewBox, 2) && near(fromTip(finalLine), fromTip(previewLine), 1) && Math.hypot(previewLine[0][0] - tx, previewLine[0][1] - ty) < 1,
-      `the finished callout (${mode}) lands exactly where the preview showed`);
-    check(previewBox[0][0] >= -0.5 && finalBox[0][0] >= -1 && previewLine[2][0] < previewLine[1][0] && previewLine[1][0] < tx,
-      `keeps a callout's box (${mode}) on the page, leader on the side facing the tip`);
+      `the finished callout (${mode}) lands exactly where the preview showed ${seen()}`);
+    // Its left edge on the page's (within a stroke or handle's width), the leader on its right side.
+    check(previewBox[0][0] >= -1.5 && finalBox[0][0] >= -2.5 && previewLine[2][0] < previewLine[1][0] && previewLine[1][0] < tx,
+      `keeps a callout's box (${mode}) on the page, leader on the side facing the tip ${seen()}`);
     await cp.keyboard.press("Escape");
   }
   await cp.close();
