@@ -350,8 +350,19 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
   const centre = (sel) => cp.$eval(sel, (h) => { const r = h.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
   const near = (a, b, tol = 2) => a.length === b.length && a.every((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1]) <= tol);
   const modes = device ? ["drag"] : ["drag", "click"];
+  // Opening the Markup bar makes the page area shorter, and the page re-fits a moment later: wait for it to settle.
+  const settled = async () => {
+    let last = await pageBox();
+    for (let i = 0; i < 20; i++) {
+      await cp.waitForTimeout(150);
+      const now = await pageBox();
+      if (near([[now.x, now.y], [now.width, now.height]], [[last.x, last.y], [last.width, last.height]], 0.1)) return now;
+      last = now;
+    }
+    return last;
+  };
   for (const mode of modes) {
-    const before = await pageBox();
+    const before = await settled();
     await cp.click(fam);
     await cp.click(fam);
     await cp.click('.tool-menu:not([hidden]) [data-tool="callout"]');
