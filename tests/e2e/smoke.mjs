@@ -486,6 +486,57 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
   await cp.close();
 }
 
+// Types: a type picked for the Area tool sticks to every area drawn after it, through other
+// tools, until another (or none) is picked; a selected area's type changes in the bar.
+if (!device?.hasTouch) {
+  const tp = await browser.newPage(pageOptions);
+  tp.on("pageerror", (e) => errors.push(e.message));
+  await tp.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+  await tp.goto(base);
+  await tp.setInputFiles("#file-input", fixture("plan.pdf"));
+  await tp.waitForSelector(".page.rendered", { timeout: 30000 });
+  await tp.click("#markup-btn");
+  const pick = async (t) => {
+    const fam = '.tool-family[data-family="measure"] .family-main';
+    await tp.click(fam);
+    if (!(await tp.$(".tool-menu:not([hidden])"))) await tp.click(fam);
+    await tp.click(`.tool-menu:not([hidden]) [data-tool="${t}"]`);
+  };
+  await pick("m-area");
+  const pb = await tp.locator(".page").first().boundingBox();
+  const at = (x, y) => [pb.x + pb.width * x, pb.y + pb.height * y];
+  const shown = () => tp.evaluate(() => { const s = document.querySelector("#style-type"); return s.closest(".style-field").hidden ? null : s.selectedOptions[0]?.text; });
+  const area = async (x0, y0, x1, y1) => {
+    for (const [x, y] of [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)]) await tp.mouse.click(x, y, { modifiers: ["Alt"] });
+    await tp.keyboard.press("Enter");
+    await tp.waitForTimeout(700);
+  };
+  await tp.selectOption("#style-type", "__new");
+  await tp.waitForSelector('dialog[open] [data-key="name"]');
+  await tp.fill('dialog[open] [data-key="name"]', "TPO roofing");
+  await tp.click("dialog[open] button[type=submit]");
+  await tp.waitForTimeout(300);
+  await area(0.12, 0.15, 0.3, 0.3);
+  await tp.click('[data-tool="select"]');
+  const offTool = await shown();
+  await pick("m-area");
+  const back = await shown();
+  await area(0.32, 0.15, 0.5, 0.3);
+  await tp.selectOption("#style-type", "");
+  await area(0.12, 0.44, 0.3, 0.5);
+  await tp.click("#tab-takeoff");
+  await tp.waitForTimeout(800);
+  const rows = () => tp.evaluate(() => [...document.querySelectorAll(".to-row .to-name")].map((e) => e.textContent.trim()));
+  check(offTool === null && back === "TPO roofing" && JSON.stringify(await rows()) === JSON.stringify(["TPO roofing 2×", "Untyped areas 1×"]), "a type sticks to the areas drawn after it, until No type is picked");
+  await tp.click('[data-tool="select"]');
+  await tp.mouse.click(...at(0.2, 0.47));
+  await tp.waitForTimeout(300);
+  await tp.selectOption("#style-type", { label: "TPO roofing" });
+  await tp.waitForTimeout(800);
+  check(JSON.stringify(await rows()) === JSON.stringify(["TPO roofing 3×"]), "a selected area's type changes in the Markup bar");
+  await tp.close();
+}
+
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join("; ") : ""}`);
 await browser.close();
 process.exit(failures.length ? 1 : 0);

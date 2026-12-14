@@ -1382,6 +1382,28 @@ body.organizing .view-only {
   color: var(--field-ink);
 }
 
+.type-field .type-chip {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px dashed var(--ink-3);
+  background: var(--type-color, transparent);
+  flex: none;
+}
+
+.type-field.typed .type-chip {
+  border: 1px solid rgba(0, 0, 0, 0.25);
+}
+
+.type-field.typed select {
+  font-weight: 600;
+}
+
+/* A fixed width, so the Markup bar keeps its height whatever the types are called. */
+#style-type {
+  width: 150px;
+}
+
 .markup-hint {
   margin-left: auto;
   font-size: 12px;
