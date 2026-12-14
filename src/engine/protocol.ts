@@ -355,7 +355,8 @@ export type EditOp =
   /** Turn markups clockwise by `degrees` (several together turn about their shared centre). */
   | { op: "annot-rotate"; items: { page: number; id: number }[]; degrees: number }
   | { op: "annot-import"; items: XfdfAnnot[] }
-  | { op: "flatten"; annotations: boolean; forms: boolean }
+  | { op: "flatten"; annotations: boolean; forms: boolean; /** Keep a copy so Unflatten can restore it (default true). */ recoverable?: boolean }
+  | { op: "unflatten" }
   | { op: "field-set"; page: number; id: number; value: string }
   | { op: "field-add"; page: number; field: FieldSpec }
   | { op: "field-update"; page: number; id: number; field: Partial<FieldSpec> }

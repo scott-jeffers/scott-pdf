@@ -486,6 +486,42 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
   await cp.close();
 }
 
+// Flatten keeps a copy so Unflatten can bring the markup back as editable markup.
+{
+  const fp = await browser.newPage(pageOptions);
+  fp.on("pageerror", (e) => errors.push(e.message));
+  await fp.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+  await fp.goto(base);
+  await fp.setInputFiles("#file-input", fixture("plan.pdf"));
+  await fp.waitForSelector(".page.rendered", { timeout: 30000 });
+  await fp.click("#markup-btn");
+  const draw = '.tool-family[data-family="draw"] .family-main';
+  await fp.click(draw);
+  if (!(await fp.$(".tool-menu:not([hidden])"))) await fp.click(draw);
+  await fp.click('.tool-menu:not([hidden]) [data-tool="rect"]');
+  const b = await fp.locator(".page").first().boundingBox();
+  await fp.mouse.move(b.x + 60, b.y + 60);
+  await fp.mouse.down();
+  await fp.mouse.move(b.x + 160, b.y + 120, { steps: 5 });
+  await fp.mouse.up();
+  await fp.waitForTimeout(800);
+  await fp.keyboard.press("Escape");
+  const tool = async (name) => {
+    await fp.click("#tools-btn");
+    await fp.click(`.menu-item strong:text-is("${name}")`);
+  };
+  await tool("Flatten markup");
+  await fp.click('dialog.tool-dialog[open] button[type="submit"]');
+  await fp.waitForFunction(() => /flatten/i.test(document.querySelector("#undo-btn")?.title ?? ""), null, { timeout: 10000 });
+  await fp.waitForTimeout(500);
+  check((await fp.$$(".annot-box")).length === 0, "flattens markup into the page");
+  await tool("Unflatten markup");
+  await fp.waitForFunction(() => /unflatten/i.test(document.querySelector("#undo-btn")?.title ?? ""), null, { timeout: 10000 });
+  await fp.waitForTimeout(500);
+  check((await fp.$$(".annot-box")).length === 1, "unflattens it back into editable markup");
+  await fp.close();
+}
+
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join("; ") : ""}`);
 await browser.close();
 process.exit(failures.length ? 1 : 0);

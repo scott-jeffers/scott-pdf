@@ -14,6 +14,7 @@ import { setAccessibilityBasics } from "./reports";
 import { findReplace, makePdfa, searchRegex } from "./convert";
 import { replaceBlock, replaceLine, writeParagraph, type TextWriter } from "./textedit";
 import { addFields, copyAnnotsWithin, copyPageAnnots, rearrangeKeepingForm } from "./pagecopy";
+import { countRecoverable, flatten, unflatten } from "./unflatten";
 import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers, flattenLayers } from "./extras";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField, recalculate } from "./forms";
 import { withoutExistingText } from "./ocrprep";
@@ -476,9 +477,16 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
       if (!markup && !fields) {
         throw new Error(op.annotations && op.forms ? "There's no markup or form field to flatten." : op.annotations ? "There's no markup to flatten." : "There are no form fields to flatten.");
       }
-      doc.bake(op.annotations, op.forms);
+      flatten(doc, op.annotations, op.forms, op.recoverable !== false);
       lastCount = markup + fields;
       return "Flatten";
+    }
+    case "unflatten": {
+      if (!countRecoverable(doc)) {
+        throw new Error("There's no flattened markup here that can be brought back. Unflatten works on markup flattened in ScottPDF with “Allow unflatten” on. Other apps don't keep a copy of the markups they flatten, only their drawing.");
+      }
+      lastCount = unflatten(doc);
+      return "Unflatten";
     }
     case "rotate": {
       for (const i of op.pages) {
