@@ -110,12 +110,28 @@ export type OpenResult =
   | { status: "needs-password" }
   | { status: "wrong-password" };
 
+/** Edits that change only markups and form fields, never a page's own drawing. */
+export const MARKUP_ONLY: ReadonlySet<string> = new Set<EditOp["op"]>([
+  "annot-add", "annot-add-many", "annot-add-batch", "annot-update", "annot-update-many", "annot-order", "annot-order-many", "annot-delete", "annot-rotate", "annot-import",
+  "measure", "measure-batch", "measure-label", "measure-props", "measure-cutout", "measure-meta", "legend-add", "legend-update",
+  "field-set", "field-add", "field-update", "field-delete", "form-fill", "form-reset",
+]);
+
+/** Line work on a page, in page space (see engine/geometry.ts). */
+export interface PageLines {
+  segments: number[];
+  points: number[];
+  centers: number[];
+}
+
 export interface RenderResult {
   page: number;
   width: number;
   height: number;
-  /** RGBA pixels, transferred (not copied) from the worker. */
+  /** RGBA pixels, transferred (not copied) from the worker. Empty when `bitmap` is given. */
   pixels: ArrayBuffer;
+  /** The same pixels as a ready-to-show bitmap, when asked for with `bitmap` and the browser can make one in a worker. */
+  bitmap?: ImageBitmap;
 }
 
 export type FileKind = "pdf" | "image";
@@ -687,7 +703,7 @@ export interface EngineCalls {
   "open-images": { args: { images: ArrayBuffer[] }; result: OpenResult };
   unlock: { args: { password: string }; result: OpenResult };
   /** Draw a page; with `clip` (page-relative points), only that area. */
-  render: { args: { page: number; scale: number; clip?: { x: number; y: number; width: number; height: number } }; result: RenderResult };
+  render: { args: { page: number; scale: number; clip?: { x: number; y: number; width: number; height: number }; bitmap?: boolean; cache?: boolean }; result: RenderResult };
   text: { args: { page: number }; result: TextLine[] };
   search: { args: { page: number; query: string; matchCase?: boolean; wholeWord?: boolean }; result: SearchHit[] };
   links: { args: { page: number }; result: LinkData[] };
@@ -725,7 +741,11 @@ export interface EngineCalls {
   widgets: { args: { page: number }; result: WidgetData[] };
   "text-block-at": { args: { page: number; x: number; y: number }; result: TextBlock | null };
   /** Line work on a page, for snapping while drawing and measuring. */
-  "page-geometry": { args: { page: number }; result: { segments: number[]; points: number[]; centers: number[] } };
+  /**
+   * Line work for snapping: the page's own drawing (left out when the caller already has
+   * it, as `have` = the `version` it came with) and its markups.
+   */
+  "page-geometry": { args: { page: number; have?: number }; result: { version: number; content?: PageLines; marks: PageLines } };
   "page-scan-lines": { args: { page: number }; result: { segments: number[]; points: number[] } };
   "font-file": { args: { page: number; name: string }; result: ArrayBuffer | null };
   "text-at": { args: { page: number; x: number; y: number }; result: TextRun | null };

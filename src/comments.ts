@@ -79,6 +79,7 @@ export class CommentsPanel {
 
   private async load(): Promise<void> {
     try {
+      await this.engine.idle();
       this.all = await this.engine.call("all-annots", {});
     } catch {
       this.all = [];
