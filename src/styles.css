@@ -4568,3 +4568,12 @@ dialog[data-moved]::backdrop {
   .tools-group .tools-item { height: 40px; }
 }
 .tools-group .tools-item[hidden] { display: none; }
+
+/* A markup being moved, drawn on its own over the page drawn without it (see Annotator.lift). */
+.page canvas.lifted-markup {
+  position: absolute;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+  will-change: transform;
+}

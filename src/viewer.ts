@@ -57,6 +57,8 @@ interface PageView {
   textState: "none" | "loading" | "done";
   renderedScale: number;
   wantedScale: number;
+  /** Goes up when a page is drawn with or without lifted markups, so an older bitmap isn't shown over it. */
+  gen?: number;
 }
 
 interface ThumbView {
@@ -378,6 +380,51 @@ export class Viewer {
     return this.pages[page]?.layer ?? null;
   }
 
+  /** Markups left out of a page's bitmap while they're dragged (see lift()). */
+  private lifted = new Map<number, { ids: number[] }>();
+
+  /**
+   * Draw a page without some markups, which are being dragged and shown on their own.
+   * Resolves once the bitmaps are ready, with a function that puts them on screen (so the
+   * caller can show the markups' own picture in the same frame); it does nothing once
+   * drop() has been called for the page.
+   */
+  async lift(index: number, ids: number[]): Promise<() => void> {
+    const view = this.pages[index];
+    const entry = { ids };
+    this.lifted.set(index, entry);
+    if (!view || !this.visible.has(index) || !view.renderedScale) return () => {};
+    const scale = view.renderedScale;
+    const detail = view.el.querySelector<HTMLCanvasElement>("canvas.detail");
+    const clip = detail?.dataset.clip ? (JSON.parse(detail.dataset.clip) as { x: number; y: number; width: number; height: number }) : undefined;
+    const ideal = this.idealScale();
+    const [page, sharp] = await Promise.all([
+      this.engine.requestRender(`lp${index}`, index, scale, -2, undefined, { bitmap: true, cache: true, skip: ids }),
+      detail && clip ? this.engine.requestRender(`ld${index}`, index, ideal, -2, clip, { bitmap: true, cache: true, skip: ids }).catch(() => null) : null,
+    ]);
+    return () => {
+      if (this.lifted.get(index) !== entry || view.renderedScale !== scale) return;
+      view.gen = (view.gen ?? 0) + 1;
+      show(view.canvas, page);
+      const d = view.el.querySelector<HTMLCanvasElement>("canvas.detail");
+      if (sharp && d && d === detail) show(d, sharp);
+      else d?.remove();
+    };
+  }
+
+  /**
+   * The dragged markups are put back (or have been moved, `redraw` false, and the edit
+   * redraws the page). Wait for redrawn() before taking their picture away.
+   */
+  drop(index: number, redraw = true): void {
+    const entry = this.lifted.get(index);
+    if (!entry) return;
+    this.lifted.delete(index);
+    const view = this.pages[index];
+    if (view) view.gen = (view.gen ?? 0) + 1;
+    if (redraw) this.refresh([index], false);
+  }
+
   /**
    * Redraw pages after their content changed (e.g. an annotation was added),
    * keeping the old pixels on screen until the new ones are ready.
@@ -694,14 +741,17 @@ export class Viewer {
       const b = this.pointOnPage(i, x1, y1);
       const clip = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) };
       const zoom = this.zoom;
+      const gen = pv.gen;
       this.engine
-        .requestRender(`d${i}`, i, ideal, -1, clip, { bitmap: true })
+        .requestRender(`d${i}`, i, ideal, -1, clip, { bitmap: true, cache: true, skip: this.lifted.get(i)?.ids })
         .then((res) => {
+          if (pv.gen !== gen) return void this.scheduleDetail();
           if (this.zoom !== zoom || !this.visible.has(i)) return;
           pv.el.querySelector("canvas.detail")?.remove();
           const c = document.createElement("canvas");
           c.className = "detail";
           c.dataset.zoom = String(zoom);
+          c.dataset.clip = JSON.stringify(clip);
           Object.assign(c.style, { left: `${clip.x * k}px`, top: `${clip.y * k}px`, width: `${clip.width * k}px`, height: `${clip.height * k}px` });
           show(c, res);
           pv.canvas.after(c);
@@ -734,9 +784,17 @@ export class Viewer {
         const scale = this.targetScale(view.index);
         if (Math.abs(view.renderedScale - scale) < 0.001 || Math.abs(view.wantedScale - scale) < 0.001) continue;
         view.wantedScale = scale;
+        const gen = view.gen;
+        const skip = this.lifted.get(view.index)?.ids;
         this.engine
-          .requestRender(`p${view.index}`, view.index, scale, Math.abs(view.index - this.current), undefined, { bitmap: true, cache: true })
+          .requestRender(`p${view.index}`, view.index, scale, Math.abs(view.index - this.current), undefined, { bitmap: true, cache: true, skip })
           .then((r) => {
+            if (view.gen !== gen && view.wantedScale === scale) {
+              // Drawn before markups were lifted or put back: draw it again.
+              view.wantedScale = 0;
+              this.scheduleRender();
+              return;
+            }
             if (view.wantedScale !== scale || !this.visible.has(view.index)) return;
             // Keep the old bitmap visible while a refreshed one is drawn.
             show(view.canvas, r);
@@ -945,7 +1003,7 @@ export class Viewer {
  * and the browser doesn't have to send a big 2D canvas to the screen again on every frame
  * (which, on computers without graphics acceleration, made drawing over a page lag).
  */
-function show(canvas: HTMLCanvasElement, r: RenderResult): void {
+export function show(canvas: HTMLCanvasElement, r: RenderResult): void {
   const ctx = r.bitmap && !twoD.has(canvas) ? canvas.getContext("bitmaprenderer") : null;
   if (r.bitmap && ctx) {
     bitmapped.add(canvas);

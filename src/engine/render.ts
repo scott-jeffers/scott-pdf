@@ -36,8 +36,14 @@ function cacheContent(key: string, width: number, height: number, pixels: Uint8C
 }
 
 /** Draw a page (or part of it) with its markups and form fields, as RGBA. */
-export function renderPage(doc: mupdf.Document, { page: index, scale, clip, cache }: EngineCalls["render"]["args"]): RenderResult {
+export function renderPage(doc: mupdf.Document, { page: index, scale, clip, cache, skip, only }: EngineCalls["render"]["args"]): RenderResult {
   const page = doc.loadPage(index);
+  // Markups being dragged: drawn on their own (`only`, on clear pixels) or left out of the page (`skip`).
+  const lifting = only ?? skip;
+  if (lifting && !(page instanceof mupdf.PDFPage)) {
+    page.destroy();
+    throw new Error("Only PDF pages have markups to lift.");
+  }
   const [ox, oy, ox1, oy1] = page.getBounds();
   // RGBA straight from MuPDF (opaque white paper), so there's nothing to convert.
   const bbox: mupdf.Rect = clip
@@ -49,22 +55,53 @@ export function renderPage(doc: mupdf.Document, { page: index, scale, clip, cach
   const height = pixmap.getHeight();
   const ctm: mupdf.Matrix = [scale, 0, 0, scale, -ox * scale, -oy * scale];
   const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, pixmap);
-  const key = `${index}:${scale}`;
-  const cached = cache && !clip ? contentCache.get(key) : undefined;
-  if (cached && cached.width === width && cached.height === height) {
-    pixmap.getPixels().set(cached.pixels);
-    cacheContent(key, width, height, cached.pixels); // most recently used
+  // Sharp detail at high zoom is cached too, by the area it covers.
+  const key = clip ? `${index}:${scale}:${bbox.join(",")}` : `${index}:${scale}`;
+  if (only) {
+    pixmap.clear(); // clear, not white: only the markups show
+    for (const a of liftedAnnots(page as mupdf.PDFPage, only, true)) a.run(dev, ctm);
   } else {
-    pixmap.clear(255);
-    page.runPageContents(dev, ctm);
-    if (cache && !clip) cacheContent(key, width, height, pixmap.getPixels().slice());
+    const cached = cache ? contentCache.get(key) : undefined;
+    if (cached && cached.width === width && cached.height === height) {
+      pixmap.getPixels().set(cached.pixels);
+      cacheContent(key, width, height, cached.pixels); // most recently used
+    } else {
+      pixmap.clear(255);
+      page.runPageContents(dev, ctm);
+      if (cache) cacheContent(key, width, height, pixmap.getPixels().slice());
+    }
+    if (skip) for (const a of liftedAnnots(page as mupdf.PDFPage, skip, false)) a.run(dev, ctm);
+    else page.runPageAnnots(dev, ctm);
+    page.runPageWidgets(dev, ctm);
   }
-  page.runPageAnnots(dev, ctm);
-  page.runPageWidgets(dev, ctm);
   dev.close();
   dev.destroy();
   const out = pixmap.getPixels().slice();
+  // MuPDF's see-through pixels are premultiplied; the browser's ImageData isn't.
+  if (only)
+    for (let i = 0; i < out.length; i += 4) {
+      const a = out[i + 3];
+      if (a === 0 || a === 255) continue;
+      out[i] = (out[i] * 255) / a;
+      out[i + 1] = (out[i + 1] * 255) / a;
+      out[i + 2] = (out[i + 2] * 255) / a;
+    }
   pixmap.destroy();
   page.destroy();
   return { page: index, width, height, pixels: out.buffer };
+}
+
+/**
+ * The page's markups (in drawing order) that are (`want` true) or aren't among `ids`, counting
+ * a markup's attached labels as part of it: they move with it (see updateAnnot).
+ */
+function liftedAnnots(page: mupdf.PDFPage, ids: number[], want: boolean): mupdf.PDFAnnotation[] {
+  const set = new Set(ids);
+  return page.getAnnotations().filter((a) => {
+    const obj = a.getObject();
+    const id = obj.isIndirect() ? obj.asIndirect() : -1;
+    const irt = obj.get("IRT");
+    const lifted = set.has(id) || (a.getType() === "FreeText" && irt.isIndirect() && set.has(irt.asIndirect()));
+    return lifted === want;
+  });
 }
