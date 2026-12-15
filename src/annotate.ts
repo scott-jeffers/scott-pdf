@@ -6,7 +6,7 @@ import type { AnnotData, AnnotSpec, ButtonAction, DocumentInfo, EditOp, FieldKin
 import { imageSize } from "./sign";
 import { openForm, showField } from "./dialog";
 import { Snapper, snapMarker, type SnapKind } from "./snap";
-import type { Viewer } from "./viewer";
+import { show, type Viewer } from "./viewer";
 import type { LabelFormat, MeasureKind } from "./engine/measurefmt";
 import { textWidth, type LabelLayout } from "./engine/measurelabel";
 import { calloutUpDown, calloutWidth, leadTo, placeCallout, type Box } from "./callout";
@@ -1432,6 +1432,77 @@ export class Annotator {
     this.track(e, hit.page, "draw");
   }
 
+  /**
+   * Moving markups: draw each page without them, and the markups on their own over it, so
+   * the shapes themselves (fill, outline, labels) follow the pointer, not just their box.
+   * Both are drawn from the cached page picture as soon as the button goes down, and swapped
+   * in together in one frame: no blink, and no second copy left behind.
+   */
+  private lift(g: Gesture): void {
+    const byPage = new Map<number, number[]>();
+    for (const t of this.selectedItems) byPage.set(t.page, [...(byPage.get(t.page) ?? []), t.id]);
+    g.lifted = [];
+    const dpr = window.devicePixelRatio || 1;
+    for (const [page, ids] of byPage) {
+      const layer = this.viewer.pageLayer(page);
+      const list = this.annots.get(page) ?? [];
+      const set = new Set(ids);
+      // The markups and the labels attached to them (they move along).
+      const parts = list.filter((a) => set.has(a.id) || (a.type === "FreeText" && a.replyTo !== null && set.has(a.replyTo)));
+      if (!layer || !parts.length) continue;
+      const size = this.viewer.document!.pages[page];
+      // A little room for strokes and arrowheads drawn past the markup's rectangle.
+      const pad = 4;
+      const x0 = Math.max(0, Math.min(...parts.map((a) => a.rect.x)) - pad);
+      const y0 = Math.max(0, Math.min(...parts.map((a) => a.rect.y)) - pad);
+      const x1 = Math.min(size.width, Math.max(...parts.map((a) => a.rect.x + a.rect.width)) + pad);
+      const y1 = Math.min(size.height, Math.max(...parts.map((a) => a.rect.y + a.rect.height)) + pad);
+      if (x1 <= x0 || y1 <= y0) continue;
+      const clip = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+      // As sharp as the screen, within a pixel budget.
+      let scale = this.viewer.scale * dpr;
+      const px = clip.width * clip.height * scale * scale;
+      if (px > 12_000_000) scale *= Math.sqrt(12_000_000 / px);
+      const entry: { page: number; el: HTMLCanvasElement | null } = { page, el: null };
+      g.lifted.push(entry);
+      void Promise.all([this.viewer.lift(page, ids), this.engine.call("render", { page, scale, clip, only: ids, bitmap: true })])
+        .then(([swap, pic]) => {
+          if (this.gesture !== g) return;
+          const c = document.createElement("canvas");
+          c.className = "lifted-markup";
+          Object.assign(c.style, { left: `${clip.x}px`, top: `${clip.y}px`, width: `${clip.width}px`, height: `${clip.height}px` });
+          show(c, pic);
+          const [sx, sy] = g.start;
+          const [ex, ey] = g.points[g.points.length - 1];
+          c.style.transform = `translate(${ex - sx}px, ${ey - sy}px)`;
+          // Under the selection boxes and handles.
+          const boxes = layer.querySelector(".annot-layer");
+          if (boxes) boxes.before(c);
+          else layer.append(c);
+          swap();
+          entry.el = c;
+        })
+        .catch((err) => console.error(err));
+    }
+  }
+
+  /**
+   * End a move: the pages draw their markups again (`moved`: the edit that follows redraws
+   * them in their new place). The markups' own picture stays until the page shows them.
+   */
+  private putDown(g: Gesture, moved: boolean): void {
+    for (const l of g.lifted ?? []) this.viewer.drop(l.page, !moved);
+    if (!moved) this.clearLifted(g);
+  }
+
+  /** Take the markups' own picture away once their pages have been redrawn. */
+  private clearLifted(g: Gesture): void {
+    for (const l of g.lifted ?? []) {
+      const el = l.el;
+      if (el) void this.viewer.redrawn(l.page, 10_000).then(() => el.remove());
+    }
+  }
+
   /** Follow a drag on one page: drawing a new markup, moving or resizing one. */
   private track(e: PointerEvent, page: number, mode: Gesture["mode"], box?: HTMLElement, corner?: string): void {
     const layer = this.viewer.pageLayer(page);
@@ -1451,6 +1522,7 @@ export class Annotator {
     const g: Gesture = { page, mode, start: [start.x, start.y], points: [[start.x, start.y]], pressures: [e.pointerType === "pen" ? e.pressure : -1], svg, box, corner, quads: [], pending: false, additive: e.shiftKey || e.ctrlKey || e.metaKey };
     this.gesture = g;
     this.pagesEl.setPointerCapture(e.pointerId);
+    if (mode === "move") this.lift(g);
     // A callout's tip shows as soon as it's pressed, so it's clear it took.
     if (mode === "draw" && this.tool === "callout") svg.innerHTML = calloutTip(g.start, css(this.style.color));
 
@@ -1487,6 +1559,7 @@ export class Annotator {
       if (ev.type === "pointercancel") {
         svg.remove();
         if (box) box.style.transform = "";
+        this.putDown(g, false);
         return;
       }
       // Click, move, click (as in Bluebeam) for tools that draw from one point to another.
@@ -1495,7 +1568,20 @@ export class Annotator {
         this.awaitSecondClick(g, snapping && this.tool !== "callout");
         return;
       }
-      await this.finish(g);
+      if (mode === "move") {
+        const [ex, ey] = g.points[g.points.length - 1];
+        const moved = Math.hypot(ex - g.start[0], ey - g.start[1]) > 2;
+        // Put back before the edit, so the page it redraws has the markups where they now are.
+        this.putDown(g, moved);
+        try {
+          await this.finish(g);
+        } catch (err) {
+          if (moved) for (const l of g.lifted ?? []) this.viewer.refresh([l.page], false);
+          throw err;
+        } finally {
+          if (moved) this.clearLifted(g);
+        }
+      } else await this.finish(g);
       this.clearWhenDrawn(svg, page);
     };
     this.pagesEl.addEventListener("pointermove", move);
@@ -1562,6 +1648,7 @@ export class Annotator {
       const t = `translate(${ex - sx}px, ${ey - sy}px)`;
       if (this.extra.size) for (const b of this.pagesEl.querySelectorAll<HTMLElement>(".annot-box.selected")) b.style.transform = t;
       else g.box.style.transform = t;
+      for (const l of g.lifted ?? []) if (l.el) l.el.style.transform = t;
       return;
     }
     if (g.mode === "lasso") {
@@ -2304,6 +2391,8 @@ interface Gesture {
   pending: boolean;
   /** Box selection adds to what's already selected (Shift/Ctrl held). */
   additive?: boolean;
+  /** Moving: the markups' own picture on each page, dragged in place of the selection box alone. */
+  lifted?: { page: number; el: HTMLCanvasElement | null }[];
 }
 
 // ---- Helpers ------------------------------------------------------------------

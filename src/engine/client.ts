@@ -9,7 +9,7 @@ import type { CallName, EngineCalls, Request, Response } from "./protocol";
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 
 /** `bitmap`: hand back an ImageBitmap where the browser can make one in the worker. `cache`: remember the page's own drawing, so redrawing it after a markup changes is quick. */
-type RenderOptions = { bitmap?: boolean; cache?: boolean };
+type RenderOptions = { bitmap?: boolean; cache?: boolean; skip?: number[] };
 
 interface RenderJob {
   key: string;

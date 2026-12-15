@@ -2,6 +2,7 @@ import * as mupdf from "mupdf";
 import { describe, expect, it } from "vitest";
 import { applyEdit } from "../../src/engine/edit";
 import { forgetContent, renderPage } from "../../src/engine/render";
+import { readAnnots } from "../../src/engine/annots";
 
 /** A page with its own line work and text, offset media box, and markups of several kinds over it. */
 function sheet(): mupdf.PDFDocument {
@@ -102,5 +103,69 @@ describe("page rendering", () => {
       for (let x = 0; x < 600; x++)
         for (let c = 0; c < 3; c++) if (Math.abs(px[(y * 600 + x) * 4 + c] - src[y * stride + x * 3 + c]) > 2) off++;
     expect(off / (600 * 300 * 3)).toBeLessThan(0.0005);
+  });
+
+  it("draws a page without the markups being dragged, and those markups on their own", () => {
+    forgetContent();
+    const doc = sheet();
+    applyEdit(doc, { op: "measure", page: 0, kind: "area", points: [[320, 120], [500, 140], [480, 260], [330, 240]], label: "506.98 sq ft", color: [0.1, 0.6, 0.3], width: 1 });
+    const page = doc.loadPage(0);
+    const annots = page.getAnnotations();
+    const area = annots.find((a) => a.getType() === "Polygon")!;
+    const id = area.getObject().asIndirect();
+    const label = annots.find((a) => a.getType() === "FreeText" && a.getObject().get("IRT").isIndirect())!;
+    expect(label.getObject().get("IRT").asIndirect()).toBe(id);
+    page.destroy();
+    const scale = 1.5;
+    const full = new Uint8ClampedArray(renderPage(doc, { page: 0, scale, cache: true }).pixels);
+    // Nothing left out: the same as before.
+    expect(differs(new Uint8ClampedArray(renderPage(doc, { page: 0, scale, cache: true, skip: [] }).pixels), full)).toBe(0);
+    const without = new Uint8ClampedArray(renderPage(doc, { page: 0, scale, cache: true, skip: [id] }).pixels);
+    // The area (and its label) are gone; the rest of the page is untouched.
+    const at = (px: Uint8ClampedArray, w: number, x: number, y: number) => Array.from(px.slice((Math.round(y * scale) * w + Math.round(x * scale)) * 4, (Math.round(y * scale) * w + Math.round(x * scale)) * 4 + 4));
+    const w = Math.round(612 * scale);
+    const inside: [number, number] = [415, 195];
+    expect(at(full, w, ...inside)).not.toEqual(at(without, w, ...inside));
+    // Removing the area from the page and drawing it on its own gives back the full page.
+    const pic = renderPage(doc, { page: 0, scale, only: [id] });
+    const lifted = new Uint8ClampedArray(pic.pixels);
+    expect([pic.width, pic.height]).toEqual([w, Math.round(792 * scale)]);
+    let off = 0;
+    let shown = 0;
+    for (let i = 0; i < full.length; i += 4) {
+      const a = lifted[i + 3] / 255;
+      if (a > 0) shown++;
+      for (let c = 0; c < 3; c++) {
+        // Its colour (not premultiplied, as the browser takes it) over the page drawn without it.
+        const over = lifted[i + c] * a + without[i + c] * (1 - a);
+        if (Math.abs(over - full[i + c]) > 3) off++;
+      }
+    }
+    expect(shown).toBeGreaterThan(1000);
+    expect(off / full.length).toBeLessThan(0.001);
+    // The label goes with it; the other markups (the square, the text box) don't.
+    const outside: [number, number] = [375, 360]; // inside the square
+    expect(lifted[(Math.round(outside[1] * scale) * w + Math.round(outside[0] * scale)) * 4 + 3]).toBe(0);
+    expect(at(without, w, ...outside)).toEqual(at(full, w, ...outside));
+  });
+
+  it("draws the moved markups' picture for just the area they cover", () => {
+    forgetContent();
+    const doc = sheet();
+    const page = doc.loadPage(0);
+    const sq = page.getAnnotations().find((a) => a.getType() === "Square")!;
+    const id = sq.getObject().asIndirect();
+    page.destroy();
+    // The square's rectangle as the viewer knows it, with a margin, as the move does.
+    const rect = readAnnots(doc, 0).find((a) => a.id === id)!.rect;
+    const r = renderPage(doc, { page: 0, scale: 2, clip: { x: rect.x - 4, y: rect.y - 4, width: rect.width + 8, height: rect.height + 8 }, only: [id] });
+    expect(Math.abs(r.width - (rect.width + 8) * 2)).toBeLessThanOrEqual(2);
+    expect(Math.abs(r.height - (rect.height + 8) * 2)).toBeLessThanOrEqual(2);
+    const px = new Uint8ClampedArray(r.pixels);
+    let opaque = 0;
+    for (let i = 3; i < px.length; i += 4) if (px[i] > 0) opaque++;
+    expect(opaque / (r.width * r.height)).toBeGreaterThan(0.8);
+    // Corners outside the square stay clear.
+    expect(px[3]).toBe(0);
   });
 });

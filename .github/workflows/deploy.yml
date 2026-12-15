@@ -40,6 +40,8 @@ jobs:
         run: npm run test:shapes
       - name: Panning with the wheel button
         run: npm run test:pan
+      - name: Moving markups shows the shape itself
+        run: npm run test:move
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:

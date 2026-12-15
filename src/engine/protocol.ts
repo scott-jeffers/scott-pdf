@@ -714,7 +714,20 @@ export interface EngineCalls {
   "open-images": { args: { images: ArrayBuffer[] }; result: OpenResult };
   unlock: { args: { password: string }; result: OpenResult };
   /** Draw a page; with `clip` (page-relative points), only that area. */
-  render: { args: { page: number; scale: number; clip?: { x: number; y: number; width: number; height: number }; bitmap?: boolean; cache?: boolean }; result: RenderResult };
+  render: {
+    args: {
+      page: number;
+      scale: number;
+      clip?: { x: number; y: number; width: number; height: number };
+      bitmap?: boolean;
+      cache?: boolean;
+      /** Leave these markups (and their labels) out: they're being dragged. */
+      skip?: number[];
+      /** Draw only these markups (and their labels), on clear pixels. */
+      only?: number[];
+    };
+    result: RenderResult;
+  };
   /** Grey renders of several areas of a page (page-relative points), without markups: for visual search. */
   "render-clips": { args: { page: number; scale: number; clips: { x: number; y: number; width: number; height: number }[] }; result: GreyClip[] };
   text: { args: { page: number }; result: TextLine[] };
