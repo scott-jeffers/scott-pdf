@@ -11,6 +11,7 @@ import { visualSearch } from "./vsearch";
 import { SplitView } from "./split";
 import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
+import { installDialogDragging } from "./dragdialog";
 import { FormLayer, type FormHost } from "./formfields";
 import { getSignature, imageSize } from "./sign";
 import { prepareForPdf, sourceKind } from "./convert";
@@ -620,6 +621,7 @@ function thumbMenu(i: number): MenuEntry[] {
   ];
 }
 
+installDialogDragging();
 installContextMenu(
   document.body,
   (target, x, y) => {
