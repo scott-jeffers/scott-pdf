@@ -343,7 +343,7 @@ export class TakeoffPanel {
     const grand = rows.reduce((s, r) => s + (r.cost ?? 0), 0);
     totalEl.textContent = grand ? `${cur}${cash(grand)}` : "";
     if (!rows.length) {
-      table.innerHTML = `<p class="sidebar-empty">Nothing measured yet. Pick a type above, or use the Measure tools in Markup.</p>`;
+      table.innerHTML = `<p class="sidebar-empty">Nothing measured yet. Pick a type above, or use the Measure tools on the left.</p>`;
       return;
     }
     table.innerHTML = rows

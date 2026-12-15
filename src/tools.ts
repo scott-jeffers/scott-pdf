@@ -902,7 +902,7 @@ export const TOOLS: Tool[] = [
     async run(ctx) {
       const items = await ctx.engine.call("measurements", {});
       if (!items.length) {
-        ctx.toast("There are no measurements yet. Use the measuring tools in Markup.");
+        ctx.toast("There are no measurements yet. Use the Measure tools on the left.");
         return;
       }
       const groups = new Map<string, { kind: string; unit: string; total: number; count: number }>();

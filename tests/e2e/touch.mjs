@@ -44,22 +44,23 @@ for (const name of DEVICES) {
   const { ctx, page, errors } = await openPage(name);
   const phone = (await page.evaluate(() => innerWidth)) <= 720;
   const tag = `[${name}]`;
-  const wide = () => page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: innerWidth, bars: [...document.querySelectorAll(".toolbar, .markup-bar")].map((b) => Math.round(b.getBoundingClientRect().right)) }));
+  const wide = () => page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: innerWidth, bars: [...document.querySelectorAll(".toolbar, .markup-bar, .tool-rail")].map((b) => Math.round(b.getBoundingClientRect().right)) }));
   let w = await wide();
   check(w.doc <= w.vw && w.bars.every((r) => r <= w.vw + 1), `${tag} nothing wider than the screen`, JSON.stringify(w));
   check(await page.evaluate(() => getComputedStyle(document.getElementById("sidebar")).visibility === "hidden"), `${tag} side panel starts closed`);
   const tb = await page.evaluate(() => Math.round(document.querySelector(".toolbar").getBoundingClientRect().height));
   check(tb <= (phone ? 100 : 60), `${tag} toolbar is at most ${phone ? "two rows" : "one row"}`, `${tb}px`);
-  await page.click("#markup-btn");
-  await wait(300);
+  check(await page.evaluate(() => !document.getElementById("tool-rail").hidden), `${tag} markup tools are out without a Markup button`);
   // Choosing a drawing tool shows the style controls: still nothing wider than the screen.
   await page.evaluate(() => document.querySelector('.tool-btn[data-tool="rect"]').click());
   await wait(300);
   w = await wide();
   check(w.doc <= w.vw && w.bars.every((r) => r <= w.vw + 1), `${tag} markup bar fits with a tool chosen`, JSON.stringify(w));
   if (phone) {
-    const rows = await page.evaluate(() => new Set([...document.querySelectorAll(".markup-bar > .tool-family, .markup-bar > .icon-btn")].filter((e) => e.getBoundingClientRect().width > 0).map((e) => Math.round(e.getBoundingClientRect().top))).size);
+    const rows = await page.evaluate(() => new Set([...document.querySelectorAll(".tool-rail > .tool-family, .tool-rail > .icon-btn")].filter((e) => e.getBoundingClientRect().width > 0).map((e) => Math.round(e.getBoundingClientRect().top))).size);
     check(rows === 1, `${tag} markup tools fit on one row`, `${rows} rows`);
+    const rail = await page.evaluate(() => { const r = document.getElementById("tool-rail").getBoundingClientRect(); return { bottom: Math.round(r.bottom), vh: innerHeight }; });
+    check(rail.bottom === rail.vh, `${tag} the tool rail runs along the bottom`, JSON.stringify(rail));
   }
   // Menus stay on screen.
   await page.click("#tools-btn");
@@ -193,7 +194,6 @@ if (browserName === "chromium") {
   await closeMenu();
 
   // Drawing with a finger.
-  await page.click("#markup-btn");
   await page.evaluate(() => document.querySelector('.tool-btn[data-tool="rect"]').click());
   await wait(300);
   const marks = () => page.$$eval(".annot-box", (e) => e.length);
@@ -242,7 +242,6 @@ if (browserName === "chromium") {
   await wait(800);
   const left1 = await page.locator(".annot-box").last().evaluate((e) => parseFloat(e.style.left));
   check(Math.abs(left1 - left0) > 10 && !(await menuItems()).length, "hold and drag moves the markup, with no menu", `${left0} → ${left1}`);
-  await page.click("#markup-btn");
 
   // Organize: hold and drag a page to move it; hold and let go for its menu.
   await page.click("#organize-btn");

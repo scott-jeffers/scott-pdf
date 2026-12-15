@@ -105,10 +105,11 @@ await markPage.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"
 await markPage.goto(base);
 await markPage.setInputFiles("#file-input", fixture("plan.pdf"));
 await markPage.waitForSelector(".page.rendered", { timeout: 30000 });
-await markPage.click("#markup-btn");
+// Markup tools are always on the rail once a document is open.
+await markPage.waitForSelector("#tool-rail:not([hidden])");
 const drawFamily = '.tool-family[data-family="draw"] .family-main';
-await markPage.click(drawFamily);
-await markPage.click(drawFamily); // a second click opens the family
+await markPage.click(drawFamily); // picks the family's tool and lists the rest beside it
+check(!!(await markPage.$('.tool-menu[data-family="draw"]:not([hidden])')), "a rail button opens its family's list");
 await markPage.click('.tool-menu:not([hidden]) [data-tool="rect"]');
 const box = await markPage.locator(".page").first().boundingBox();
 await markPage.mouse.move(box.x + 60, box.y + 60);
@@ -121,7 +122,7 @@ check((await markPage.getAttribute("#undo-btn", "title")).includes("rectangle"),
 // A callout's arrow tip has its own handle: dragging it moves the tip, not the text box.
 const commentFamily = '.tool-family[data-family="comment"] .family-main';
 await markPage.click(commentFamily);
-await markPage.click(commentFamily);
+if (!(await markPage.$(".tool-menu:not([hidden])"))) await markPage.click(commentFamily);
 await markPage.click('.tool-menu:not([hidden]) [data-tool="callout"]');
 // Inside the page on a phone too: positions relative to the page's size.
 await markPage.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.5);
@@ -164,7 +165,7 @@ check(Math.hypot(tip3[0] - tip2[0], tip3[1] - tip2[1]) < 2 && Math.abs(textCorne
 
 // Long text in a text box wraps, and the box grows to show every line instead of cutting it off.
 await markPage.click(commentFamily);
-await markPage.click(commentFamily);
+if (!(await markPage.$(".tool-menu:not([hidden])"))) await markPage.click(commentFamily);
 await markPage.click('.tool-menu:not([hidden]) [data-tool="text"]');
 await markPage.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.1);
 await markPage.mouse.down();
@@ -407,7 +408,7 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
   await cp.goto(base);
   await cp.setInputFiles("#file-input", fixture("plan.pdf"));
   await cp.waitForSelector(".page.rendered", { timeout: 30000 });
-  await cp.click("#markup-btn");
+  await cp.waitForSelector("#tool-rail:not([hidden])");
   const fam = '.tool-family[data-family="comment"] .family-main';
   const pageBox = () => cp.locator(".page").first().boundingBox();
   // Points relative to the page, so a toolbar or panel that appears doesn't move them.
@@ -434,7 +435,7 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
   for (const mode of modes) {
     const before = await settled();
     await cp.click(fam);
-    await cp.click(fam);
+    if (!(await cp.$(".tool-menu:not([hidden])"))) await cp.click(fam);
     await cp.click('.tool-menu:not([hidden]) [data-tool="callout"]');
     await cp.waitForTimeout(300);
     const b = await pageBox();
@@ -494,7 +495,7 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
   await fp.goto(base);
   await fp.setInputFiles("#file-input", fixture("plan.pdf"));
   await fp.waitForSelector(".page.rendered", { timeout: 30000 });
-  await fp.click("#markup-btn");
+  await fp.waitForSelector("#tool-rail:not([hidden])");
   const draw = '.tool-family[data-family="draw"] .family-main';
   await fp.click(draw);
   if (!(await fp.$(".tool-menu:not([hidden])"))) await fp.click(draw);
@@ -531,7 +532,7 @@ if (!device?.hasTouch) {
   await tp.goto(base);
   await tp.setInputFiles("#file-input", fixture("plan.pdf"));
   await tp.waitForSelector(".page.rendered", { timeout: 30000 });
-  await tp.click("#markup-btn");
+  await tp.waitForSelector("#tool-rail:not([hidden])");
   const pick = async (t) => {
     const fam = '.tool-family[data-family="measure"] .family-main';
     await tp.click(fam);
