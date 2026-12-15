@@ -69,6 +69,15 @@ const handleOff = async () => {
 };
 let { hs, off } = await handleOff();
 check(hs.length === 3 && off < 1.5, `perimeter handles sit on its points (worst ${off.toFixed(2)}px)`);
+// The pointer arrow over every point and mid-side handle (what's under the mouse can be grabbed);
+// the move cross stays for the markup's body.
+const cursors = await page.$$eval(".annot-box.selected .vertex-handle, .annot-box.selected .vertex-mid", (els) => els.map((e) => {
+  const r = e.getBoundingClientRect();
+  const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+  return `${e.className}:${getComputedStyle(top).cursor}`;
+}));
+check(cursors.length === 5 && cursors.every((c) => /vertex-handle:default$|vertex-mid:copy$/.test(c)), `point handles show the arrow, not the move cross (${cursors.join(", ")})`);
+check((await page.$eval(".annot-box.selected", (e) => getComputedStyle(e).cursor)) === "move", "the selected markup's body keeps the move cursor");
 if (shots) await page.screenshot({ path: join(shots, "handles-on-points.png"), clip: { x: perim[0][0] - 40, y: perim[2][1] - 60, width: perim[2][0] - perim[0][0] + 80, height: perim[1][1] - perim[2][1] + 120 } });
 
 // 4. Continue drawing (right-click the shape): new points go on the end, saved into the same markup.
