@@ -93,7 +93,7 @@ await signedPage.goto(base);
 await signedPage.setInputFiles("#file-input", fixture("signed.pdf"));
 await signedPage.waitForSelector(".page.rendered", { timeout: 30000 });
 await signedPage.click("#tools-btn");
-await signedPage.click('.menu-item strong:text-is("Signatures")');
+await signedPage.click('#tools-menu .tools-item:text-is("Signatures")');
 await signedPage.waitForSelector("dialog.tool-dialog[open] .form-note", { timeout: 30000 });
 const notes = await signedPage.$$eval("dialog.tool-dialog .form-note", (n) => n.map((x) => x.textContent));
 check(notes.length === 2 && notes.every((t) => t.includes("hasn't changed since it was signed")), "checks digital signatures");
@@ -509,7 +509,7 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
   await fp.keyboard.press("Escape");
   const tool = async (name) => {
     await fp.click("#tools-btn");
-    await fp.click(`.menu-item strong:text-is("${name}")`);
+    await fp.click(`#tools-menu .tools-item:text-is("${name}")`);
   };
   await tool("Flatten markup");
   await fp.click('dialog.tool-dialog[open] button[type="submit"]');
