@@ -96,7 +96,7 @@ export interface AnnotatorHost {
   /** Place a legend with its top-left corner here. */
   addLegend(page: number, at: Pt): void;
   /** Dynamic Fill: measure the closed area around a point. */
-  fill(page: number, at: Pt, style: Style): Promise<void>;
+  fill(page: number, at: Pt, style: Style, join?: boolean): Promise<void>;
   /** Place the Tool Chest tool being used. */
   placeChest(page: number, at: Pt): void;
   /** Sign & seal: a box for a seal and a digital signature was drawn. */
@@ -1392,7 +1392,8 @@ export class Annotator {
       return;
     }
     if (this.tool === "m-fill") {
-      void this.host.fill(hit.page, [hit.x, hit.y], this.style);
+      // Shift-click adds the space to the area just filled.
+      void this.host.fill(hit.page, [hit.x, hit.y], this.style, e.shiftKey);
       return;
     }
     if (this.tool === "m-count") {

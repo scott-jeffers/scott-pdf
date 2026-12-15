@@ -537,6 +537,49 @@ if (!device?.hasTouch) {
   await tp.close();
 }
 
+// Dialogs move by their title, so they can be dragged off the drawing.
+if (!device) {
+  const dp = await browser.newPage(pageOptions);
+  dp.on("pageerror", (e) => errors.push(e.message));
+  await dp.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+  await dp.goto(base);
+  await dp.setInputFiles("#file-input", fixture("plan.pdf"));
+  await dp.waitForSelector(".page.rendered", { timeout: 30000 });
+  const openSplit = async () => {
+    await dp.click("#tools-btn");
+    await dp.click('.menu-item:has-text("Split")');
+    await dp.waitForSelector("dialog[open] h2");
+  };
+  const dbox = () => dp.$eval("dialog[open]", (d) => d.getBoundingClientRect().toJSON());
+  await openSplit();
+  const start = await dbox();
+  await dp.mouse.move(start.x + 60, start.y + 30);
+  await dp.mouse.down();
+  await dp.mouse.move(start.x + 260, start.y + 230, { steps: 8 });
+  await dp.mouse.up();
+  const moved = await dbox();
+  check(Math.abs(moved.x - start.x - 200) < 2 && Math.abs(moved.y - start.y - 200) < 2, "drags a dialog by its title");
+  await dp.mouse.click(moved.x + 60, moved.y + 30);
+  const clicked = await dbox();
+  check(clicked.x === moved.x && clicked.y === moved.y, "a click on a dialog's title doesn't move it");
+  await dp.mouse.move(moved.x + 60, moved.y + 30);
+  await dp.mouse.down();
+  await dp.mouse.move(5000, -500, { steps: 4 });
+  await dp.mouse.up();
+  const kept = await dbox();
+  const vw = pageOptions.viewport.width;
+  check(kept.y >= 0 && kept.x <= vw - 40, "a dragged dialog's title stays on screen");
+  await dp.keyboard.press("Escape");
+  await dp.waitForSelector("dialog[open]", { state: "detached" });
+  await openSplit();
+  const again = await dbox();
+  check(again.x >= 0 && again.right <= vw && Math.abs(again.y - kept.y) < 2, "a moved dialog reopens where it was left, fully on screen");
+  await dp.dblclick("dialog[open] h2");
+  const centred = await dbox();
+  check(Math.abs(centred.x - start.x) < 2 && Math.abs(centred.y - start.y) < 2, "double-clicking a dialog's title centres it again");
+  await dp.close();
+}
+
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join("; ") : ""}`);
 await browser.close();
 process.exit(failures.length ? 1 : 0);
