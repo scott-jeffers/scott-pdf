@@ -487,6 +487,136 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
   await cp.close();
 }
 
+// Flatten keeps a copy so Unflatten can bring the markup back as editable markup.
+{
+  const fp = await browser.newPage(pageOptions);
+  fp.on("pageerror", (e) => errors.push(e.message));
+  await fp.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+  await fp.goto(base);
+  await fp.setInputFiles("#file-input", fixture("plan.pdf"));
+  await fp.waitForSelector(".page.rendered", { timeout: 30000 });
+  await fp.waitForSelector("#tool-rail:not([hidden])");
+  const draw = '.tool-family[data-family="draw"] .family-main';
+  await fp.click(draw);
+  if (!(await fp.$(".tool-menu:not([hidden])"))) await fp.click(draw);
+  await fp.click('.tool-menu:not([hidden]) [data-tool="rect"]');
+  const b = await fp.locator(".page").first().boundingBox();
+  await fp.mouse.move(b.x + 60, b.y + 60);
+  await fp.mouse.down();
+  await fp.mouse.move(b.x + 160, b.y + 120, { steps: 5 });
+  await fp.mouse.up();
+  await fp.waitForTimeout(800);
+  await fp.keyboard.press("Escape");
+  const tool = async (name) => {
+    await fp.click("#tools-btn");
+    await fp.click(`.menu-item strong:text-is("${name}")`);
+  };
+  await tool("Flatten markup");
+  await fp.click('dialog.tool-dialog[open] button[type="submit"]');
+  await fp.waitForFunction(() => /flatten/i.test(document.querySelector("#undo-btn")?.title ?? ""), null, { timeout: 10000 });
+  await fp.waitForTimeout(500);
+  check((await fp.$$(".annot-box")).length === 0, "flattens markup into the page");
+  await tool("Unflatten markup");
+  await fp.waitForFunction(() => /unflatten/i.test(document.querySelector("#undo-btn")?.title ?? ""), null, { timeout: 10000 });
+  await fp.waitForTimeout(500);
+  check((await fp.$$(".annot-box")).length === 1, "unflattens it back into editable markup");
+  await fp.close();
+}
+
+// Types: a type picked for the Area tool sticks to every area drawn after it, through other
+// tools, until another (or none) is picked; a selected area's type changes in the bar.
+if (!device?.hasTouch) {
+  const tp = await browser.newPage(pageOptions);
+  tp.on("pageerror", (e) => errors.push(e.message));
+  await tp.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+  await tp.goto(base);
+  await tp.setInputFiles("#file-input", fixture("plan.pdf"));
+  await tp.waitForSelector(".page.rendered", { timeout: 30000 });
+  await tp.waitForSelector("#tool-rail:not([hidden])");
+  const pick = async (t) => {
+    const fam = '.tool-family[data-family="measure"] .family-main';
+    await tp.click(fam);
+    if (!(await tp.$(".tool-menu:not([hidden])"))) await tp.click(fam);
+    await tp.click(`.tool-menu:not([hidden]) [data-tool="${t}"]`);
+  };
+  await pick("m-area");
+  const pb = await tp.locator(".page").first().boundingBox();
+  const at = (x, y) => [pb.x + pb.width * x, pb.y + pb.height * y];
+  const shown = () => tp.evaluate(() => { const s = document.querySelector("#style-type"); return s.closest(".style-field").hidden ? null : s.selectedOptions[0]?.text; });
+  const area = async (x0, y0, x1, y1) => {
+    for (const [x, y] of [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)]) await tp.mouse.click(x, y, { modifiers: ["Alt"] });
+    await tp.keyboard.press("Enter");
+    await tp.waitForTimeout(700);
+  };
+  await tp.selectOption("#style-type", "__new");
+  await tp.waitForSelector('dialog[open] [data-key="name"]');
+  await tp.fill('dialog[open] [data-key="name"]', "TPO roofing");
+  await tp.click("dialog[open] button[type=submit]");
+  await tp.waitForTimeout(300);
+  await area(0.12, 0.15, 0.3, 0.3);
+  await tp.click('[data-tool="select"]');
+  const offTool = await shown();
+  await pick("m-area");
+  const back = await shown();
+  await area(0.32, 0.15, 0.5, 0.3);
+  await tp.selectOption("#style-type", "");
+  await area(0.12, 0.44, 0.3, 0.5);
+  await tp.click("#tab-takeoff");
+  await tp.waitForTimeout(800);
+  const rows = () => tp.evaluate(() => [...document.querySelectorAll(".to-row .to-name")].map((e) => e.textContent.trim()));
+  check(offTool === null && back === "TPO roofing" && JSON.stringify(await rows()) === JSON.stringify(["TPO roofing 2×", "Untyped areas 1×"]), "a type sticks to the areas drawn after it, until No type is picked");
+  await tp.click('[data-tool="select"]');
+  await tp.mouse.click(...at(0.2, 0.47));
+  await tp.waitForTimeout(300);
+  await tp.selectOption("#style-type", { label: "TPO roofing" });
+  await tp.waitForTimeout(800);
+  check(JSON.stringify(await rows()) === JSON.stringify(["TPO roofing 3×"]), "a selected area's type changes in the Markup bar");
+  await tp.close();
+}
+
+// Dialogs move by their title, so they can be dragged off the drawing.
+if (!device) {
+  const dp = await browser.newPage(pageOptions);
+  dp.on("pageerror", (e) => errors.push(e.message));
+  await dp.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
+  await dp.goto(base);
+  await dp.setInputFiles("#file-input", fixture("plan.pdf"));
+  await dp.waitForSelector(".page.rendered", { timeout: 30000 });
+  const openSplit = async () => {
+    await dp.click("#tools-btn");
+    await dp.click('.menu-item:has-text("Split")');
+    await dp.waitForSelector("dialog[open] h2");
+  };
+  const dbox = () => dp.$eval("dialog[open]", (d) => d.getBoundingClientRect().toJSON());
+  await openSplit();
+  const start = await dbox();
+  await dp.mouse.move(start.x + 60, start.y + 30);
+  await dp.mouse.down();
+  await dp.mouse.move(start.x + 260, start.y + 230, { steps: 8 });
+  await dp.mouse.up();
+  const moved = await dbox();
+  check(Math.abs(moved.x - start.x - 200) < 2 && Math.abs(moved.y - start.y - 200) < 2, "drags a dialog by its title");
+  await dp.mouse.click(moved.x + 60, moved.y + 30);
+  const clicked = await dbox();
+  check(clicked.x === moved.x && clicked.y === moved.y, "a click on a dialog's title doesn't move it");
+  await dp.mouse.move(moved.x + 60, moved.y + 30);
+  await dp.mouse.down();
+  await dp.mouse.move(5000, -500, { steps: 4 });
+  await dp.mouse.up();
+  const kept = await dbox();
+  const vw = pageOptions.viewport.width;
+  check(kept.y >= 0 && kept.x <= vw - 40, "a dragged dialog's title stays on screen");
+  await dp.keyboard.press("Escape");
+  await dp.waitForSelector("dialog[open]", { state: "detached" });
+  await openSplit();
+  const again = await dbox();
+  check(again.x >= 0 && again.right <= vw && Math.abs(again.y - kept.y) < 2, "a moved dialog reopens where it was left, fully on screen");
+  await dp.dblclick("dialog[open] h2");
+  const centred = await dbox();
+  check(Math.abs(centred.x - start.x) < 2 && Math.abs(centred.y - start.y) < 2, "double-clicking a dialog's title centres it again");
+  await dp.close();
+}
+
 check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join("; ") : ""}`);
 await browser.close();
 process.exit(failures.length ? 1 : 0);

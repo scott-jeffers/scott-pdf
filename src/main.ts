@@ -4,13 +4,14 @@ import "./styles.css";
 import { afterStart, install, updateIfIdle, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
 import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId, type DashStyle, dashStyleOf } from "./annotate";
 import { CommentsPanel } from "./comments";
-import { dynamicFill, invalidateFill } from "./dynfill";
+import { dynamicFill, invalidateFill, wallsFor, type WallMask } from "./dynfill";
 import { Overlay } from "./overlay";
 import { ToolChest } from "./chest";
 import { visualSearch } from "./vsearch";
 import { SplitView } from "./split";
-import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
+import { TakeoffPanel, typeKinds, KIND_NAMES as TYPE_KIND_NAMES, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
+import { installDialogDragging } from "./dragdialog";
 import { FormLayer, type FormHost } from "./formfields";
 import { getSignature, imageSize } from "./sign";
 import { prepareForPdf, sourceKind } from "./convert";
@@ -94,6 +95,8 @@ function authorName(): string {
   }
 }
 
+// The Markup bar's Type picker waits for the Takeoff panel (tools can change while the page starts up).
+let typesReady = false;
 const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   edit: (op) => edit(op),
   signature: (kind) => getSignature(kind),
@@ -132,12 +135,17 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     const author = authorName();
     await edit({ op: "annot-add-many", page, specs: specs.map((s) => ({ ...s, author: author || undefined })), label: `Place ${tool.name}` });
   },
-  async fill(page, at, style) {
+  async fill(page, at, style, join) {
     if (!state.info) return;
+    // Shift-click joins this space to the area just filled, if nothing has changed since.
+    const prev = join && lastFill && lastFill.page === page && lastFill.info === state.info ? lastFill : null;
     document.body.classList.add("busy-fill");
     let r;
+    let mask: WallMask;
     try {
-      r = await dynamicFill(engine, page, state.info.pages[page], at);
+      // Joining reuses the page as it was before the first fill, so that fill's own outline isn't a wall.
+      mask = prev ? prev.mask : await wallsFor(engine, page, state.info.pages[page]);
+      r = dynamicFill(mask, prev ? [...prev.seeds, at] : [at]);
     } finally {
       document.body.classList.remove("busy-fill");
     }
@@ -147,12 +155,29 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
           ? "That space isn't closed, so it can't be filled. Draw a line across any gaps (like doorways), then click again."
           : r.reason === "wall"
             ? "That's on a line. Click inside the space you want to measure."
-            : "That space is too small to fill.",
+            : r.reason === "apart"
+              ? "That space doesn't touch the area you just filled, so it can't be joined to it. Click without Shift to start a new area."
+              : "That space is too small to fill.",
       );
       return;
     }
+    if (prev) {
+      const res = await edit({ op: "annot-update", page, id: prev.id, spec: { vertices: r.points } });
+      if (!res) return;
+      lastFill = { ...prev, seeds: [...prev.seeds, at], info: state.info };
+      return;
+    }
+    lastFill = null;
     const kind = takeoff.current?.kind === "volume" ? "volume" : "area";
+    lastMeasureId = undefined;
+    const scaleHinted = scaleHintShown;
     await this.measure(page, kind, r.points, style);
+    if (lastMeasureId !== undefined && state.info) lastFill = { page, id: lastMeasureId, seeds: [at], mask, info: state.info };
+    // Once, and not over the "no scale" hint the first measurement may show.
+    if (!fillJoinHinted && scaleHintShown === scaleHinted) {
+      fillJoinHinted = true;
+      toast("Filled. Shift-click a space next to it to add that space to this area.");
+    }
   },
   addViewport: (page, rect) => void addViewport(page, rect),
   async measure(page, kind, pts, style, copied) {
@@ -190,7 +215,9 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
       countIndex++;
       label = `Count ${countIndex}`;
     }
-    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras, subject: item?.name, cost: item?.cost, template: labels?.template, format: labels?.format });
+    lastMeasureId = undefined;
+    const made = await edit({ op: "measure", page, kind, points: pts, label, color: item?.color ?? style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras, subject: item?.name, cost: item?.cost, template: labels?.template, format: labels?.format });
+    lastMeasureId = made?.createdId;
   },
   author: authorName,
   onChange: () => {
@@ -201,6 +228,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   onToolChange: (tool, style) => {
     showToolState(tool, style);
     takeoff.toolChanged(tool);
+    showTypePicker();
     chest.toolChanged(tool);
   },
   onSelect: (a, count = a ? 1 : 0) => {
@@ -221,6 +249,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
         count > 1 ? "rect" : a.type,
       );
     else showToolState(annotator.tool, annotator.style);
+    showTypePicker();
     if (count > 1) setHint(`${count} markups selected · drag to move them · arrow keys nudge · Del deletes · colours and styles apply to all`);
   },
 });
@@ -372,7 +401,7 @@ function annotMenu(a: AnnotData): MenuEntry[] {
       ? [{ label: "Make a space from this…", run: () => addSpace(a.page, a.vertices!) }]
       : []),
     ...(a.measure && TAKEOFF_KINDS.includes(a.measure.kind)
-      ? [{ label: a.measure.subject ? `Takeoff item: ${a.measure.subject}…` : "Add to takeoff item…", disabled: !a.editable, run: () => takeoff.assign([{ page: a.page, id: a.id }], a.measure!.kind as TakeoffKind) }]
+      ? [{ label: a.measure.subject ? `Type: ${a.measure.subject}…` : "Set type…", disabled: !a.editable, run: () => takeoff.assign([{ page: a.page, id: a.id }], a.measure!.kind as TakeoffKind) }]
       : []),
     { label: "Copy", hint: MOD + "C", run: () => void annotator.copySelection() },
     { label: "Cut", hint: MOD + "X", disabled: !a.editable || a.locked, run: () => void annotator.copySelection(true) },
@@ -447,7 +476,7 @@ function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
     { label: `Duplicate ${n} markups`, hint: MOD + "D", run: () => annotator.duplicateSelection() },
     "-",
     ...rotateEntries(items, !anyLocked),
-    ...(measured ? (["-", { label: `Add ${n} to takeoff item…`, run: () => takeoff.assign(items) }] as MenuEntry[]) : []),
+    ...(measured ? (["-", { label: `Set type of ${n}…`, run: () => takeoff.assign(items) }] as MenuEntry[]) : []),
     "-",
     { label: "Bring to front", run: () => edit({ op: "annot-order-many", items, to: "front" }).then(() => annotator.reload(pages)) },
     { label: "Send to back", run: () => edit({ op: "annot-order-many", items, to: "back" }).then(() => annotator.reload(pages)) },
@@ -620,6 +649,7 @@ function thumbMenu(i: number): MenuEntry[] {
   ];
 }
 
+installDialogDragging();
 installContextMenu(
   document.body,
   (target, x, y) => {
@@ -876,6 +906,10 @@ function addTextEditor(layer: HTMLElement, page: number, x: number, y: number, s
 }
 
 let scaleHintShown = false;
+/** The last Dynamic Fill area, so a Shift-click can add the space next to it. */
+let lastFill: { page: number; id: number; seeds: Pt[]; mask: WallMask; info: DocumentInfo } | null = null;
+let lastMeasureId: number | undefined;
+let fillJoinHinted = false;
 let countIndex = 0;
 
 async function setScale(page: number, res: { scale: import("./engine/protocol").PageScale | null; allPages: boolean }): Promise<void> {
@@ -941,7 +975,7 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "m-arc": "Click the start, a point on the arc, then the end",
   "m-volume": "Click around the area · double-click or Enter, then give the depth",
   chest: "Click to place the tool · Esc when you're done",
-  "m-fill": "Click inside a room or space to measure its area · draw lines across doorways to close them",
+  "m-fill": "Click inside a room or space to measure its area · Shift-click the space next to it to add it · draw lines across doorways to close them",
   "m-space": "Click around a room or area · double-click or Enter to finish, then name it",
   legend: "Click where the legend's top-left corner goes",
   seal: "Drag a box where your seal and digital signature go",
@@ -1135,6 +1169,7 @@ function showStyleFields(k: string): void {
     font: k === "text" || k === "freetext" || k === "add-text" || k === "callout",
     family: k === "text" || k === "freetext" || k === "add-text" || k === "callout",
     stamp: k === "stamp",
+    type: typeKinds(k).length > 0,
     opacity: k !== "select" && k !== "snapshot",
   };
   for (const el of document.querySelectorAll<HTMLElement>(".style-field")) el.hidden = !visible[el.dataset.for!];
@@ -1157,8 +1192,9 @@ function steadyMarkupBar(): void {
   const was = parts.map((p) => p.hidden);
   bar.style.minHeight = "";
   let h = 0;
-  for (const k of ["line", "rect", "callout", "stamp", "ink", "add-text"]) {
-    showStyleFields(k);
+  for (const k of ["line", "rect", "callout", "stamp", "ink", "add-text", "m-area", "selected-measure"]) {
+    showStyleFields(k === "selected-measure" ? "polygon" : k);
+    if (k === "selected-measure") measurementFields();
     h = Math.max(h, bar.offsetHeight);
   }
   parts.forEach((p, i) => (p.hidden = was[i]));
@@ -3455,6 +3491,77 @@ $("pages").addEventListener("click", (e) => {
 
 // ---- Takeoff panel ---------------------------------------------------------------
 
+const NEW_TYPE = "__new";
+
+/**
+ * What the Markup bar's Type picker is for: the one selected measurement that can
+ * take a type, or else the measuring tool in use (whose type is sticky).
+ */
+function typeTarget(): { kinds: TakeoffKind[]; mark: AnnotData | null } {
+  const sel = annotator.selections;
+  if (sel.length === 1 && sel[0].measure && TAKEOFF_KINDS.includes(sel[0].measure.kind)) {
+    return { kinds: [sel[0].measure.kind as TakeoffKind], mark: sel[0] };
+  }
+  return { kinds: sel.length ? [] : typeKinds(annotator.tool), mark: null };
+}
+
+/** A selected measurement shows its Type in place of line style and fill (which its type decides). */
+function measurementFields(): void {
+  for (const el of document.querySelectorAll<HTMLElement>('.style-field[data-for="dash"], .style-field[data-for="fill"]')) el.hidden = true;
+  document.querySelector<HTMLElement>('.style-field[data-for="type"]')!.hidden = false;
+}
+
+/** Fill in the Type picker (and show it) for the tool or selected measurement. */
+function showTypePicker(): void {
+  if (!typesReady) return;
+  const field = document.querySelector<HTMLElement>('.style-field[data-for="type"]')!;
+  const sel = $<HTMLSelectElement>("style-type");
+  const { kinds, mark } = typeTarget();
+  field.hidden = !kinds.length;
+  if (!kinds.length) return;
+  if (mark) measurementFields();
+  const types = kinds.flatMap((k) => takeoff.itemsOf(k));
+  const current = mark ? types.find((t) => t.name === mark.measure!.subject)?.id ?? (mark.measure!.subject ? "?" : "") : takeoff.current?.id ?? "";
+  sel.replaceChildren(
+    new Option("No type", ""),
+    ...(current === "?" ? [new Option(mark!.measure!.subject!, "?")] : []),
+    ...types.map((t) => new Option(kinds.length > 1 ? `${t.name} (${TYPE_KIND_NAMES[t.kind]})` : t.name, t.id)),
+    new Option("New type…", NEW_TYPE),
+  );
+  sel.value = current;
+  sel.disabled = !!mark && !mark.editable;
+  const t = types.find((x) => x.id === current);
+  field.style.setProperty("--type-color", t ? toHex(t.color) : "transparent");
+  field.classList.toggle("typed", !!t);
+}
+
+$("style-type").addEventListener("change", async (e) => {
+  const sel = e.target as HTMLSelectElement;
+  const { kinds, mark } = typeTarget();
+  if (!kinds.length) return;
+  let item: TakeoffItem | null = null;
+  if (sel.value === NEW_TYPE) {
+    item = await takeoff.editItem(null, { kind: kinds[0] });
+    if (!item) return showTypePicker();
+  } else if (sel.value === "?") return;
+  else item = kinds.flatMap((k) => takeoff.itemsOf(k)).find((t) => t.id === sel.value) ?? null;
+  if (mark) {
+    await takeoff.setType([{ page: mark.page, id: mark.id }], item);
+    return showTypePicker();
+  }
+  const tool = annotator.tool;
+  // A volume type picked with Dynamic fill stays with Dynamic fill; anything else goes with its own tool.
+  if (item && !typeKinds(tool).includes(item.kind)) annotator.setTool(`m-${item.kind}` as ToolId);
+  takeoff.useType(annotator.tool, item);
+  if (item) {
+    await annotator.setStyle({ color: item.color });
+    refreshStyle();
+  }
+  showTypePicker();
+  const hint = (coarsePointer.matches && TOUCH_HINTS[annotator.tool]) || TOOL_HINTS[annotator.tool] || "";
+  setHint(item ? `Type: ${item.name} · ${hint}` : hint, annotator.tool);
+});
+
 const TAKEOFF_KINDS = ["distance", "perimeter", "area", "volume", "count"];
 
 const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
@@ -3476,7 +3583,8 @@ const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
     annotator.select(null);
     annotator.setTool(`m-${item.kind}` as ToolId);
     void annotator.setStyle({ color: item.color });
-    setHint(`Takeoff: ${item.name} · ${(coarsePointer.matches && TOUCH_HINTS[annotator.tool]) || TOOL_HINTS[annotator.tool] || ""}`);
+    showTypePicker();
+    setHint(`Type: ${item.name} · ${(coarsePointer.matches && TOUCH_HINTS[annotator.tool]) || TOOL_HINTS[annotator.tool] || ""}`);
     if (window.matchMedia("(max-width: 720px)").matches) {
       $("sidebar").classList.remove("open-mobile");
       $("toggle-sidebar").setAttribute("aria-pressed", "false");
@@ -3494,6 +3602,8 @@ const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
   },
 });
 
+typesReady = true;
+
 // ---- Visual search -----------------------------------------------------------------
 
 async function runVisualSearch(page: number, rect: { x: number; y: number; width: number; height: number }): Promise<void> {
@@ -3505,8 +3615,9 @@ async function runVisualSearch(page: number, rect: { x: number; y: number; width
     description: "Find every copy of the symbol you boxed. Matches can be counted (they total in the Takeoff tab) or boxed so you can review them.",
     fields: [
       { kind: "select", key: "where", label: "Search", value: info.pageCount > 1 ? "all" : "this", options: [["this", `This page (${page + 1})`], ...(info.pageCount > 1 ? ([["all", `All ${info.pageCount} pages`]] as [string, string][]) : [])] },
-      { kind: "select", key: "match", label: "How alike", value: "0.8", options: [["0.88", "Very close"], ["0.8", "Close (recommended)"], ["0.7", "Loose (more matches, some wrong)"]] },
+      { kind: "select", key: "match", label: "How alike", value: "0.75", options: [["0.85", "Very close"], ["0.75", "Close (recommended)"], ["0.65", "Loose (more matches, some wrong)"]] },
       { kind: "checkbox", key: "turned", label: "Include copies turned 90°, 180° or 270°", value: true },
+      { kind: "checkbox", key: "mirrored", label: "Include mirrored copies (doors swung the other way)", value: true },
       { kind: "select", key: "mark", label: "Mark matches with", value: "count", options: [["count", "Count markers"], ["box", "Boxes to review"]] },
       ...(items.length ? [{ kind: "select" as const, key: "item", label: "Takeoff item", value: items[0].id, options: [["", "None"] as [string, string], ...items.map((i) => [i.id, i.name] as [string, string])] }] : []),
     ],
@@ -3524,6 +3635,7 @@ async function runVisualSearch(page: number, rect: { x: number; y: number; width
     matches = await visualSearch(engine, info, { page, rect }, {
       pages,
       rotations: !!v.turned,
+      mirrors: !!v.mirrored,
       threshold: Number(v.match),
       signal: prog.signal,
       progress: (done, total) => prog.update(done, total, `${done} of ${total} page${total === 1 ? "" : "s"}`),

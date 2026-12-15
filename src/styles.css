@@ -1382,6 +1382,28 @@ body.organizing .view-only {
   color: var(--field-ink);
 }
 
+.type-field .type-chip {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px dashed var(--ink-3);
+  background: var(--type-color, transparent);
+  flex: none;
+}
+
+.type-field.typed .type-chip {
+  border: 1px solid rgba(0, 0, 0, 0.25);
+}
+
+.type-field.typed select {
+  font-weight: 600;
+}
+
+/* A fixed width, so the Markup bar keeps its height whatever the types are called. */
+#style-type {
+  width: 150px;
+}
+
 .markup-hint {
   margin-left: auto;
   font-size: 12px;
@@ -4000,4 +4022,24 @@ body.presenting .tool-rail { display: none; }
   .tool-chip { display: none; }
   /* The snap switch and the tool's settings share one row. */
   .markup-bar .style-controls { flex: 1 1 0; }
+}
+
+/* ---- Movable dialogs (dragdialog.ts) ----------------------------------- */
+
+dialog > h2,
+dialog > form > h2 {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+dialog.dragging,
+dialog.dragging > h2,
+dialog.dragging > form > h2 {
+  cursor: grabbing;
+}
+
+/* Moved aside to see the drawing: dim it less. */
+dialog[data-moved]::backdrop {
+  background: rgba(20, 19, 18, 0.12);
 }

@@ -35,6 +35,7 @@ import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetad
 import { exportAnnots, readAnnots, textQuads } from "./annots";
 import { pageIsSearchable } from "./ocrprep";
 import { clearScanLines, scanLines } from "./scanlines";
+import { renderClips } from "./clips";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -640,6 +641,14 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   unlock,
   "open-images": openImages,
   render,
+  "render-clips": ({ page: index, scale, clips }) => {
+    const page = requireDoc().loadPage(index);
+    try {
+      return renderClips(page, scale, clips);
+    } finally {
+      page.destroy();
+    }
+  },
   text,
   search,
   edit,
@@ -771,6 +780,7 @@ self.onmessage = (event: MessageEvent<Request>) => {
   try {
     const result = (handlers[call] as (a: unknown) => unknown)(args);
     if (call === "render") transfer.push((result as RenderResult).pixels);
+    if (call === "render-clips") transfer.push(...(result as EngineCalls["render-clips"]["result"]).map((c) => c.grey.buffer as ArrayBuffer));
     if (call === "save") transfer.push((result as EngineCalls["save"]["result"]).data);
     if (call === "extract" || call === "export-images") transfer.push(...(result as ArrayBuffer[]));
     if (call === "print-prepare") {

@@ -46,6 +46,7 @@ The target is a full professional PDF editor: everything people pay Adobe Acroba
 - [x] Markups list: filter, sort, jump to, export to CSV
 - [x] All markups saved as standard PDF annotations (open correctly in Acrobat, Preview, etc.)
 - [x] Flatten annotations
+- [x] Unflatten: markup flattened in ScottPDF comes back as editable markup, even after saving
 - [x] Import and export annotations (XFDF)
 - [x] Undo and redo for everything
 
