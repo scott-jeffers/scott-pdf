@@ -14,7 +14,8 @@
     "prebuild": "node scripts/copy-ocr.mjs",
     "test": "vitest run",
     "test:e2e": "node tests/e2e/smoke.mjs",
-    "test:touch": "node tests/e2e/touch.mjs"
+    "test:touch": "node tests/e2e/touch.mjs",
+    "bench:vsearch": "vite-node tests/vsearch/bench.ts"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",

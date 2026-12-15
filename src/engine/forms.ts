@@ -2,6 +2,7 @@
 
 import * as mupdf from "mupdf";
 import type { FieldKind, FieldSpec, RedactSearch, SanitizeOptions, WidgetData } from "./protocol";
+import { forgetFlattened } from "./unflatten";
 import {
   calcInputs,
   calcScript,
@@ -772,6 +773,8 @@ export function sanitize(doc: mupdf.PDFDocument, o: SanitizeOptions): string[] {
     }
     done.push("attachments");
   }
+  // Copies kept so flattened markup can be unflattened are hidden comments too.
+  if (o.comments || o.metadata) forgetFlattened(doc);
   if (o.comments) {
     const n = doc.countPages();
     for (let i = 0; i < n; i++) {

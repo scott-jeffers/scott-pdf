@@ -265,12 +265,12 @@ export function detectFields(doc: mupdf.PDFDocument, index: number): { kind: "te
 
 // ---- Flattening layers -------------------------------------------------------------------
 
-const latin1 = (b: Uint8Array): string => {
+export const latin1 = (b: Uint8Array): string => {
   let s = "";
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000) as unknown as number[]);
   return s;
 };
-const bytes = (s: string): Uint8Array => {
+export const bytes = (s: string): Uint8Array => {
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
   return out;

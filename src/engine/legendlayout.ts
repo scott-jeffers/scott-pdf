@@ -23,6 +23,8 @@ export interface LegendRow {
   kind?: string;
   /** How the first of these measurements writes its numbers (null: older measurement). */
   format?: LabelFormat | null;
+  /** Measurements of one type (takeoff item), whatever their colours. */
+  typed?: boolean;
 }
 
 export type LegendColumns = "both" | "count" | "total" | "none";
@@ -68,12 +70,25 @@ export function orderRows(rows: LegendRow[], opts: LegendOptions): ShownRow[] {
   const sorted = [...rows].sort((a, b) => {
     const ia = at.get(a.key) ?? Infinity;
     const ib = at.get(b.key) ?? Infinity;
-    return ia !== ib ? ia - ib : a.label.localeCompare(b.label);
+    return ia !== ib ? ia - ib : defaultOrder(a, b);
   });
   return sorted.map((r) => {
     const o = opts.rows[r.key];
     return { ...r, name: o?.label?.trim() || r.label, hidden: !!o?.hidden, columns: o?.columns ?? opts.columns };
   });
+}
+
+/**
+ * Rows not put in order by hand: measurements first, kept together by kind (and unit),
+ * each kind's types A to Z, then its untyped measurements, then its total; then other
+ * markups A to Z.
+ */
+function defaultOrder(a: LegendRow, b: LegendRow): number {
+  const ga = a.kind ? `0|${a.kind}|${a.unit}` : "1";
+  const gb = b.kind ? `0|${b.kind}|${b.unit}` : "1";
+  if (ga !== gb) return ga < gb ? -1 : 1;
+  const rank = (r: LegendRow) => (r.type === "Total" ? 2 : r.typed || !r.kind ? 0 : 1);
+  return rank(a) - rank(b) || a.label.localeCompare(b.label);
 }
 
 const AREA_RE = /^sq (\w+)$/;
@@ -177,7 +192,8 @@ export function layoutLegend(title: string, rows: LegendRow[], opts: LegendOptio
     const k = s / 8;
     const c = row.color.length >= 3 ? row.color : [0, 0, 0];
     const sx = pad;
-    if (row.type === "Line" || row.type === "PolyLine" || row.type === "Ink") prims.push({ t: "line", x1: sx, y1: mid, x2: sx + sampleW, y2: mid, stroke: c, lw: 1.4 * k });
+    if (row.type === "Total") prims.push({ t: "line", x1: nameX, y1: y + rowH * i + k, x2: width - pad, y2: y + rowH * i + k, stroke: [0.6, 0.6, 0.6], lw: 0.5 * k });
+    else if (row.type === "Line" || row.type === "PolyLine" || row.type === "Ink") prims.push({ t: "line", x1: sx, y1: mid, x2: sx + sampleW, y2: mid, stroke: c, lw: 1.4 * k });
     else if (row.type === "Circle" || row.type === "Count") prims.push({ t: "circle", cx: sx + 4 * k * 2, cy: mid, r: 4.5 * k, stroke: c, fill: row.fill || row.type === "Count" ? row.fill ?? c : [1, 1, 1], lw: k });
     else if (row.type === "Highlight") prims.push({ t: "rect", x: sx, y: mid - 4 * k, w: sampleW, h: 8 * k, stroke: null, fill: c, lw: 0 });
     else if (row.type === "FreeText" || row.type === "Text" || row.type === "Stamp") prims.push({ t: "text", x: sx + 3 * k, y: mid + 3 * k, size: s + k, color: c, text: "A" });

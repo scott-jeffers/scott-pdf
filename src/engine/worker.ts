@@ -37,6 +37,7 @@ import { applyEdit, imagesToPdf, lastCount, lastCreatedId, lastReport, readMetad
 import { exportAnnots, readAnnots, textQuads } from "./annots";
 import { pageIsSearchable } from "./ocrprep";
 import { clearScanLines, scanLines } from "./scanlines";
+import { renderClips } from "./clips";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -546,7 +547,7 @@ function exportImages({ pages, dpi, format, quality, gray }: EngineCalls["export
 
 /** Calls that only read the document: they leave every page's drawing as it was. */
 const READ_ONLY = new Set<string>([
-  "render", "text", "search", "extract", "export-images", "annots", "detect-sheets", "all-annots", "text-quads", "legend-rows", "export-annots", "widgets",
+  "render", "render-clips", "text", "search", "extract", "export-images", "annots", "detect-sheets", "all-annots", "text-quads", "legend-rows", "export-annots", "widgets",
   "text-at", "text-block-at", "page-geometry", "page-scan-lines", "font-file", "check", "measurements", "signatures", "history-log", "base-bytes",
   "attachments", "attachment", "layer-list", "images", "image-png", "links", "structure", "plain-text", "page-has-text",
 ]);
@@ -603,6 +604,14 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   unlock,
   "open-images": openImages,
   render,
+  "render-clips": ({ page: index, scale, clips }) => {
+    const page = requireDoc().loadPage(index);
+    try {
+      return renderClips(page, scale, clips);
+    } finally {
+      page.destroy();
+    }
+  },
   text,
   search,
   edit,
@@ -750,6 +759,7 @@ self.onmessage = (event: MessageEvent<Request>) => {
       }
       transfer.push(r.pixels);
     }
+    if (call === "render-clips") transfer.push(...(result as EngineCalls["render-clips"]["result"]).map((c) => c.grey.buffer as ArrayBuffer));
     if (call === "save") transfer.push((result as EngineCalls["save"]["result"]).data);
     if (call === "extract" || call === "export-images") transfer.push(...(result as ArrayBuffer[]));
     if (call === "print-prepare") {
