@@ -3516,7 +3516,13 @@ async function editMeasureLabel(a: AnnotData): Promise<void> {
 async function editLegend(a: AnnotData): Promise<void> {
   if (!a.legend) return;
   const rows = await engine.call("legend-rows", { page: a.page, id: a.id });
-  const res = await legendDialog(a.contents || "Legend", a.legend, rows);
+  const scale = state.info?.scales[a.page];
+  const sheet = state.info?.labels?.[a.page]?.trim();
+  const res = await legendDialog(a.contents || "Legend", a.legend, rows, {
+    sheet: sheet || `Page ${a.page + 1}`,
+    scale: scale && scale !== DEFAULT_SCALE && !/no scale/i.test(scale.label) ? scale.label : undefined,
+    file: state.name || undefined,
+  });
   if (res) await edit({ op: "legend-update", page: a.page, id: a.id, title: res.title, options: res.options });
 }
 

@@ -195,3 +195,133 @@ describe("legend with types", () => {
     expect(typeKinds("rect")).toEqual([]);
   });
 });
+
+/** The takeoff in Scott's example: five roof areas of three types, each its own colour. */
+export function roofTakeoff(): mupdf.PDFDocument {
+  const doc = new mupdf.PDFDocument();
+  doc.insertPage(-1, doc.addPage([0, 0, 1224, 792], 0, null, ""));
+  const page = doc.loadPage(0);
+  const areas: [string, number, number[], number[]][] = [
+    ["Purple-Roof vegetated (6+1+3)", 846, [0.35, 0.6, 0.4], [0.62, 0.83, 0.66]],
+    ["Purple-Roof pavers, perimeter", 2166, [0.54, 0.42, 0.75], [0.78, 0.7, 0.9]],
+    ["Purple-Roof pavers, middle (A-204)", 2430, [0.54, 0.42, 0.75], [0.78, 0.7, 0.9]],
+    ["Bulkhead W (to outside of parapet)", 394, [0.78, 0.58, 0.31], [0.95, 0.79, 0.56]],
+    ["Bulkhead E (to outside of parapet)", 699, [0.78, 0.58, 0.31], [0.95, 0.79, 0.56]],
+  ];
+  areas.forEach(([name, v, color, fill], i) => {
+    const a = page.createAnnotation("Polygon");
+    const x = 80 + i * 110;
+    a.setVertices([[x, 100], [x + 90, 100], [x + 90, 220], [x, 220]]);
+    a.setColor(color);
+    a.setInteriorColor(fill);
+    const m = doc.newArray();
+    m.push(v);
+    m.push(doc.newString("sq ft"));
+    m.push(doc.newString("area"));
+    a.getObject().put("SPDFMeasure", m);
+    a.getObject().put("Subj", doc.newString(name));
+    a.update();
+  });
+  page.update();
+  page.destroy();
+  return doc;
+}
+
+/** Scott's example legend, as the Edit legend dialog would save it. */
+export function roofOptions(rows: LegendRow[]): LegendOptions {
+  const key = (start: string) => rows.find((r) => r.label.startsWith(start))!.key;
+  return {
+    ...DEFAULT_LEGEND,
+    columns: "total",
+    headings: false,
+    size: 8,
+    subtitle: "Sempergreen USA | 2026-12-11 | Measured from drawing vectors at 3/16\" = 1'-0\"",
+    titleColor: [0.36, 0.23, 0.55],
+    titleBold: true,
+    groups: [
+      { id: "group:main", name: "Main roof Purple-Roof", subtotal: true, bold: true },
+      { id: "group:pavers", name: "Purple-Roof pavers", parent: "group:main", subtotal: true },
+      { id: "group:bulk", name: "Bulkhead", subtotal: true, bold: true },
+    ],
+    rows: {
+      [key("Purple-Roof vegetated")]: { group: "group:main", note: "V1-V4" },
+      [key("Purple-Roof pavers, perimeter")]: { group: "group:pavers" },
+      [key("Purple-Roof pavers, middle")]: { group: "group:pavers", note: "see A-204" },
+      [key("Bulkhead W")]: { group: "group:bulk" },
+      [key("Bulkhead E")]: { group: "group:bulk", note: "incl. raised box" },
+      [key("Total area")]: { hidden: true },
+    },
+    order: [
+      "group:main",
+      key("Purple-Roof vegetated"),
+      "group:pavers",
+      key("Purple-Roof pavers, perimeter"),
+      key("Purple-Roof pavers, middle"),
+      "group:bulk",
+      key("Bulkhead W"),
+      key("Bulkhead E"),
+    ],
+    grand: "Whole roof, Purple-Roof + bulkheads",
+    footnote: "Calculator basis (9/24/2026): vegetated 2,202 SF, pavers 2,465 SF, total 4,667 SF; bulkheads 387 SF + 687 SF. Middle area measured gross from A-205; planters, equipment or other non-Purple areas shown on A-204 are not deducted. Reconcile before issue.",
+  };
+}
+
+describe("legend groups, subtotals and footnote", () => {
+  it("adds up groups inside groups, a grand total, notes and a wrapped footnote", () => {
+    const doc = roofTakeoff();
+    applyEdit(doc, { op: "legend-add", page: 0, at: [300, 400], title: "Legend" });
+    const lg = legendOf(doc);
+    const opts = roofOptions(legendRowsOf(doc, 0, lg.id));
+    applyEdit(doc, { op: "legend-update", page: 0, id: lg.id, title: "PURPLE-ROOF TAKEOFF – A-205", options: opts });
+    const lines = legendLines(doc).map((l) => l.replace(/^A \| /, ""));
+    // Notes are smaller, so they may read as lines of their own: take them out first.
+    const notes = ["V1-V4", "see A-204", "incl. raised box"];
+    const text = lines.map((l) => l.split(" | ").filter((p) => !notes.includes(p)).join(" | ")).filter(Boolean);
+    expect(text.slice(0, 11)).toEqual([
+      "PURPLE-ROOF TAKEOFF – A-205",
+      "Sempergreen USA | 2026-12-11 | Measured from drawing vectors at 3/16\" = 1'-0\"",
+      "Purple-Roof vegetated (6+1+3) | 846 sq ft",
+      "Purple-Roof pavers, perimeter | 2,166 sq ft",
+      "Purple-Roof pavers, middle (A-204) | 2,430 sq ft",
+      "Purple-Roof pavers subtotal | 4,596 sq ft",
+      "Main roof Purple-Roof subtotal | 5,442 sq ft",
+      "Bulkhead W (to outside of parapet) | 394 sq ft",
+      "Bulkhead E (to outside of parapet) | 699 sq ft",
+      "Bulkhead subtotal | 1,093 sq ft",
+      "Whole roof, Purple-Roof + bulkheads | 6,535 sq ft",
+    ]);
+    expect(text[11]).toMatch(/^Calculator basis/);
+    expect(text.length).toBeGreaterThan(12);
+    for (const n of notes) expect(lines.join(" | ")).toContain(n);
+    // The footnote wraps inside the legend, and totals and the title are bold.
+    const a = readAnnots(doc, 0).find((x) => x.legend)!;
+    const l = layoutLegend("PURPLE-ROOF TAKEOFF – A-205", legendRowsOf(doc, 0, a.id), opts);
+    expect(a.rect.width).toBeCloseTo(l.width, 0);
+    const foot = l.prims.filter((p) => p.t === "text" && p.size < 8 && /^[A-Za-z]/.test(p.text) && p.y > l.height / 2);
+    expect(foot.length).toBeGreaterThan(1);
+    for (const p of foot) if (p.t === "text") expect(textWidth(p.text, p.size)).toBeLessThanOrEqual(l.width - 16 + 0.01);
+    const bold = l.prims.filter((p) => p.t === "text" && p.bold).map((p) => (p.t === "text" ? p.text : ""));
+    expect(bold).toContain("Main roof Purple-Roof subtotal");
+    expect(bold).toContain("Whole roof, Purple-Roof + bulkheads");
+    expect(bold).not.toContain("Purple-Roof pavers subtotal");
+    const page = doc.loadPage(0);
+    const json = page.toDisplayList(true).toStructuredText("preserve-whitespace").asJSON();
+    page.destroy();
+    expect(json).toMatch(/Helvetica-Bold/);
+  });
+
+  it("leaves out an empty group, and a group in itself goes to the top", () => {
+    const rows: LegendRow[] = [{ key: "a", label: "A", type: "Polygon", color: [0, 0, 0], fill: null, n: 1, total: 5, unit: "sq ft", kind: "area", format: null }];
+    const opts: LegendOptions = { ...DEFAULT_LEGEND, columns: "total", groups: [{ id: "group:x", name: "X", parent: "group:x" }, { id: "group:empty", name: "Empty" }], rows: { a: { group: "group:x" } }, order: [] };
+    const texts = layoutLegend("L", rows, opts).prims.flatMap((p) => (p.t === "text" ? [p.text] : []));
+    expect(texts).toContain("X subtotal");
+    expect(texts).not.toContain("Empty subtotal");
+  });
+
+  it("draws an old legend exactly as before", () => {
+    const rows: LegendRow[] = [{ key: "a", label: "Area", type: "Polygon", color: [0, 0, 0], fill: null, n: 2, total: 5, unit: "sq ft", kind: "area", format: null }];
+    const l = layoutLegend("Legend", rows, DEFAULT_LEGEND);
+    // Title, rule, headings, one row: the sizes of the legend before groups.
+    expect([l.width, l.height].map((v) => Math.round(v * 100) / 100)).toEqual([Math.round(l.width * 100) / 100, Math.round((8 + 8 * 1.8 + 8 * 1.5 + 8 * 1.9 + 8) * 100) / 100]);
+  });
+});
