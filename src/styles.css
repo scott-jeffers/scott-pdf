@@ -1478,6 +1478,10 @@ body.organizing .view-only {
   cursor: text;
 }
 
+#pages.drawing.over-text .page {
+  cursor: text;
+}
+
 #pages.drawing .text-layer,
 #pages.drawing .annot-box {
   pointer-events: none;
