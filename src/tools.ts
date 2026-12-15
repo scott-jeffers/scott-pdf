@@ -563,19 +563,35 @@ export const TOOLS: Tool[] = [
     async run(ctx) {
       const v = await openForm({
         title: "Flatten",
-        description: "Flattened markup and form fields become part of the page: they print and display everywhere, but can no longer be edited or moved.",
+        description: "Flattened markup and form fields become part of the page: they print and display everywhere, but can no longer be edited or moved until you unflatten them.",
         fields: [
           { kind: "checkbox", key: "annots", label: "Comments and markup", value: true },
           { kind: "checkbox", key: "forms", label: "Form fields", value: false },
+          { kind: "checkbox", key: "recoverable", label: "Allow unflatten (keeps a hidden copy in the file)", value: true },
+          { kind: "note", text: "With unflatten allowed, anyone who opens the file in ScottPDF can turn the markup back into editable markup. Turn it off before sending a file you want locked." },
         ],
         submitLabel: "Flatten",
         validate: (v) => (v.annots || v.forms ? null : "Choose something to flatten."),
       });
       if (!v) return;
-      const info = (await ctx.edit({ op: "flatten", annotations: !!v.annots, forms: !!v.forms })) as { count?: number } | null;
+      const info = (await ctx.edit({ op: "flatten", annotations: !!v.annots, forms: !!v.forms, recoverable: !!v.recoverable })) as { count?: number } | null;
       if (!info) return;
       const n = info.count ?? 0;
-      ctx.toast(`Flattened ${n} ${n === 1 ? "item" : "items"} into the page. Undo with Ctrl+Z.`);
+      ctx.toast(`Flattened ${n} ${n === 1 ? "item" : "items"} into the page. ${v.recoverable ? "Unflatten brings them back, even after saving." : "Undo with Ctrl+Z."}`);
+    },
+  },
+
+  {
+    id: "unflatten",
+    label: "Unflatten markup",
+    group: "Add to pages",
+    icon: '<path d="M4 16l8 4 8-4M4 12l8 4 8-4"/><path d="M12 3v7M9 6l3-3 3 3"/>',
+    hint: "Turn markup flattened in ScottPDF back into editable markup",
+    async run(ctx) {
+      const info = (await ctx.edit({ op: "unflatten" })) as { count?: number } | null;
+      if (!info) return;
+      const n = info.count ?? 0;
+      ctx.toast(`Brought back ${n} ${n === 1 ? "item" : "items"} as editable markup.`);
     },
   },
 
@@ -1067,7 +1083,7 @@ export const TOOLS: Tool[] = [
         title: "Remove hidden information",
         description: "Strip things people often share by accident.",
         fields: [
-          { kind: "checkbox", key: "metadata", label: "Metadata (author, title, software, dates)", value: true },
+          { kind: "checkbox", key: "metadata", label: "Metadata (author, title, software, dates) and unflatten copies", value: true },
           { kind: "checkbox", key: "javascript", label: "Scripts and automatic actions", value: true },
           { kind: "checkbox", key: "attachments", label: "Attached files", value: true },
           { kind: "checkbox", key: "thumbnails", label: "Embedded page thumbnails", value: true },
@@ -1325,7 +1341,7 @@ export const TOOLS: Tool[] = [
                 : action === "numbers" ? { op: "stamp", pages: all, label: "n", stamps: [stamp({ text: "Page {n} of {total}" })] }
                 : action === "watermark" ? { op: "stamp", pages: all, label: "w", stamps: [stamp({ text: String(v.text), position: "center", size: 60, rotation: 45, opacity: 0.25, color: [0.78, 0.25, 0.17], font: "Helvetica-Bold" })] }
                 : action === "sanitize" ? { op: "sanitize", options: { metadata: true, javascript: true, attachments: true, comments: false, hiddenLayers: false, thumbnails: true } }
-                : action === "flatten" ? { op: "flatten", annotations: true, forms: true }
+                : action === "flatten" ? { op: "flatten", annotations: true, forms: true, recoverable: false }
                 : action === "pdfa" ? { op: "pdfa" }
                 : action === "rotate" ? { op: "rotate", pages: all, degrees: 90 }
                 : null;
