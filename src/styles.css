@@ -4424,9 +4424,15 @@ body.presenting .tool-rail { display: none; }
     border-left: 1px solid var(--line);
   }
   .tool-chip { display: none; }
-  /* The snap switch and the tool's settings share one row. */
-  .markup-bar .style-controls { flex: 1 1 0; }
+  /* Snap sits last on the rail, after My tools. Its corner mark still says there's more
+     (hold it for what to snap to). */
+  .tool-rail .tool-family:has(#snap-btn) { margin-left: 2px; }
+  .tool-rail #snap-btn svg { width: 24px; height: 24px; }
+  /* With no settings for what's in hand (Select), the bar is just the hint line. */
+  .markup-bar .style-controls:not(:has(> :not([hidden]))) { display: none; }
 }
+#snap-btn .rail-label { display: none; }
+.tool-rail #snap-btn .rail-label { display: block; }
 
 /* ---- Movable dialogs (dragdialog.ts) ----------------------------------- */
 

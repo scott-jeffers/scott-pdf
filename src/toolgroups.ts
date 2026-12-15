@@ -219,6 +219,7 @@ export function groupTools(bar: HTMLElement, rail: HTMLElement, pick: (tool: str
     (wrap as HTMLElement & { refresh?: () => void }).refresh = showCurrent;
   }
   // The bar starts with the tool in hand, then the snap switch, then that tool's settings.
+  // (On phones main.ts moves the snap switch to the end of the rail.)
   const chip = bar.querySelector("#tool-chip");
   const snap = bar.querySelector("#snap-btn");
   if (snap && chip) chip.after(snap);

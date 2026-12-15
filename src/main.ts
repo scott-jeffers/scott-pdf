@@ -1245,6 +1245,13 @@ function steadyMarkupBar(): void {
   // Measured once per window width, all in one go (nothing is drawn in between).
   const key = String(window.innerWidth);
   if (markupBarFor === key) return;
+  // Phones: the bar is only as tall as what it shows (see keepPagesStill), so a phone with
+  // no settings showing keeps that row for the pages.
+  if (matchMedia("(max-width: 720px)").matches) {
+    bar.style.minHeight = "";
+    markupBarFor = key;
+    return;
+  }
   const parts = [...bar.querySelectorAll<HTMLElement>(".style-field, .swatches")];
   const was = parts.map((p) => p.hidden);
   bar.style.minHeight = "";
@@ -1259,6 +1266,22 @@ function steadyMarkupBar(): void {
   markupBarFor = key;
 }
 window.addEventListener("resize", () => steadyMarkupBar());
+
+/**
+ * Phones: the Markup bar grows a settings row when a tool or markup has settings and loses it
+ * again on Select, which moves the top of the pages' view. Scroll by the same amount, so the
+ * drawing stays where it was on screen. (Runs after the viewer's own resize handling.)
+ */
+function keepPagesStill(): void {
+  const scroller = $("scroller");
+  let top = scroller.getBoundingClientRect().top;
+  new ResizeObserver(() => {
+    const now = scroller.getBoundingClientRect().top;
+    if (now !== top && matchMedia("(max-width: 720px)").matches && !$("markup-bar").hidden) scroller.scrollTop += now - top;
+    top = now;
+  }).observe(scroller);
+}
+keepPagesStill();
 
 /** Show the style controls that matter for a tool or a selected markup type. */
 function showStyle(style: Style, kind: string): void {
@@ -3019,9 +3042,23 @@ function snapMenu(): MenuEntry[] {
   more.addEventListener("click", (e) => {
     e.stopPropagation();
     const r = wrap.getBoundingClientRect();
-    showMenu(r.left, r.bottom + 4, snapMenu(), "Snap settings");
+    // Below the button on the Markup bar; above it on a phone's bottom tool rail.
+    showMenu(r.left, wrap.closest("#tool-rail") ? r.top - 4 : r.bottom + 4, snapMenu(), "Snap settings");
   });
+  const label = document.createElement("span");
+  label.className = "rail-label";
+  label.textContent = "Snap";
+  snapBtn.append(label);
   wrap.append(snapBtn, more);
+  // Phones: Snap is the last button on the bottom tool rail, after My tools, so the Markup
+  // bar above the pages only needs a row when the tool in hand has settings.
+  const phone = matchMedia("(max-width: 720px)");
+  const placeSnap = () => {
+    if (phone.matches) $("tool-rail").append(wrap);
+    else $("tool-chip").after(wrap);
+  };
+  placeSnap();
+  phone.addEventListener("change", placeSnap);
 }
 snapBtn.addEventListener("click", () => {
   const on = !annotator.snapper.enabled;
