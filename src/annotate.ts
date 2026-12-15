@@ -136,6 +136,9 @@ const LEGEND_MAX = 48;
 const SNAP_TOOLS = new Set<ToolId>(["line", "arrow", "rect", "ellipse", "polygon", "polyline", "cloud", "callout", "m-scale", "m-distance", "m-perimeter", "m-area", "m-count", "m-angle", "m-radius", "m-diameter", "m-arc", "m-volume", "m-cutout", "m-viewport", "m-space"]);
 
 /** Tools drawn by clicking points one at a time. */
+/** Drawing more of a finished open shape: the markup it updates, how many points it had, its look, and the tool to go back to. */
+type Resume = { id: number; from: number; reversed: boolean; style: Style; back: ToolId };
+
 const POLY_TOOLS = new Set<ToolId>(["m-space", "polygon", "polyline", "cloud", "m-perimeter", "m-area", "m-volume", "m-cutout", "m-angle", "m-arc"]);
 /** Point-by-point tools that don't close into a shape. */
 const OPEN_POLY = new Set<ToolId>(["polyline", "m-perimeter", "m-angle", "m-arc"]);
@@ -260,7 +263,13 @@ export class Annotator {
   private gesture: Gesture | null = null;
   /** Text typed into a new callout, left showing until the callout itself is drawn. */
   private heldText: HTMLTextAreaElement | null = null;
-  private poly: { page: number; pts: Pt[]; svg: SVGSVGElement } | null = null;
+  private poly: {
+    page: number;
+    pts: Pt[];
+    svg: SVGSVGElement;
+    /** Continuing a finished shape: the markup it updates, the look it keeps, and the tool to go back to. */
+    resume?: Resume;
+  } | null = null;
   /** Where the pointer last was while drawing point by point (snapped). */
   private polyCursor: Pt | null = null;
   /** The box for typing the next side's length. */
@@ -739,8 +748,9 @@ export class Annotator {
         if (pts && !this.extra.size && !a.locked) {
           const size = 11 / this.viewer.scale;
           const place = (h: HTMLElement, p: Pt, k: number) => {
-            h.style.left = `${p[0] - a.rect.x - (size * k) / 2}px`;
-            h.style.top = `${p[1] - a.rect.y - (size * k) / 2}px`;
+            // The box starts `pad` before the markup's rect, so count from there.
+            h.style.left = `${p[0] - a.rect.x + pad - (size * k) / 2}px`;
+            h.style.top = `${p[1] - a.rect.y + pad - (size * k) / 2}px`;
             h.style.width = h.style.height = `${size * k}px`;
             h.style.borderWidth = `${1.5 / this.viewer.scale}px`;
           };
@@ -1401,6 +1411,8 @@ export class Annotator {
       return;
     }
     if (POLY_TOOLS.has(this.tool)) {
+      // On a Mac, Ctrl-click is a right-click: it finishes the shape (see the context menu), so it adds no point.
+      if (this.poly && e.ctrlKey && /Mac/.test(navigator.platform)) return;
       // A second press in the same spot finishes the shape (double-click).
       const last = this.lastPolyDown;
       this.lastPolyDown = { t: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -2031,7 +2043,7 @@ export class Annotator {
 
   private drawPoly(cursor: Pt): void {
     if (!this.poly) return;
-    const st = this.style;
+    const st = this.poly.resume?.style ?? this.style;
     const pts = [...this.poly.pts, cursor];
     const closed = !OPEN_POLY.has(this.tool);
     const page = this.poly.page;
@@ -2062,6 +2074,7 @@ export class Annotator {
     this.poly = null;
     const st = this.style;
     this.closeTyped();
+    if (poly.resume) return void this.finishResume(poly, poly.resume, commit);
     const closed = !OPEN_POLY.has(this.tool);
     const need = this.tool === "m-angle" || this.tool === "m-arc" ? 3 : closed ? 3 : 2;
     if (!commit || poly.pts.length < need) return void poly.svg.remove();
@@ -2094,6 +2107,53 @@ export class Annotator {
       dash: this.tool === "cloud" ? undefined : dashPattern(st.dash, st.width) ?? undefined,
       lineEnds: closed ? undefined : ((st.ends ?? ["None", "None"]) as [string, string]),
     }));
+  }
+
+  /** Save the points added to a shape that was being continued, then go back to the tool used before. */
+  private async finishResume(poly: { page: number; pts: Pt[]; svg: SVGSVGElement }, r: Resume, commit: boolean): Promise<void> {
+    void this.setTool(r.back);
+    if (!commit || poly.pts.length <= r.from) return void poly.svg.remove();
+    // Points added at the start were drawn backwards: store them start to end again (line ends stay put).
+    const vertices = r.reversed ? [...poly.pts].reverse() : poly.pts;
+    await this.host.edit({ op: "annot-update", page: poly.page, id: r.id, spec: { vertices } });
+    this.clearWhenDrawn(poly.svg, poly.page);
+    await this.reload([poly.page]);
+    this.select({ page: poly.page, id: r.id });
+  }
+
+  /** The tool that draws more of an open shape (a polyline or a perimeter), or null when it can't be continued. */
+  continueTool(a: AnnotData): ToolId | null {
+    if (a.type !== "PolyLine" || !a.vertices || a.vertices.length < 2 || !a.editable || a.locked) return null;
+    if (!a.measure) return "polyline";
+    return a.measure.kind === "perimeter" ? "m-perimeter" : null;
+  }
+
+  /**
+   * Go back to drawing a finished open shape: new clicks add points to the end
+   * (or to the start when `fromStart`), and Enter, a double-click or a right-click
+   * saves them into the same markup. Esc leaves it as it was.
+   */
+  async continueDrawing(page: number, id: number, fromStart = false): Promise<void> {
+    const a = this.find(page, id);
+    const tool = a && this.continueTool(a);
+    if (!a || !tool) return;
+    const back = this.tool;
+    await this.setTool(tool);
+    this.select(null);
+    const pts = fromStart ? [...a.vertices!].reverse() : [...a.vertices!];
+    const style: Style = { ...this.style, color: a.color ?? this.style.color, width: a.borderWidth || this.style.width, opacity: a.opacity ?? this.style.opacity };
+    for (const p of pts) this.addPolyPoint(page, p);
+    if (!this.poly) return;
+    this.poly.resume = { id, from: pts.length, reversed: fromStart, style, back };
+    this.drawPoly(pts[pts.length - 1]);
+    this.host.notify(`Click to add points · Enter, double-click or right-click to finish · Esc to cancel`);
+  }
+
+  /** Finish the shape being drawn point by point, as Enter does (for a right-click). True when there was one. */
+  finishDrawing(): boolean {
+    if (!this.poly) return false;
+    this.finishPoly(true);
+    return true;
   }
 
   /**
