@@ -197,15 +197,19 @@ function drawLegend(doc: mupdf.PDFDocument, page: mupdf.PDFPage, a: mupdf.PDFAnn
       s += `q ${p.fill ? rgb(p.fill) + " rg " : ""}${p.stroke ? rgb(p.stroke) + " RG " + f(p.lw) + " w " : ""}${X(p.x)} ${Y(p.y + p.h)} ${f(p.w)} ${f(p.h)} re ${paint} Q\n`;
     } else if (p.t === "line") s += `q ${rgb(p.stroke)} RG ${f(p.lw)} w ${X(p.x1)} ${Y(p.y1)} m ${X(p.x2)} ${Y(p.y2)} l S Q\n`;
     else if (p.t === "circle") s += `q ${rgb(p.stroke)} RG ${p.fill ? rgb(p.fill) + " rg " : ""}${f(p.lw)} w ${circle(x0 + p.cx, top - p.cy, p.r)} ${p.fill ? "B" : "S"} Q\n`;
-    else s += `BT /Helv ${f(p.size)} Tf ${rgb(p.color)} rg ${X(p.x)} ${Y(p.y)} Td (${pdfText(p.text)}) Tj ET\n`;
+    else s += `BT /${p.bold ? "HeBo" : "Helv"} ${f(p.size)} Tf ${rgb(p.color)} rg ${X(p.x)} ${Y(p.y)} Td (${pdfText(p.text)}) Tj ET\n`;
   }
-  const font = doc.newDictionary();
-  font.put("Type", doc.newName("Font"));
-  font.put("Subtype", doc.newName("Type1"));
-  font.put("BaseFont", doc.newName("Helvetica"));
-  font.put("Encoding", doc.newName("WinAnsiEncoding"));
+  const font = (name: string) => {
+    const d = doc.newDictionary();
+    d.put("Type", doc.newName("Font"));
+    d.put("Subtype", doc.newName("Type1"));
+    d.put("BaseFont", doc.newName(name));
+    d.put("Encoding", doc.newName("WinAnsiEncoding"));
+    return d;
+  };
   const fonts = doc.newDictionary();
-  fonts.put("Helv", font);
+  fonts.put("Helv", font("Helvetica"));
+  if (prims.some((p) => p.t === "text" && p.bold)) fonts.put("HeBo", font("Helvetica-Bold"));
   const res = doc.newDictionary();
   res.put("Font", fonts);
   const dict = doc.newDictionary();

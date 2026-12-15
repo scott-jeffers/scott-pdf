@@ -275,8 +275,13 @@ if (!device?.hasTouch) {
   await markPage.waitForTimeout(300);
   await markPage.mouse.click(lb.x + 10, lb.y + 6);
   await markPage.mouse.click(lb.x + 10, lb.y + 6);
-  await markPage.waitForSelector("dialog[open] .legend-row", { timeout: 5000 });
-  await markPage.locator("dialog[open] .legend-row input[type=text]").first().fill("Renamed row");
+  await markPage.waitForSelector("dialog[open] .lg-row", { timeout: 5000 });
+  await markPage.locator("dialog[open] .lg-row .lg-name").first().click();
+  await markPage.locator('dialog[open] .lg-row.sel [data-focus="name"]').fill("Renamed row");
+  check((await markPage.textContent("dialog[open] .legend-preview svg")).includes("Renamed row"), "Edit legend renames a row in its preview");
+  await markPage.click("dialog[open] .lg-add");
+  check((await markPage.textContent("dialog[open] .legend-preview svg")).includes("Group 1 subtotal") && (await markPage.locator("dialog[open] .lg-group .lg-row").count()) === 1, "+ Group puts the picked row in a new group with a subtotal");
+  await markPage.click("dialog[open] .lg-look summary");
   await markPage.selectOption('dialog[open] [data-key="size"]', "10");
   const vb = (await markPage.getAttribute("dialog[open] .legend-preview svg", "viewBox")).split(" ").map(Number);
   await markPage.click("dialog[open] button[type=submit]");
