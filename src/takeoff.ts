@@ -177,6 +177,7 @@ export class TakeoffPanel {
 
   private async load(): Promise<void> {
     try {
+      await this.engine.idle();
       this.all = (await this.engine.call("all-annots", {})).filter((a) => a.measure && a.replyTo === null);
     } catch {
       this.all = [];

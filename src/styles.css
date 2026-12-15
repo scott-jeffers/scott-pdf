@@ -1476,6 +1476,12 @@ body.organizing .view-only {
   user-select: none;
 }
 
+/* While drawing, the page's (invisible) text isn't used, and on text-heavy drawings its
+   thousands of stretched spans made the browser redo work on every frame of a drag. */
+#pages.drawing .text-layer {
+  display: none;
+}
+
 /* ---- Comments panel --------------------------------------------------- */
 
 .comments {

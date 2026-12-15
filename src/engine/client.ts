@@ -8,12 +8,16 @@ import type { CallName, EngineCalls, Request, Response } from "./protocol";
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 
+/** `bitmap`: hand back an ImageBitmap where the browser can make one in the worker. `cache`: remember the page's own drawing, so redrawing it after a markup changes is quick. */
+type RenderOptions = { bitmap?: boolean; cache?: boolean };
+
 interface RenderJob {
   key: string;
   page: number;
   scale: number;
   priority: number;
   clip?: { x: number; y: number; width: number; height: number };
+  opts: RenderOptions;
   resolve: (r: EngineCalls["render"]["result"]) => void;
   reject: (e: Error) => void;
 }
@@ -80,13 +84,22 @@ export class Engine {
    * Ask for a page bitmap. A second request with the same key replaces the
    * first. Lower priority numbers are drawn first.
    */
-  requestRender(key: string, page: number, scale: number, priority: number, clip?: RenderJob["clip"]): Promise<EngineCalls["render"]["result"]> {
+  requestRender(key: string, page: number, scale: number, priority: number, clip?: RenderJob["clip"], opts: RenderOptions = {}): Promise<EngineCalls["render"]["result"]> {
     this.cancelRender(key);
     return new Promise((resolve, reject) => {
-      this.renderQueue.push({ key, page, scale, priority, clip, resolve, reject });
+      this.renderQueue.push({ key, page, scale, priority, clip, opts, resolve, reject });
       void this.pump();
     });
   }
+
+  /**
+   * Resolves once no page is waiting to be drawn. Work that can wait (lists, autosave)
+   * goes after the page redraws, so a new markup shows as soon as it can.
+   */
+  async idle(): Promise<void> {
+    while (this.renderBusy || this.renderQueue.length) await new Promise<void>((r) => this.idlers.push(r));
+  }
+  private idlers: (() => void)[] = [];
 
   cancelRender(key: string): void {
     const i = this.renderQueue.findIndex((j) => j.key === key);
@@ -105,13 +118,14 @@ export class Engine {
         this.renderQueue.sort((a, b) => a.priority - b.priority);
         const job = this.renderQueue.shift()!;
         try {
-          job.resolve(await this.call("render", { page: job.page, scale: job.scale, clip: job.clip }));
+          job.resolve(await this.call("render", { page: job.page, scale: job.scale, clip: job.clip, ...job.opts }));
         } catch (err) {
           job.reject(err as Error);
         }
       }
     } finally {
       this.renderBusy = false;
+      for (const r of this.idlers.splice(0)) r();
     }
   }
 }
