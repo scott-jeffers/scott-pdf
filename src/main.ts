@@ -1269,17 +1269,54 @@ window.addEventListener("resize", () => steadyMarkupBar());
 
 /**
  * Phones: the Markup bar grows a settings row when a tool or markup has settings and loses it
- * again on Select, which moves the top of the pages' view. Scroll by the same amount, so the
- * drawing stays where it was on screen. (Runs after the viewer's own resize handling.)
+ * again on Select, which moves the top of the pages' view. Move the pages by the same amount,
+ * so the drawing stays where it was on screen: by scrolling, or, where there's no more to
+ * scroll (the very top or bottom, or a sheet shorter than the screen), with room added above
+ * or below the pages.
  */
 function keepPagesStill(): void {
   const scroller = $("scroller");
-  let top = scroller.getBoundingClientRect().top;
-  new ResizeObserver(() => {
-    const now = scroller.getBoundingClientRect().top;
-    if (now !== top && matchMedia("(max-width: 720px)").matches && !$("markup-bar").hidden) scroller.scrollTop += now - top;
-    top = now;
-  }).observe(scroller);
+  const pages = $("pages");
+  const bar = $("markup-bar");
+  let was = 0;
+  let above = 0;
+  let below = 0;
+  const pad = (top: number, bottom: number) => {
+    pages.style.paddingTop = pages.style.paddingBottom = "";
+    const cs = getComputedStyle(pages);
+    above = Math.max(0, Math.ceil(top));
+    below = Math.max(0, Math.ceil(bottom));
+    if (above) pages.style.paddingTop = `${parseFloat(cs.paddingTop) + above}px`;
+    if (below) pages.style.paddingBottom = `${parseFloat(cs.paddingBottom) + below}px`;
+  };
+  const check = () => {
+    // Only the bar changing height while it's showing: not it appearing with a document.
+    const now = bar.hidden ? 0 : bar.offsetHeight;
+    const grew = was && now ? now - was : 0;
+    was = now;
+    if (!grew || !matchMedia("(max-width: 720px)").matches) return;
+    // The pages must move up by `grew` (down when it's negative). Room added above goes first.
+    let top = above;
+    let st = scroller.scrollTop + grew;
+    if (grew > 0) {
+      const off = Math.min(top, grew);
+      top -= off;
+      st -= off;
+    } else if (st < 0) {
+      top -= st;
+      st = 0;
+    }
+    // Enough below to scroll that far, even once the bar shrinks back (or the browser would
+    // pull the pages down as the view gets taller, before this can scroll them).
+    const content = pages.offsetHeight - above - below;
+    const bottom = scroller.clientHeight + now + st - content - top;
+    pad(top, bottom);
+    scroller.scrollTop = st;
+  };
+  // Right after whatever changed the bar (before the next tap is handled: a double-tap's second
+  // tap must land where the first did), and on any other resize.
+  new MutationObserver(check).observe(bar, { attributes: true, childList: true, subtree: true, characterData: true });
+  new ResizeObserver(check).observe(bar);
 }
 keepPagesStill();
 
