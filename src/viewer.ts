@@ -3,7 +3,7 @@
 // and pages far off screen release their pixels to keep memory low.
 
 import { Engine, RenderCancelled } from "./engine/client";
-import type { DocumentInfo, OutlineEntry, SearchHit, TextLine } from "./engine/protocol";
+import type { DocumentInfo, OutlineEntry, RenderResult, SearchHit, TextLine } from "./engine/protocol";
 
 /** CSS pixels per PDF point at 100% zoom (96 dpi screen / 72 pt per inch). */
 const PT_TO_PX = 96 / 72;
@@ -322,7 +322,7 @@ export class Viewer {
    * Redraw pages after their content changed (e.g. an annotation was added),
    * keeping the old pixels on screen until the new ones are ready.
    */
-  refresh(pages?: number[]): void {
+  refresh(pages?: number[], text = true): void {
     const list = pages ?? this.pages.map((p) => p.index);
     for (const i of list) {
       const view = this.pages[i];
@@ -330,7 +330,7 @@ export class Viewer {
       view.wantedScale = 0;
       view.renderedScale = 0;
       // Page text may have changed too (edited text, redaction, flattened layers).
-      if (view.textState === "done") this.loadText(view);
+      if (text && view.textState === "done") this.loadText(view);
       const thumb = this.thumbs[i];
       if (thumb?.rendered) {
         const size = this.info!.pages[i];
@@ -342,6 +342,8 @@ export class Viewer {
       }
     }
     this.scheduleRender();
+    // Sharp detail drawn over the page at high zoom has to follow too.
+    this.scheduleDetail();
   }
 
   /**
@@ -633,7 +635,7 @@ export class Viewer {
       const clip = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) };
       const zoom = this.zoom;
       this.engine
-        .requestRender(`d${i}`, i, ideal, -1, clip)
+        .requestRender(`d${i}`, i, ideal, -1, clip, { bitmap: true })
         .then((res) => {
           if (this.zoom !== zoom || !this.visible.has(i)) return;
           pv.el.querySelector("canvas.detail")?.remove();
@@ -641,7 +643,7 @@ export class Viewer {
           c.className = "detail";
           c.dataset.zoom = String(zoom);
           Object.assign(c.style, { left: `${clip.x * k}px`, top: `${clip.y * k}px`, width: `${clip.width * k}px`, height: `${clip.height * k}px` });
-          draw(c, res.width, res.height, res.pixels);
+          show(c, res);
           pv.canvas.after(c);
         })
         .catch(ignoreCancel);
@@ -673,11 +675,11 @@ export class Viewer {
         if (Math.abs(view.renderedScale - scale) < 0.001 || Math.abs(view.wantedScale - scale) < 0.001) continue;
         view.wantedScale = scale;
         this.engine
-          .requestRender(`p${view.index}`, view.index, scale, Math.abs(view.index - this.current))
+          .requestRender(`p${view.index}`, view.index, scale, Math.abs(view.index - this.current), undefined, { bitmap: true, cache: true })
           .then((r) => {
             if (view.wantedScale !== scale || !this.visible.has(view.index)) return;
             // Keep the old bitmap visible while a refreshed one is drawn.
-            draw(view.canvas, r.width, r.height, r.pixels);
+            show(view.canvas, r);
             view.renderedScale = scale;
             view.el.classList.add("rendered");
           })
@@ -692,8 +694,7 @@ export class Viewer {
         if (view.textState !== "none") this.events.onPageHidden?.(view.index, view.annotLayer);
         view.textState = "none";
         this.engine.cancelRender(`p${view.index}`);
-        view.canvas.width = 0;
-        view.canvas.height = 0;
+        clearCanvas(view.canvas);
         view.el.querySelector("canvas.detail")?.remove();
         view.renderedScale = 0;
         view.wantedScale = 0;
@@ -877,6 +878,48 @@ export class Viewer {
     }
     return ul;
   }
+}
+
+/**
+ * Show a page bitmap. A bitmap made in the worker is handed to the canvas as it is: no copy,
+ * and the browser doesn't have to send a big 2D canvas to the screen again on every frame
+ * (which, on computers without graphics acceleration, made drawing over a page lag).
+ */
+function show(canvas: HTMLCanvasElement, r: RenderResult): void {
+  const ctx = r.bitmap && !twoD.has(canvas) ? canvas.getContext("bitmaprenderer") : null;
+  if (r.bitmap && ctx) {
+    bitmapped.add(canvas);
+    canvas.width = r.width;
+    canvas.height = r.height;
+    ctx.transferFromImageBitmap(r.bitmap);
+    return;
+  }
+  if (r.bitmap) {
+    canvas.width = r.width;
+    canvas.height = r.height;
+    canvas.getContext("2d")?.drawImage(r.bitmap, 0, 0);
+    twoD.add(canvas);
+    r.bitmap.close();
+    return;
+  }
+  if (bitmapped.has(canvas)) {
+    // This canvas takes bitmaps only (the worker couldn't make one this time).
+    void createImageBitmap(new ImageData(new Uint8ClampedArray(r.pixels), r.width, r.height)).then((bitmap) => show(canvas, { ...r, bitmap }));
+    return;
+  }
+  twoD.add(canvas);
+  draw(canvas, r.width, r.height, r.pixels);
+}
+
+/** Canvases showing worker-made bitmaps, and ones drawn with a 2D context (a canvas can only ever have one kind). */
+const bitmapped = new WeakSet<HTMLCanvasElement>();
+const twoD = new WeakSet<HTMLCanvasElement>();
+
+/** Free a page canvas's bitmap. */
+function clearCanvas(canvas: HTMLCanvasElement): void {
+  if (bitmapped.has(canvas)) canvas.getContext("bitmaprenderer")?.transferFromImageBitmap(null);
+  canvas.width = 0;
+  canvas.height = 0;
 }
 
 function draw(canvas: HTMLCanvasElement, width: number, height: number, pixels: ArrayBuffer): void {

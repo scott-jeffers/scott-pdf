@@ -32,6 +32,7 @@ import { legendDialog } from "./legendedit";
 import { KIND_NAMES, kindOfTool, labelDefaults, labelDialog, saveLabelDefaults, type LabelSettings } from "./measurelabels";
 import { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, FileKind, OpenResult, SaveOptions } from "./engine/protocol";
+import { MARKUP_ONLY } from "./engine/protocol";
 import { Organizer } from "./organizer";
 import { Search } from "./search";
 import { buildToolsMenu, extractPages, runTool, type Progress, type ToolContext } from "./tools";
@@ -1541,7 +1542,41 @@ async function goHome(): Promise<void> {
 $("home-btn").addEventListener("click", () => void goHome());
 
 /** Bring the interface up to date with the document. */
-function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): void {
+/**
+ * The pages an edit changes, so only those are drawn again (true: any page may have changed).
+ * Redrawing every page on screen, and every thumbnail, after each measurement was most of
+ * the wait before a new markup showed on a big drawing set.
+ */
+function pagesChanged(op: EditOp): true | number[] {
+  switch (op.op) {
+    case "annot-add":
+    case "annot-add-many":
+    case "annot-update":
+    case "annot-order":
+    case "measure":
+    case "measure-label":
+    case "measure-props":
+    case "measure-cutout":
+    case "legend-add":
+    case "legend-update":
+    case "field-add":
+    case "field-delete":
+      return [op.page];
+    case "annot-update-many":
+    case "annot-order-many":
+    case "annot-delete":
+    case "annot-rotate":
+    case "measure-meta":
+    case "annot-add-batch":
+    case "measure-batch":
+      return [...new Set(op.items.map((i) => i.page))];
+    default:
+      // Filling a field can recalculate fields on other pages, so those reload everything.
+      return true;
+  }
+}
+
+function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true, markupsOnly = false): void {
   const before = state.info;
   state.info = info;
   invalidateFill();
@@ -1552,7 +1587,8 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true): 
       // Same pages, new content: redraw in place without rebuilding the view.
       const pages = Array.isArray(reloadViews) ? reloadViews : undefined;
       viewer.update(info);
-      viewer.refresh(pages);
+      // Markups aren't part of the page text, so the text layer stays as it is.
+      viewer.refresh(pages, !markupsOnly);
       void annotator.reload(pages);
       void formLayer.reload(pages);
       if (organizer.isOpen) organizer.load(info, organizer.selection);
@@ -1656,14 +1692,7 @@ async function edit(op: EditOp, label = "Working…"): Promise<(DocumentInfo & {
   try {
     const transfer = op.op === "insert-file" ? [op.data] : [];
     const info = await busy(label, () => engine.call("edit", op, transfer));
-    const pages =
-      // Filling a field can recalculate fields on other pages, so those reload everything.
-      op.op === "annot-add" || op.op === "annot-update" || (op.op.startsWith("field-") && op.op !== "field-set" && op.op !== "field-update")
-        ? [(op as { page: number }).page]
-        : op.op === "annot-delete"
-          ? [...new Set(op.items.map((i) => i.page))]
-          : true;
-    applyInfo(info, pages);
+    applyInfo(info, pagesChanged(op), MARKUP_ONLY.has(op.op));
     return info;
   } catch (err) {
     console.error(err);
@@ -2380,6 +2409,8 @@ async function autosaveNow(): Promise<void> {
   const name = state.name;
   const handle = state.handle;
   try {
+    // After the pages on screen are drawn: saving can wait a moment, the markup just drawn can't.
+    await engine.idle();
     // Store the original file once and the edits as a log: cheap, and undo/redo survive a reload.
     let h = await engine.call("history-log", { since: autosaveCache?.id === id ? autosaveCache.log.length : 0 });
     if (!autosaveCache || autosaveCache.id !== id || autosaveCache.baseVersion !== h.baseVersion) {

@@ -37,6 +37,18 @@ export const SNAP_NAMES: Record<Exclude<SnapKind, "none">, string> = {
   angle: "Angle",
 };
 
+interface VectorLines {
+  /** The content version (from the engine) that `content` was read at. */
+  version: number;
+  content: Index | null;
+  marks: Index | null;
+  stale: boolean;
+  /** A read is under way. */
+  asked: number;
+  /** Bumped on every change, to spot one made while a read was under way. */
+  edits: number;
+}
+
 interface Index {
   points: number[];
   mids: number[];
@@ -70,7 +82,11 @@ export class Snapper {
       /* storage unavailable */
     }
   }
-  private pages = new Map<number, Index | "loading">();
+  /**
+   * Each page's line work: its own drawing (kept across markup edits, which don't change it)
+   * and its markups. `stale` once the page changed; the old lines still snap until the new ones come.
+   */
+  private pages = new Map<number, VectorLines>();
   /** Line work found in each page's scanned pictures (none on other pages). */
   private scans = new Map<number, Index | "loading">();
   /** Whether the latest snap() landed on line work found in a scan (for the marker's label). */
@@ -100,14 +116,14 @@ export class Snapper {
     // Scanned lines stay: the engine remembers them per page until the page's
     // drawing itself changes, so asking again after an edit is quick, and
     // keeping the old ones meanwhile means snapping and the overlay never drop out.
-    if (!pages) {
-      this.pages.clear();
-      this.scanStale = new Set(this.scans.keys());
-    } else
-      for (const p of pages) {
-        this.pages.delete(p);
-        if (this.scans.has(p)) this.scanStale.add(p);
-      }
+    for (const [p, v] of this.pages) {
+      if (pages && !pages.includes(p)) continue;
+      v.stale = true;
+      v.asked = 0;
+      v.edits++;
+    }
+    if (!pages) this.scanStale = new Set(this.scans.keys());
+    else for (const p of pages) if (this.scans.has(p)) this.scanStale.add(p);
   }
   private scanStale = new Set<number>();
 
@@ -117,12 +133,29 @@ export class Snapper {
    * moment the first time, so it's asked for only on the page being worked on.
    */
   prepare(page: number, scans = true): void {
-    if (!this.pages.has(page)) {
-      this.pages.set(page, "loading");
+    let v = this.pages.get(page);
+    if (!v) this.pages.set(page, (v = { version: 0, content: null, marks: null, stale: true, asked: 0, edits: 0 }));
+    if (v.stale && !v.asked) {
+      const entry = v;
+      const edits = entry.edits;
+      entry.asked = 1;
+      // Only the markups are read again when the page's own drawing hasn't changed.
       this.engine
-        .call("page-geometry", { page })
-        .then((g) => this.pages.set(page, index(g.points, g.segments, g.centers ?? [])))
-        .catch(() => this.pages.delete(page));
+        .call("page-geometry", { page, have: entry.content ? entry.version : undefined })
+        .then((g) => {
+          if (this.pages.get(page) !== entry) return;
+          if (g.content) {
+            entry.content = index(g.content.points, g.content.segments, g.content.centers);
+            entry.version = g.version;
+          }
+          entry.marks = index(g.marks.points, g.marks.segments, g.marks.centers);
+          // Changed again while this was being read: read it once more next time.
+          entry.stale = entry.edits !== edits;
+          entry.asked = 0;
+        })
+        .catch(() => {
+          entry.asked = 0;
+        });
     }
     if (!scans || !this.settings.scans || !this.enabled) return;
     const had = this.scans.get(page);
@@ -163,11 +196,11 @@ export class Snapper {
       kind = "angle";
     }
     this.lastFromScan = false;
-    const idx = this.pages.get(page);
-    const vector = idx && idx !== "loading" ? idx : null;
+    const lines = this.pages.get(page);
+    const vector = [lines?.content, lines?.marks].filter((x): x is Index => !!x);
     const sidx = set.scans ? this.scans.get(page) : undefined;
     const scan = sidx && sidx !== "loading" && sidx.segments.length ? sidx : null;
-    const all = [vector, scan].filter((x): x is Index => !!x);
+    const all = scan ? [...vector, scan] : vector;
     let best: Pt | null = null;
     let bestKind: SnapKind = "none";
     let bestScan = false;
@@ -190,15 +223,20 @@ export class Snapper {
       if (set.ends) for (const i of near(ready.cells, target, radius)) consider([ready.points[i], ready.points[i + 1]], "point", radius * 0.15);
       if (set.centers) for (const i of near(ready.centerCells, target, radius)) consider([ready.centers[i], ready.centers[i + 1]], "center");
       if (set.mids) for (const i of near(ready.midCells, target, radius)) consider([ready.mids[i], ready.mids[i + 1]], "mid");
-      if (set.intersections) {
-        const segs = nearbySegments(ready, target, radius, 160);
-        for (let a = 0; a < segs.length; a++)
-          for (let b = a + 1; b < segs.length; b++) {
-            const q = intersect(ready.segments, segs[a], segs[b]);
+    }
+    if (set.intersections)
+      // The drawing and its markups together (a markup crossing a wall counts); a scan's lines apart.
+      for (const group of scan ? [vector, [scan]] : [vector]) {
+        fromScan = group[0] === scan;
+        const segs: number[] = [];
+        for (const ready of group) for (const i of nearbySegments(ready, target, radius, 160)) segs.push(ready.segments[i], ready.segments[i + 1], ready.segments[i + 2], ready.segments[i + 3]);
+        const n = Math.min(segs.length, 160 * 4);
+        for (let a = 0; a < n; a += 4)
+          for (let b = a + 4; b < n; b += 4) {
+            const q = intersect(segs, a, b);
             if (q) consider(q, "intersection", radius * 0.1);
           }
       }
-    }
     if (best) {
       this.lastFromScan = bestScan;
       return { pt: best, kind: bestKind };

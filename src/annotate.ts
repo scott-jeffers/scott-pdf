@@ -1201,11 +1201,11 @@ export class Annotator {
       this.pagesEl.removeEventListener("pointermove", move);
       this.pagesEl.removeEventListener("pointerup", up);
       this.pagesEl.removeEventListener("pointercancel", up);
-      svg.remove();
-      if (!moved || ev.type === "pointercancel") return;
+      if (!moved || ev.type === "pointercancel") return void svg.remove();
       const spec: Partial<AnnotSpec> =
         a.type === "Line" ? { line: [pts[0], pts[1]] } : a.type === "FreeText" ? { callout: pts, ...(onBox ? { calloutPinned: true } : {}) } : { vertices: pts };
       await this.host.edit({ op: "annot-update", page, id: a.id, spec });
+      this.clearWhenDrawn(svg, page);
       await this.reload([page]);
     };
     this.pagesEl.addEventListener("pointermove", move);
@@ -1257,9 +1257,9 @@ export class Annotator {
       this.pagesEl.removeEventListener("pointermove", move);
       this.pagesEl.removeEventListener("pointerup", up);
       this.pagesEl.removeEventListener("pointercancel", up);
-      svg.remove();
-      if (!moved || ev.type === "pointercancel") return;
+      if (!moved || ev.type === "pointercancel") return void svg.remove();
       await this.host.edit({ op: "annot-update", page, id: a.id, spec: { rect, callout: pts } });
+      this.clearWhenDrawn(svg, page);
       await this.reload([page]);
     };
     this.pagesEl.addEventListener("pointermove", move);
@@ -1484,7 +1484,7 @@ export class Annotator {
         return;
       }
       await this.finish(g);
-      svg.remove();
+      this.clearWhenDrawn(svg, page);
     };
     this.pagesEl.addEventListener("pointermove", move);
     this.pagesEl.addEventListener("pointerup", up);
@@ -1522,7 +1522,7 @@ export class Annotator {
       stop();
       if (this.tool !== tool) return void g.svg.remove();
       g.points.push(at(ev).pt);
-      void this.finish(g).finally(() => g.svg.remove());
+      void this.finish(g).finally(() => this.clearWhenDrawn(g.svg, g.page));
     };
     const key = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;
@@ -2060,30 +2060,29 @@ export class Annotator {
     const poly = this.poly;
     if (!poly) return;
     this.poly = null;
-    poly.svg.remove();
     const st = this.style;
     this.closeTyped();
     const closed = !OPEN_POLY.has(this.tool);
     const need = this.tool === "m-angle" || this.tool === "m-arc" ? 3 : closed ? 3 : 2;
-    if (!commit || poly.pts.length < need) return;
+    if (!commit || poly.pts.length < need) return void poly.svg.remove();
+    // The outline stays up until the page shows the finished markup.
+    const hold = (p: Promise<unknown>) => void p.finally(() => this.clearWhenDrawn(poly.svg, poly.page));
     switch (this.tool) {
       case "m-perimeter":
       case "m-area":
       case "m-volume":
       case "m-angle":
-        void this.host.measure(poly.page, this.tool.slice(2) as MeasureKind, poly.pts, st);
-        return;
+        return hold(this.host.measure(poly.page, this.tool.slice(2) as MeasureKind, poly.pts, st));
       case "m-arc":
-        void this.host.measure(poly.page, "arc", arcPoints(poly.pts[0], poly.pts[1], poly.pts[2]), st);
-        return;
+        return hold(this.host.measure(poly.page, "arc", arcPoints(poly.pts[0], poly.pts[1], poly.pts[2]), st));
       case "m-cutout":
-        void this.cutout(poly.page, poly.pts);
-        return;
+        return hold(this.cutout(poly.page, poly.pts));
       case "m-space":
+        poly.svg.remove();
         this.host.addSpace(poly.page, poly.pts);
         return;
     }
-    void this.create(poly.page, {
+    hold(this.create(poly.page, {
       type: closed ? "Polygon" : "PolyLine",
       vertices: poly.pts,
       color: st.color,
@@ -2094,7 +2093,16 @@ export class Annotator {
       // A cloud's scallops are its own pattern.
       dash: this.tool === "cloud" ? undefined : dashPattern(st.dash, st.width) ?? undefined,
       lineEnds: closed ? undefined : ((st.ends ?? ["None", "None"]) as [string, string]),
-    });
+    }));
+  }
+
+  /**
+   * Take a drawing's preview away once its page shows the finished markup. Taking it away
+   * as soon as the edit was made left nothing on screen while the page was drawn again,
+   * which on a slow computer looked like the markup took a second or more to appear.
+   */
+  private clearWhenDrawn(svg: Element, page: number): void {
+    void this.viewer.redrawn(page, 10_000).then(() => svg.remove());
   }
 
   /** Cut a hole out of the area measurement the outline sits in. */

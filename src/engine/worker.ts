@@ -3,6 +3,8 @@
 // never freezes the interface. Nothing in this file talks to a network.
 
 import * as mupdf from "mupdf";
+import { MARKUP_ONLY } from "./protocol";
+import { contentVersion, forgetContent, renderPage } from "./render";
 import { rearrangeKeepingForm } from "./pagecopy";
 import { slidesToPdf } from "./slides";
 import type {
@@ -543,54 +545,15 @@ function exportImages({ pages, dpi, format, quality, gray }: EngineCalls["export
   });
 }
 
-function render({ page: index, scale, clip }: EngineCalls["render"]["args"]): RenderResult {
-  const page = requireDoc().loadPage(index);
-  let pixmap: mupdf.Pixmap;
-  if (clip) {
-    // Only part of the page, for sharp detail at high zoom on big drawings.
-    const [ox, oy] = page.getBounds();
-    const bbox: mupdf.Rect = [
-      Math.floor(clip.x * scale),
-      Math.floor(clip.y * scale),
-      Math.ceil((clip.x + clip.width) * scale),
-      Math.ceil((clip.y + clip.height) * scale),
-    ];
-    pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, bbox, false);
-    pixmap.clear(255);
-    const ctm: mupdf.Matrix = [scale, 0, 0, scale, -ox * scale, -oy * scale];
-    const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, pixmap);
-    page.run(dev, ctm);
-    dev.close();
-    dev.destroy();
-  } else {
-    pixmap = page.toPixmap(
-      mupdf.Matrix.scale(scale, scale),
-      mupdf.ColorSpace.DeviceRGB,
-      false, // no alpha: pages render onto white paper
-      true, // include annotations and form widgets
-    );
-  }
-  const width = pixmap.getWidth();
-  const height = pixmap.getHeight();
-  const stride = pixmap.getStride();
-  const src = pixmap.getPixels();
-  // MuPDF gives RGB rows; canvases want RGBA.
-  const out = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    let s = y * stride;
-    let o = y * width * 4;
-    for (let x = 0; x < width; x++) {
-      out[o] = src[s];
-      out[o + 1] = src[s + 1];
-      out[o + 2] = src[s + 2];
-      out[o + 3] = 255;
-      s += 3;
-      o += 4;
-    }
-  }
-  pixmap.destroy();
-  page.destroy();
-  return { page: index, width, height, pixels: out.buffer };
+/** Calls that only read the document: they leave every page's drawing as it was. */
+const READ_ONLY = new Set<string>([
+  "render", "render-clips", "text", "search", "extract", "export-images", "annots", "detect-sheets", "all-annots", "text-quads", "legend-rows", "export-annots", "widgets",
+  "text-at", "text-block-at", "page-geometry", "page-scan-lines", "font-file", "check", "measurements", "signatures", "history-log", "base-bytes",
+  "attachments", "attachment", "layer-list", "images", "image-png", "links", "structure", "plain-text", "page-has-text",
+]);
+
+function render(args: EngineCalls["render"]["args"]): RenderResult {
+  return renderPage(requireDoc(), args);
 }
 
 interface StextLine {
@@ -673,7 +636,11 @@ const handlers: { [K in CallName]: (args: EngineCalls[K]["args"]) => EngineCalls
   widgets: ({ page }) => readWidgets(requireDoc(), page),
   "text-at": ({ page, x, y }) => textAt(requireDoc(), page, x, y),
   "text-block-at": ({ page, x, y }) => blockAt(requireDoc(), page, x, y),
-  "page-geometry": ({ page }) => pageGeometry(requireDoc(), page),
+  "page-geometry": ({ page, have }) => ({
+    version: contentVersion,
+    content: have === contentVersion ? undefined : pageGeometry(requireDoc(), page, "contents"),
+    marks: pageGeometry(requireDoc(), page, "marks"),
+  }),
   "page-scan-lines": ({ page }) => scanLines(requireDoc(), page),
   "font-file": ({ page, name }) => fontFile(requireDoc(), page, name),
   check: () => checkDocument(requireDoc()),
@@ -777,9 +744,21 @@ self.onmessage = (event: MessageEvent<Request>) => {
   const { id, call, args } = event.data;
   let reply: Response;
   const transfer: Transferable[] = [];
+  if (!READ_ONLY.has(call) && !(call === "edit" && MARKUP_ONLY.has((args as { op: string }).op))) forgetContent();
   try {
     const result = (handlers[call] as (a: unknown) => unknown)(args);
-    if (call === "render") transfer.push((result as RenderResult).pixels);
+    if (call === "render") {
+      const r = result as RenderResult;
+      // A bitmap made here is handed over as it is: the page shows it without another copy.
+      if ((args as EngineCalls["render"]["args"]).bitmap && typeof createImageBitmap === "function") {
+        createImageBitmap(new ImageData(new Uint8ClampedArray(r.pixels), r.width, r.height)).then(
+          (bitmap) => self.postMessage({ id, ok: true, result: { ...r, pixels: new ArrayBuffer(0), bitmap } } satisfies Response, [bitmap]),
+          () => self.postMessage({ id, ok: true, result: r } satisfies Response, [r.pixels]),
+        );
+        return;
+      }
+      transfer.push(r.pixels);
+    }
     if (call === "render-clips") transfer.push(...(result as EngineCalls["render-clips"]["result"]).map((c) => c.grey.buffer as ArrayBuffer));
     if (call === "save") transfer.push((result as EngineCalls["save"]["result"]).data);
     if (call === "extract" || call === "export-images") transfer.push(...(result as ArrayBuffer[]));

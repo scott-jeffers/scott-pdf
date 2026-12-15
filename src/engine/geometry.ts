@@ -14,7 +14,11 @@ export interface PageGeometry {
 
 const MAX_SEGMENTS = 200_000;
 
-export function pageGeometry(doc: mupdf.Document, index: number): PageGeometry {
+/**
+ * `part`: the page's own drawing, its markups (and form fields), or both. The drawing is
+ * the slow part on a dense sheet and doesn't change when markups do, so it's read apart.
+ */
+export function pageGeometry(doc: mupdf.Document, index: number, part: "all" | "contents" | "marks" = "all"): PageGeometry {
   const page = doc.loadPage(index);
   const [ox, oy] = page.getBounds();
   const segments: number[] = [];
@@ -94,7 +98,12 @@ export function pageGeometry(doc: mupdf.Document, index: number): PageGeometry {
     strokePath: (path, _stroke, ctm) => collect(path, ctm),
   });
   try {
-    page.run(dev, mupdf.Matrix.identity);
+    if (part === "all") page.run(dev, mupdf.Matrix.identity);
+    else if (part === "contents") page.runPageContents(dev, mupdf.Matrix.identity);
+    else {
+      page.runPageAnnots(dev, mupdf.Matrix.identity);
+      page.runPageWidgets(dev, mupdf.Matrix.identity);
+    }
   } finally {
     dev.close();
     dev.destroy();
