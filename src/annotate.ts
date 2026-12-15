@@ -149,7 +149,6 @@ const MARKUP_TYPES = new Set(["Highlight", "Underline", "StrikeOut", "Squiggly"]
 const MARKUP: Record<string, string> = { highlight: "Highlight", underline: "Underline", strikeout: "StrikeOut", squiggly: "Squiggly" };
 const RECT_TYPES = new Set(["Square", "Circle", "FreeText", "Stamp"]);
 /** Tools that switch back to Select after placing one item. */
-const ONE_SHOT = new Set<ToolId>(["seal", "legend", "vsearch", "m-viewport", "field-date", "field-list", "callout", "link", "m-scale", "note", "text", "stamp", "sign", "initials", "field-text", "field-check", "field-radio", "field-combo", "field-sig", "field-button"]);
 const FIELD_KINDS: Partial<Record<ToolId, FieldKind>> = {
   "field-text": "text",
   "field-check": "checkbox",
@@ -366,6 +365,11 @@ export class Annotator {
 
   /** Before drawing starts: show what the pointer would snap to. */
   private onHover(e: PointerEvent): void {
+    // Text and Callout tools: an I-beam over a text box already there (a click edits it).
+    if ((this.tool === "text" || this.tool === "callout") && !this.gesture && !this.typing) {
+      const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
+      this.pagesEl.classList.toggle("over-text", !!hit && !!this.textBoxAt(hit.page, hit.x, hit.y));
+    } else this.pagesEl.classList.remove("over-text");
     if (this.tool === "legend" && !this.gesture && e.pointerType !== "touch") return this.legendHover(e);
     if (!SNAP_TOOLS.has(this.tool) || this.gesture || this.poly || e.pointerType === "touch") return this.clearHover();
     const hit = this.viewer.pageFromPoint(e.clientX, e.clientY);
@@ -1078,6 +1082,18 @@ export class Annotator {
     });
   }
 
+  /** The text box or callout whose text is at a point on a page, if it can be edited (not a measurement's label). */
+  private textBoxAt(page: number, x: number, y: number): AnnotData | null {
+    const list = this.annots.get(page) ?? [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const a = list[i];
+      if (a.type !== "FreeText" || !a.editable || a.locked || a.replyTo !== null || a.legend) continue;
+      const r = a.textRect ?? a.rect;
+      if (x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height) return a;
+    }
+    return null;
+  }
+
   /** Edit a text box's or callout's text in place. Emptying it deletes it. */
   private async editTextInPlace(a: AnnotData): Promise<void> {
     const r = a.textRect ?? a.rect;
@@ -1393,7 +1409,6 @@ export class Annotator {
       return;
     }
     if (this.tool === "legend") {
-      this.setTool("select");
       this.host.addLegend(hit.page, [hit.x, hit.y]);
       return;
     }
@@ -1424,6 +1439,15 @@ export class Annotator {
       const prev = this.poly && this.poly.page === hit.page ? this.poly.pts : [];
       this.addPolyPoint(hit.page, this.snapPt(hit.page, [hit.x, hit.y], e, prev[prev.length - 1], prev.slice(0, 1)).pt);
       return;
+    }
+    // With the Text or Callout tool in hand, a click on a text box already there edits its text (as in Acrobat).
+    if (this.tool === "text" || this.tool === "callout") {
+      const a = this.textBoxAt(hit.page, hit.x, hit.y);
+      if (a) {
+        e.preventDefault();
+        void this.editTextInPlace(a);
+        return;
+      }
     }
     if (this.tool === "note") {
       void this.create(hit.page, { type: "Text", rect: { x: hit.x - 10, y: hit.y - 10, width: 20, height: 20 }, icon: "Comment" }, true);
@@ -1886,7 +1910,6 @@ export class Annotator {
         action =
           v.action === "url" ? { kind: "url", url: String(v.url) } : v.action === "page" ? { kind: "page", page: Math.max(0, Number(v.page) - 1) } : { kind: v.action as "print" | "reset" };
       }
-      this.setTool("select");
       await this.host.edit({ op: "field-add", page: g.page, field: { kind: fieldKind, rect: r, options, caption, action } });
       return;
     }
@@ -1982,11 +2005,9 @@ export class Annotator {
         break;
       case "link":
         if (moved && box.width > 4 && box.height > 4) this.host.addLink(g.page, box);
-        this.setTool("select");
         break;
       case "m-viewport":
         if (moved && box.width > 8 && box.height > 8) this.host.addViewport(g.page, box);
-        this.setTool("select");
         break;
       case "m-radius":
       case "m-diameter":
@@ -2084,13 +2105,14 @@ export class Annotator {
     const author = this.host.author();
     const info = await this.host.edit({ op: "annot-add", page, spec: { ...spec, author: author || undefined } });
     const id = info?.createdId;
-    const oneShot = ONE_SHOT.has(this.tool);
-    if (oneShot) this.setTool("select");
-    if (id !== undefined && (oneShot || editAfter)) {
+    // Every tool stays in hand after placing one markup (Esc or Select puts it down), so the new one isn't selected.
+    if (id !== undefined && editAfter) {
       await this.reload([page]);
       this.select({ page, id });
       const a = this.selection;
-      if (editAfter && a) await this.editContents(a);
+      if (a) await this.editContents(a);
+      // A note placed with the Note tool: ready for the next click.
+      if (this.tool !== "select") this.select(null);
     }
   }
 

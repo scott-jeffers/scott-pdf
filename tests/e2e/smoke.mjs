@@ -132,8 +132,13 @@ await markPage.mouse.up();
 // The text is typed straight onto the page; Esc finishes it.
 await markPage.waitForSelector(".inline-text");
 await markPage.keyboard.type("Callout");
+const typedAt = await markPage.$eval(".inline-text", (t) => { const r = t.getBoundingClientRect(); return [r.x + 8, r.y + 6]; });
 await markPage.keyboard.press("Escape");
 await markPage.waitForTimeout(800);
+// The Callout tool stays in hand until a second Esc; then a click selects the new callout.
+await markPage.keyboard.press("Escape");
+await markPage.mouse.click(...typedAt);
+await markPage.waitForTimeout(400);
 const handleAt = (sel) => markPage.$eval(sel, (h) => { const r = h.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
 const textCorner = await handleAt(".annot-box.selected .annot-handle.nw");
 const tip = await handleAt('.annot-box.selected .callout-handle[data-v="0"]');
@@ -173,8 +178,12 @@ await markPage.mouse.move(box.x + box.width * 0.35, box.y + box.height * 0.1 + 2
 await markPage.mouse.up();
 await markPage.waitForSelector(".inline-text");
 await markPage.keyboard.type("A text box with enough words in it that it has to wrap onto several more lines to fit.");
+const typedBox = await markPage.$eval(".inline-text", (t) => { const r = t.getBoundingClientRect(); return [r.x + 8, r.y + 6]; });
 await markPage.keyboard.press("Escape");
 await markPage.waitForTimeout(800);
+await markPage.keyboard.press("Escape");
+await markPage.mouse.click(...typedBox);
+await markPage.waitForTimeout(400);
 const wrapped = await markPage.$eval(".annot-box.selected", (b) => b.getBoundingClientRect().height);
 // Compared with the page, so it holds at a phone's zoom too: one line of 12pt text is about 0.04 of this page.
 check(wrapped / box.height > 0.065, "grows a text box to fit its wrapped text");
@@ -271,6 +280,8 @@ if (!device?.hasTouch) {
   const legendBox = () => markPage.evaluate(() => { const b = [...document.querySelectorAll(".annot-box")].find((x) => x.title === "Legend"); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + 2, y: r.y + 2, w: r.width - 4, h: r.height - 4 }; });
   const lb = await legendBox();
   check(!!ghost && !!lb && Math.abs(ghost.x - lb.x) < 1.5 && Math.abs(ghost.w - lb.w) < 1.5 && Math.abs(ghost.h - lb.h) < 1.5, "previews a new legend at the size it's placed");
+  // The Legend tool stays in hand; Esc puts it down so the legend can be picked.
+  await markPage.keyboard.press("Escape");
   await markPage.mouse.click(lb.x + 10, lb.y + 6);
   await markPage.waitForTimeout(300);
   await markPage.mouse.click(lb.x + 10, lb.y + 6);
@@ -467,7 +478,12 @@ check(printed === "PPPPLPPPPPPP" || printed === "pdf" || printed === "shared", `
     const grownLine = await rel(await svgPts(".callout-guide polyline"));
     check(Math.abs(grownBox[1][0] - previewBox[1][0]) < 1.5 && Math.abs(grownBox[0][1] - previewBox[0][1]) < 1.5 && grownBox[0][0] >= -1.5,
       `a callout's box (${mode}) grows from where the preview showed it, on the page`);
+    const typedAt = await cp.$eval(".inline-text", (t) => { const r = t.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
     await cp.keyboard.press("Escape");
+    // The Callout tool stays in hand: a second Esc puts it down, then a click picks the new callout.
+    await cp.waitForSelector(".inline-text", { state: "detached", timeout: 10000 });
+    await cp.keyboard.press("Escape");
+    await cp.mouse.click(...typedAt);
     await cp.waitForSelector(".annot-box.selected .callout-handle", { timeout: 10000 });
     await cp.waitForTimeout(500);
     const finalBox = await rel([await centre(".annot-box.selected .annot-handle.nw"), await centre(".annot-box.selected .annot-handle.se")]);

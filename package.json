@@ -18,6 +18,7 @@
     "test:shapes": "node tests/e2e/shapes-resume.mjs",
     "test:pan": "node tests/e2e/middle-pan.mjs",
     "test:move": "node tests/e2e/move-live.mjs",
+    "test:sticky": "node tests/e2e/sticky-tools.mjs",
     "bench:vsearch": "vite-node tests/vsearch/bench.ts"
   },
   "dependencies": {
