@@ -110,6 +110,16 @@ export type OpenResult =
   | { status: "needs-password" }
   | { status: "wrong-password" };
 
+export interface GreyClip {
+  /** Pixel position of the clip's top-left corner on the page at this scale. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** One byte per pixel, 0 = black. */
+  grey: Uint8Array;
+}
+
 export interface RenderResult {
   page: number;
   width: number;
@@ -689,6 +699,8 @@ export interface EngineCalls {
   unlock: { args: { password: string }; result: OpenResult };
   /** Draw a page; with `clip` (page-relative points), only that area. */
   render: { args: { page: number; scale: number; clip?: { x: number; y: number; width: number; height: number } }; result: RenderResult };
+  /** Grey renders of several areas of a page (page-relative points), without markups: for visual search. */
+  "render-clips": { args: { page: number; scale: number; clips: { x: number; y: number; width: number; height: number }[] }; result: GreyClip[] };
   text: { args: { page: number }; result: TextLine[] };
   search: { args: { page: number; query: string; matchCase?: boolean; wholeWord?: boolean }; result: SearchHit[] };
   links: { args: { page: number }; result: LinkData[] };

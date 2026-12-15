@@ -4,13 +4,14 @@ import "./styles.css";
 import { afterStart, install, updateIfIdle, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
 import { Annotator, fontParts, type FontChoice, css, type Style, type ToolId, type DashStyle, dashStyleOf } from "./annotate";
 import { CommentsPanel } from "./comments";
-import { dynamicFill, invalidateFill } from "./dynfill";
+import { dynamicFill, invalidateFill, wallsFor, type WallMask } from "./dynfill";
 import { Overlay } from "./overlay";
 import { ToolChest } from "./chest";
 import { visualSearch } from "./vsearch";
 import { SplitView } from "./split";
 import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
+import { installDialogDragging } from "./dragdialog";
 import { FormLayer, type FormHost } from "./formfields";
 import { getSignature, imageSize } from "./sign";
 import { prepareForPdf, sourceKind } from "./convert";
@@ -132,12 +133,17 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     const author = authorName();
     await edit({ op: "annot-add-many", page, specs: specs.map((s) => ({ ...s, author: author || undefined })), label: `Place ${tool.name}` });
   },
-  async fill(page, at, style) {
+  async fill(page, at, style, join) {
     if (!state.info) return;
+    // Shift-click joins this space to the area just filled, if nothing has changed since.
+    const prev = join && lastFill && lastFill.page === page && lastFill.info === state.info ? lastFill : null;
     document.body.classList.add("busy-fill");
     let r;
+    let mask: WallMask;
     try {
-      r = await dynamicFill(engine, page, state.info.pages[page], at);
+      // Joining reuses the page as it was before the first fill, so that fill's own outline isn't a wall.
+      mask = prev ? prev.mask : await wallsFor(engine, page, state.info.pages[page]);
+      r = dynamicFill(mask, prev ? [...prev.seeds, at] : [at]);
     } finally {
       document.body.classList.remove("busy-fill");
     }
@@ -147,12 +153,29 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
           ? "That space isn't closed, so it can't be filled. Draw a line across any gaps (like doorways), then click again."
           : r.reason === "wall"
             ? "That's on a line. Click inside the space you want to measure."
-            : "That space is too small to fill.",
+            : r.reason === "apart"
+              ? "That space doesn't touch the area you just filled, so it can't be joined to it. Click without Shift to start a new area."
+              : "That space is too small to fill.",
       );
       return;
     }
+    if (prev) {
+      const res = await edit({ op: "annot-update", page, id: prev.id, spec: { vertices: r.points } });
+      if (!res) return;
+      lastFill = { ...prev, seeds: [...prev.seeds, at], info: state.info };
+      return;
+    }
+    lastFill = null;
     const kind = takeoff.current?.kind === "volume" ? "volume" : "area";
+    lastMeasureId = undefined;
+    const scaleHinted = scaleHintShown;
     await this.measure(page, kind, r.points, style);
+    if (lastMeasureId !== undefined && state.info) lastFill = { page, id: lastMeasureId, seeds: [at], mask, info: state.info };
+    // Once, and not over the "no scale" hint the first measurement may show.
+    if (!fillJoinHinted && scaleHintShown === scaleHinted) {
+      fillJoinHinted = true;
+      toast("Filled. Shift-click a space next to it to add that space to this area.");
+    }
   },
   addViewport: (page, rect) => void addViewport(page, rect),
   async measure(page, kind, pts, style, copied) {
@@ -190,7 +213,9 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
       countIndex++;
       label = `Count ${countIndex}`;
     }
-    await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras, subject: item?.name, cost: item?.cost, template: labels?.template, format: labels?.format });
+    lastMeasureId = undefined;
+    const made = await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras, subject: item?.name, cost: item?.cost, template: labels?.template, format: labels?.format });
+    lastMeasureId = made?.createdId;
   },
   author: authorName,
   onChange: () => {
@@ -620,6 +645,7 @@ function thumbMenu(i: number): MenuEntry[] {
   ];
 }
 
+installDialogDragging();
 installContextMenu(
   document.body,
   (target, x, y) => {
@@ -876,6 +902,10 @@ function addTextEditor(layer: HTMLElement, page: number, x: number, y: number, s
 }
 
 let scaleHintShown = false;
+/** The last Dynamic Fill area, so a Shift-click can add the space next to it. */
+let lastFill: { page: number; id: number; seeds: Pt[]; mask: WallMask; info: DocumentInfo } | null = null;
+let lastMeasureId: number | undefined;
+let fillJoinHinted = false;
 let countIndex = 0;
 
 async function setScale(page: number, res: { scale: import("./engine/protocol").PageScale | null; allPages: boolean }): Promise<void> {
@@ -941,7 +971,7 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "m-arc": "Click the start, a point on the arc, then the end",
   "m-volume": "Click around the area · double-click or Enter, then give the depth",
   chest: "Click to place the tool · Esc when you're done",
-  "m-fill": "Click inside a room or space to measure its area · draw lines across doorways to close them",
+  "m-fill": "Click inside a room or space to measure its area · Shift-click the space next to it to add it · draw lines across doorways to close them",
   "m-space": "Click around a room or area · double-click or Enter to finish, then name it",
   legend: "Click where the legend's top-left corner goes",
   seal: "Drag a box where your seal and digital signature go",
@@ -3475,8 +3505,9 @@ async function runVisualSearch(page: number, rect: { x: number; y: number; width
     description: "Find every copy of the symbol you boxed. Matches can be counted (they total in the Takeoff tab) or boxed so you can review them.",
     fields: [
       { kind: "select", key: "where", label: "Search", value: info.pageCount > 1 ? "all" : "this", options: [["this", `This page (${page + 1})`], ...(info.pageCount > 1 ? ([["all", `All ${info.pageCount} pages`]] as [string, string][]) : [])] },
-      { kind: "select", key: "match", label: "How alike", value: "0.8", options: [["0.88", "Very close"], ["0.8", "Close (recommended)"], ["0.7", "Loose (more matches, some wrong)"]] },
+      { kind: "select", key: "match", label: "How alike", value: "0.75", options: [["0.85", "Very close"], ["0.75", "Close (recommended)"], ["0.65", "Loose (more matches, some wrong)"]] },
       { kind: "checkbox", key: "turned", label: "Include copies turned 90°, 180° or 270°", value: true },
+      { kind: "checkbox", key: "mirrored", label: "Include mirrored copies (doors swung the other way)", value: true },
       { kind: "select", key: "mark", label: "Mark matches with", value: "count", options: [["count", "Count markers"], ["box", "Boxes to review"]] },
       ...(items.length ? [{ kind: "select" as const, key: "item", label: "Takeoff item", value: items[0].id, options: [["", "None"] as [string, string], ...items.map((i) => [i.id, i.name] as [string, string])] }] : []),
     ],
@@ -3494,6 +3525,7 @@ async function runVisualSearch(page: number, rect: { x: number; y: number; width
     matches = await visualSearch(engine, info, { page, rect }, {
       pages,
       rotations: !!v.turned,
+      mirrors: !!v.mirrored,
       threshold: Number(v.match),
       signal: prog.signal,
       progress: (done, total) => prog.update(done, total, `${done} of ${total} page${total === 1 ? "" : "s"}`),
