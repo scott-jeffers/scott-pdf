@@ -3505,8 +3505,9 @@ async function runVisualSearch(page: number, rect: { x: number; y: number; width
     description: "Find every copy of the symbol you boxed. Matches can be counted (they total in the Takeoff tab) or boxed so you can review them.",
     fields: [
       { kind: "select", key: "where", label: "Search", value: info.pageCount > 1 ? "all" : "this", options: [["this", `This page (${page + 1})`], ...(info.pageCount > 1 ? ([["all", `All ${info.pageCount} pages`]] as [string, string][]) : [])] },
-      { kind: "select", key: "match", label: "How alike", value: "0.8", options: [["0.88", "Very close"], ["0.8", "Close (recommended)"], ["0.7", "Loose (more matches, some wrong)"]] },
+      { kind: "select", key: "match", label: "How alike", value: "0.75", options: [["0.85", "Very close"], ["0.75", "Close (recommended)"], ["0.65", "Loose (more matches, some wrong)"]] },
       { kind: "checkbox", key: "turned", label: "Include copies turned 90°, 180° or 270°", value: true },
+      { kind: "checkbox", key: "mirrored", label: "Include mirrored copies (doors swung the other way)", value: true },
       { kind: "select", key: "mark", label: "Mark matches with", value: "count", options: [["count", "Count markers"], ["box", "Boxes to review"]] },
       ...(items.length ? [{ kind: "select" as const, key: "item", label: "Takeoff item", value: items[0].id, options: [["", "None"] as [string, string], ...items.map((i) => [i.id, i.name] as [string, string])] }] : []),
     ],
@@ -3524,6 +3525,7 @@ async function runVisualSearch(page: number, rect: { x: number; y: number; width
     matches = await visualSearch(engine, info, { page, rect }, {
       pages,
       rotations: !!v.turned,
+      mirrors: !!v.mirrored,
       threshold: Number(v.match),
       signal: prog.signal,
       progress: (done, total) => prog.update(done, total, `${done} of ${total} page${total === 1 ? "" : "s"}`),
