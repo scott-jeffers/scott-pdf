@@ -1,4 +1,4 @@
-import { installContextMenu, showMenu, type MenuEntry } from "./contextmenu";
+import { installContextMenu, showMenu, type MenuEntry, type MenuItem } from "./contextmenu";
 import { announceSignatures, digitalSign, showSignatures, type SigningHost } from "./signing";
 import "./styles.css";
 import { afterStart, install, updateIfIdle, isInstalled, keepStorage, onInstallAvailability, updateNow, VERSION, watchForUpdates, whatsNewHtml, type AppHost } from "./app";
@@ -402,7 +402,7 @@ function annotMenu(a: AnnotData): MenuEntry[] {
       ? [{ label: "Make a space from this…", run: () => addSpace(a.page, a.vertices!) }]
       : []),
     ...(a.measure && TAKEOFF_KINDS.includes(a.measure.kind)
-      ? [{ label: a.measure.subject ? `Type: ${a.measure.subject}…` : "Set type…", disabled: !a.editable, run: () => takeoff.assign([{ page: a.page, id: a.id }], a.measure!.kind as TakeoffKind) }]
+      ? [typeEntry([a], !a.editable)]
       : []),
     { label: "Copy", hint: MOD + "C", run: () => void annotator.copySelection() },
     { label: "Cut", hint: MOD + "X", disabled: !a.editable || a.locked, run: () => void annotator.copySelection(true) },
@@ -448,6 +448,53 @@ async function setGroup(list: AnnotData[], group: boolean): Promise<void> {
   if (items.length && (await edit({ op: "annot-update-many", items }))) toast(group ? `Grouped ${items.length} markups: they select and move together.` : "Ungrouped.");
 }
 
+/**
+ * The right-click Type item: shows the markups' type, and opens a submenu of the
+ * types for their kind of measurement (swatch, check on the current one), No type,
+ * New type… and Edit types….
+ */
+function typeEntry(marks: AnnotData[], disabled: boolean): MenuItem {
+  const kinds = [...new Set(marks.map((a) => a.measure!.kind as TakeoffKind))];
+  const subjects = [...new Set(marks.map((a) => a.measure!.subject ?? ""))];
+  const current = subjects.length === 1 ? subjects[0] : null; // null: a mix
+  const types = kinds.flatMap((k) => takeoff.itemsOf(k));
+  const at = marks.map((a) => ({ page: a.page, id: a.id }));
+  const set = (item: TakeoffItem | null) => takeoff.setType(at, item);
+  const cur = current ? types.find((t) => t.name === current) : undefined;
+  const entries: MenuEntry[] = [
+    ...types.map((t): MenuItem => ({ label: kinds.length > 1 ? `${t.name} (${TYPE_KIND_NAMES[t.kind]})` : t.name, swatch: toHex(t.color), checked: t.name === current, run: () => set(t) })),
+    // A type this browser doesn't have (made elsewhere): shown, ticked, as it is.
+    ...(current && !cur ? [{ label: current, swatch: marks[0].color ? toHex(marks[0].color) : null, checked: true, disabled: true } as MenuItem] : []),
+    ...(types.length || (current && !cur) ? (["-"] as MenuEntry[]) : []),
+    { label: "No type", swatch: null, checked: current === "", run: () => set(null) },
+    {
+      label: "New type…",
+      icon: "plus",
+      checked: false,
+      run: async () => {
+        const item = await takeoff.editItem(null, kinds.length === 1 ? { kind: kinds[0] } : undefined);
+        if (!item) return;
+        await set(item);
+        // The next one drawn with that tool gets it too.
+        takeoff.remember(item);
+        showTypePicker();
+      },
+    },
+    "-",
+    { label: "Edit types…", run: () => showTakeoffTab() },
+  ];
+  const label = marks.length > 1 ? `Type of ${marks.length}` : "Type";
+  return { label, value: current === null ? "Mixed" : current || "None", swatch: cur ? toHex(cur.color) : current ? (marks[0].color ? toHex(marks[0].color) : null) : null, disabled, submenu: entries };
+}
+
+/** Open the sidebar on the Takeoff tab (where types are made, edited and deleted). */
+function showTakeoffTab(): void {
+  if (window.matchMedia("(max-width: 720px)").matches) {
+    if (!$("sidebar").classList.contains("open-mobile")) $("toggle-sidebar").click();
+  } else if (document.body.classList.contains("sidebar-collapsed")) $("toggle-sidebar").click();
+  $("tab-takeoff").click();
+}
+
 function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
   const n = items.length;
   const pages = [...new Set(items.map((t) => t.page))];
@@ -477,7 +524,7 @@ function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
     { label: `Duplicate ${n} markups`, hint: MOD + "D", run: () => annotator.duplicateSelection() },
     "-",
     ...rotateEntries(items, !anyLocked),
-    ...(measured ? (["-", { label: `Set type of ${n}…`, run: () => takeoff.assign(items) }] as MenuEntry[]) : []),
+    ...(measured ? (["-", typeEntry(sels.filter((a) => a.measure && TAKEOFF_KINDS.includes(a.measure.kind)), false)] as MenuEntry[]) : []),
     "-",
     { label: "Bring to front", run: () => edit({ op: "annot-order-many", items, to: "front" }).then(() => annotator.reload(pages)) },
     { label: "Send to back", run: () => edit({ op: "annot-order-many", items, to: "back" }).then(() => annotator.reload(pages)) },
