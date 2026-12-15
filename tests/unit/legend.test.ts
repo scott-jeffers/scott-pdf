@@ -4,6 +4,7 @@ import { applyEdit } from "../../src/engine/edit";
 import { readAnnots } from "../../src/engine/annots";
 import { DEFAULT_LEGEND, layoutLegend, orderRows, textWidth, totalText, type LegendOptions, type LegendRow } from "../../src/engine/legendlayout";
 import { legendRowsOf } from "../../src/engine/legend";
+import { typeKinds } from "../../src/takeoff";
 
 /** A letter page with three areas (11 sq ft in all), a line and a note. */
 function sheet(): mupdf.PDFDocument {
@@ -150,5 +151,47 @@ describe("legend in the PDF", () => {
     expect(after.rect.y).toBeCloseTo(at[1], 1);
     expect(after.rect.width).toBeCloseTo(w, 1);
     expect(after.rect.height).toBeCloseTo(h, 1);
+  });
+});
+
+describe("legend with types", () => {
+  /** The sheet's three areas: 3 sq ft untyped, then two 4 sq ft areas given types. */
+  function typed(types: [string | null, [number, number, number]][]): mupdf.PDFDocument {
+    const doc = sheet();
+    const areas = readAnnots(doc, 0).filter((a) => a.measure?.kind === "area");
+    types.forEach(([name, color], i) => {
+      if (name) applyEdit(doc, { op: "measure-meta", items: [{ page: 0, id: areas[i + 1].id }], subject: name, color });
+    });
+    return doc;
+  }
+
+  it("gives each type one row, whatever colour its markups are, and totals the types", () => {
+    const doc = typed([["TPO roofing", [0, 0, 1]], ["TPO roofing", [1, 0, 0]]]);
+    applyEdit(doc, { op: "legend-add", page: 0, at: [300, 500], title: "Legend" });
+    expect(legendLines(doc).map((l) => l.replace(/^A \| /, "")).filter((l) => l !== "A")).toEqual(["Legend", "Count | Total", "TPO roofing | 2 | 8 sq ft", "Area | 1 | 3 sq ft", "Total area | 3 | 11 sq ft", "Line | 1", "Note | 1"]);
+  });
+
+  it("keeps a kind's types together with its total, and leaves the total out without types", () => {
+    const doc = typed([["Metal roof", [0, 0, 1]], ["TPO roofing", [1, 0, 0]]]);
+    applyEdit(doc, { op: "legend-add", page: 0, at: [300, 500], title: "Legend" });
+    const lg = legendOf(doc);
+    const rows = orderRows(legendRowsOf(doc, 0, lg.id), lg.legend!);
+    expect(rows.map((r) => r.name)).toEqual(["Metal roof", "TPO roofing", "Area", "Total area", "Line", "Note"]);
+    const total = rows.find((r) => r.type === "Total")!;
+    expect([total.n, total.total]).toEqual([3, 11]);
+    // Moved by hand, the total stays where it was put.
+    const order = [total.key, ...rows.filter((r) => r !== total).map((r) => r.key)];
+    expect(orderRows(legendRowsOf(doc, 0, lg.id), { ...lg.legend!, order })[0].name).toBe("Total area");
+    // One kind of row only: nothing to total.
+    const plain = sheet();
+    expect(legendRowsOf(plain, 0).some((r) => r.type === "Total")).toBe(false);
+  });
+
+  it("knows which tools take a type", () => {
+    expect(typeKinds("m-area")).toEqual(["area"]);
+    expect(typeKinds("m-fill")).toEqual(["area", "volume"]);
+    expect(typeKinds("m-count")).toEqual(["count"]);
+    expect(typeKinds("m-angle")).toEqual([]);
+    expect(typeKinds("rect")).toEqual([]);
   });
 });
