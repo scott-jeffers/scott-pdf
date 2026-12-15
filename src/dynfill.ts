@@ -5,16 +5,18 @@
 import type { Engine } from "./engine/client";
 import type { Pt } from "./engine/protocol";
 
-export type FillResult = { ok: true; points: Pt[] } | { ok: false; reason: "wall" | "open" | "small" };
+export type FillResult = { ok: true; points: Pt[] } | { ok: false; reason: "wall" | "open" | "small" | "apart" };
 
 /** Rendered pages turned into wall masks, kept until the document changes. */
-const cache = new Map<number, Promise<{ walls: Uint8Array; w: number; h: number; scale: number }>>();
+export type WallMask = { walls: Uint8Array; w: number; h: number; scale: number };
+const cache = new Map<number, Promise<WallMask>>();
 
 export function invalidateFill(): void {
   cache.clear();
 }
 
-async function wallsFor(engine: Engine, page: number, size: { width: number; height: number }) {
+/** The page as walls and open space, rendered with its markups (so lines drawn across doorways close them). */
+export async function wallsFor(engine: Engine, page: number, size: { width: number; height: number }): Promise<WallMask> {
   let hit = cache.get(page);
   if (!hit) {
     hit = (async () => {
@@ -46,38 +48,146 @@ export function wallMask(rgba: Uint8ClampedArray, w: number, h: number, threshol
   return out;
 }
 
+export type FillOptions = {
+  /** Most of the page the fill may cover before it counts as leaking out. */
+  maxShare?: number;
+  /**
+   * Lines thinner than this (in pixels) that have the space on both sides of
+   * them, like a leader, a dimension line or a dashed line running into a room,
+   * are filled over instead of traced around. 0 keeps every line.
+   */
+  bridge?: number;
+  /** How far (in pixels) the outline may stray from the traced edge to save points. */
+  tolerance?: number;
+};
+
 /**
  * Fill from (sx, sy) and trace the outline of what was filled, in pixels.
  * Fails if the click is on a wall, the fill escapes to the page edge (the room
  * isn't closed), or it's tiny.
  */
 export function traceRegion(walls: Uint8Array, w: number, h: number, sx: number, sy: number, maxShare = 0.6): FillResult {
-  sx = Math.round(sx);
-  sy = Math.round(sy);
-  if (sx < 0 || sy < 0 || sx >= w || sy >= h || walls[sy * w + sx]) return { ok: false, reason: "wall" };
+  return fillRegion(walls, w, h, [[sx, sy]], { maxShare });
+}
+
+/**
+ * Fill from one or more points (a click, then Shift-clicks into the spaces next
+ * to it) and trace the outline of the whole, in pixels. Thin lines inside the
+ * fill, and those dividing the spaces that were clicked, are filled over.
+ */
+export function fillRegion(walls: Uint8Array, w: number, h: number, seeds: Pt[], opts: FillOptions = {}): FillResult {
+  const { maxShare = 0.6, bridge = 0, tolerance = 1.2 } = opts;
   const fill = new Uint8Array(w * h);
   const stack = new Int32Array(w * h);
-  let top = 0;
-  stack[top++] = sy * w + sx;
-  fill[sy * w + sx] = 1;
-  let count = 0;
   const limit = w * h * maxShare;
-  while (top) {
-    const i = stack[--top];
-    count++;
-    const x = i % w;
-    const y = (i - x) / w;
-    if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || count > limit) return { ok: false, reason: "open" };
-    for (const n of [i - 1, i + 1, i - w, i + w]) {
-      if (!fill[n] && !walls[n]) {
-        fill[n] = 1;
-        stack[top++] = n;
+  let count = 0;
+  for (const [fx, fy] of seeds) {
+    const sx = Math.round(fx);
+    const sy = Math.round(fy);
+    if (sx < 0 || sy < 0 || sx >= w || sy >= h || walls[sy * w + sx]) return { ok: false, reason: "wall" };
+    if (fill[sy * w + sx]) continue; // already in an earlier space
+    let top = 0;
+    stack[top++] = sy * w + sx;
+    fill[sy * w + sx] = 1;
+    while (top) {
+      const i = stack[--top];
+      count++;
+      const x = i % w;
+      const y = (i - x) / w;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1 || count > limit) return { ok: false, reason: "open" };
+      for (const n of [i - 1, i + 1, i - w, i + w]) {
+        if (!fill[n] && !walls[n]) {
+          fill[n] = 1;
+          stack[top++] = n;
+        }
       }
     }
   }
   if (count < 30) return { ok: false, reason: "small" };
-  const outline = simplify(traceOutline(fill, w, h), 1.2);
+  let region: Uint8Array = fill;
+  if (bridge > 0) region = close(fill, w, h, Math.ceil(bridge / 2));
+  if (seeds.length > 1 && !connected(region, w, h, seeds, stack)) return { ok: false, reason: "apart" };
+  const outline = simplify(traceOutline(region, w, h), tolerance);
   return outline.length >= 3 ? { ok: true, points: outline } : { ok: false, reason: "small" };
+}
+
+/**
+ * Morphological closing (grow by r, then shrink by r) with a square: fills
+ * in every gap in the region narrower than 2r + 1 pixels, so a thin line with
+ * the space on both sides disappears, while edges against walls, and the
+ * corners of rooms, stay where they were.
+ */
+export function close(fill: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  // Work only on the filled area's bounding box, plus room to grow.
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      if (!fill[row + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < 0) return fill;
+  x0 = Math.max(0, x0 - r);
+  y0 = Math.max(0, y0 - r);
+  x1 = Math.min(w - 1, x1 + r);
+  y1 = Math.min(h - 1, y1 + r);
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  let a: Uint8Array = new Uint8Array(bw * bh);
+  for (let y = 0; y < bh; y++) a.set(fill.subarray((y0 + y) * w + x0, (y0 + y) * w + x0 + bw), y * bw);
+  // Grow: any set pixel within r. Shrink: all pixels within r set (outside the box counts as unset).
+  a = pass(pass(a, bw, bh, r, true, false), bw, bh, r, true, true);
+  a = pass(pass(a, bw, bh, r, false, false), bw, bh, r, false, true);
+  const out = fill.slice();
+  for (let y = 0; y < bh; y++) {
+    const row = (y0 + y) * w + x0;
+    for (let x = 0; x < bw; x++) if (a[y * bw + x]) out[row + x] = 1;
+  }
+  return out;
+}
+
+/** One direction of a square grow (any) or shrink (all) of radius r, with a running count. */
+function pass(src: Uint8Array, w: number, h: number, r: number, grow: boolean, vertical: boolean): Uint8Array {
+  const out = new Uint8Array(w * h);
+  const lines = vertical ? w : h;
+  const len = vertical ? h : w;
+  const step = vertical ? w : 1;
+  const full = 2 * r + 1;
+  for (let l = 0; l < lines; l++) {
+    const base = vertical ? l : l * w;
+    let n = 0;
+    for (let k = 0; k < Math.min(r, len); k++) n += src[base + k * step];
+    for (let k = 0; k < len; k++) {
+      if (k + r < len) n += src[base + (k + r) * step];
+      if (k - r - 1 >= 0) n -= src[base + (k - r - 1) * step];
+      out[base + k * step] = grow ? (n > 0 ? 1 : 0) : n === full ? 1 : 0;
+    }
+  }
+  return out;
+}
+
+/** Whether every seed lies in one connected piece of the region. */
+function connected(region: Uint8Array, w: number, h: number, seeds: Pt[], stack: Int32Array): boolean {
+  const seen = new Uint8Array(w * h);
+  const s0 = Math.round(seeds[0][1]) * w + Math.round(seeds[0][0]);
+  let top = 0;
+  stack[top++] = s0;
+  seen[s0] = 1;
+  while (top) {
+    const i = stack[--top];
+    const x = i % w;
+    for (const n of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+      if (n >= 0 && n < region.length && region[n] && !seen[n]) {
+        seen[n] = 1;
+        stack[top++] = n;
+      }
+    }
+  }
+  return seeds.every(([x, y]) => seen[Math.round(y) * w + Math.round(x)] === 1);
 }
 
 // Neighbours clockwise (y down), starting east.
@@ -170,10 +280,26 @@ function dp(pts: Pt[], tol: number): Pt[] {
   return [...left.slice(0, -1), ...dp(pts.slice(idx), tol)];
 }
 
-/** The outline of the room around a point on a page, in page coordinates. */
-export async function dynamicFill(engine: Engine, page: number, size: { width: number; height: number }, at: Pt): Promise<FillResult> {
-  const { walls, w, h, scale } = await wallsFor(engine, page, size);
-  const r = traceRegion(walls, w, h, at[0] * scale, at[1] * scale);
+/**
+ * Lines up to this thick (in points, as drawn) are filled over when the space
+ * is on both sides of them: leaders, dimension and hidden lines, hatching that
+ * touches the edge. About 1/24" on paper: thinner than walls drawn double.
+ */
+export const BRIDGE_PT = 3;
+/** How far (in points) the outline may cut across the traced edge, about 1/100". */
+export const TOLERANCE_PT = 0.6;
+
+/**
+ * The outline of the room around a point on a page (from wallsFor), in page
+ * coordinates. With more than one point, the spaces around each are joined
+ * into one outline, and thin lines between them are ignored.
+ */
+export function dynamicFill(mask: WallMask, seeds: Pt[]): FillResult {
+  const { walls, w, h, scale } = mask;
+  const r = fillRegion(walls, w, h, seeds.map(([x, y]) => [x * scale, y * scale] as Pt), {
+    bridge: BRIDGE_PT * scale,
+    tolerance: Math.max(1.2, TOLERANCE_PT * scale),
+  });
   if (!r.ok) return r;
   // Pixel centres sit half a pixel inside the fill; the walls were thickened by one.
   return { ok: true, points: r.points.map(([x, y]) => [(x + 0.5) / scale, (y + 0.5) / scale] as Pt) };

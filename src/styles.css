@@ -3888,3 +3888,23 @@ body:not(.has-doc) .markups-dock,
   padding: 0 4px;
   font-size: 12px;
 }
+
+/* ---- Movable dialogs (dragdialog.ts) ----------------------------------- */
+
+dialog > h2,
+dialog > form > h2 {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+dialog.dragging,
+dialog.dragging > h2,
+dialog.dragging > form > h2 {
+  cursor: grabbing;
+}
+
+/* Moved aside to see the drawing: dim it less. */
+dialog[data-moved]::backdrop {
+  background: rgba(20, 19, 18, 0.12);
+}
