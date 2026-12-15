@@ -1993,12 +1993,26 @@ function setMenu(open: boolean): void {
   toolsMenu.hidden = !open;
   toolsBtn.setAttribute("aria-expanded", String(open));
   if (open) {
+    placeToolsMenu();
     toolsMenu.scrollTop = 0;
     // Phones would pop the keyboard up; focus the filter only with a real keyboard around.
     if (matchMedia("(hover: hover)").matches) toolsMenu.querySelector<HTMLElement>(".menu-find")?.focus();
     else toolsMenu.querySelector<HTMLElement>(".menu-item")?.focus();
   }
 }
+/** The wide Pages & file box opens under its button, kept on screen (phones: the usual full-width menu). */
+function placeToolsMenu(): void {
+  if (matchMedia("(max-width: 900px)").matches) {
+    toolsMenu.style.left = toolsMenu.style.top = "";
+    return;
+  }
+  const r = toolsBtn.getBoundingClientRect();
+  toolsMenu.style.top = `${r.bottom + 6}px`;
+  toolsMenu.style.left = `${Math.max(12, Math.min(r.left, innerWidth - toolsMenu.offsetWidth - 12))}px`;
+}
+window.addEventListener("resize", () => {
+  if (!toolsMenu.hidden) placeToolsMenu();
+});
 toolsBtn.addEventListener("click", () => setMenu(toolsMenu.hidden));
 document.addEventListener("pointerdown", (e) => {
   if (!toolsMenu.hidden && !(e.target as HTMLElement).closest(".menu-wrap")) setMenu(false);
@@ -2015,6 +2029,13 @@ toolsMenu.addEventListener("keydown", (e) => {
   } else if (e.key === "ArrowUp") {
     e.preventDefault();
     items[(i - 1 + items.length) % items.length]?.focus();
+  } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && i >= 0 && !(e.target instanceof HTMLInputElement)) {
+    // Across the cards: the first tool of the next (or previous) group.
+    e.preventDefault();
+    const cards = Array.from(toolsMenu.querySelectorAll<HTMLElement>(".tools-group:not([hidden])"));
+    const at = cards.findIndex((c) => c.contains(items[i]));
+    const next = cards[(at + (e.key === "ArrowRight" ? 1 : cards.length - 1)) % cards.length];
+    next?.querySelector<HTMLElement>(".menu-item:not([hidden])")?.focus();
   }
 });
 

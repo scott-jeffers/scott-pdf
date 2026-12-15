@@ -4049,3 +4049,124 @@ dialog.dragging > form > h2 {
 dialog[data-moved]::backdrop {
   background: rgba(20, 19, 18, 0.12);
 }
+
+/* ---- Pages & file: one wide box -------------------------------------------------
+   Every tool in view at once, in coloured group cards (names only; the tooltip says
+   what each does), with the filter and the tools used last along the top. */
+.tools-group[data-group="pages"] { --g: #0f766e; }
+.tools-group[data-group="add"] { --g: #c2410c; }
+.tools-group[data-group="drawings"] { --g: #6d28d9; }
+.tools-group[data-group="review"] { --g: #1d4ed8; }
+.tools-group[data-group="text"] { --g: #a16207; }
+.tools-group[data-group="forms"] { --g: #15803d; }
+.tools-group[data-group="protect"] { --g: #b91c1c; }
+.tools-group[data-group="file"] { --g: #4b5563; }
+:root[data-theme="dark"] .tools-group[data-group="pages"] { --g: #5eead4; }
+:root[data-theme="dark"] .tools-group[data-group="add"] { --g: #fdba74; }
+:root[data-theme="dark"] .tools-group[data-group="drawings"] { --g: #c4b5fd; }
+:root[data-theme="dark"] .tools-group[data-group="review"] { --g: #93c5fd; }
+:root[data-theme="dark"] .tools-group[data-group="text"] { --g: #fcd34d; }
+:root[data-theme="dark"] .tools-group[data-group="forms"] { --g: #86efac; }
+:root[data-theme="dark"] .tools-group[data-group="protect"] { --g: #fca5a5; }
+:root[data-theme="dark"] .tools-group[data-group="file"] { --g: #d1d5db; }
+
+#tools-menu {
+  position: fixed;
+  width: min(1100px, calc(100vw - 24px));
+  max-height: calc(100vh - var(--toolbar-h) - 24px);
+  padding: 0;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+#tools-menu .tools-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 14px 16px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+}
+#tools-menu .menu-find {
+  position: static;
+  flex: 1 1 260px;
+  width: auto;
+  height: 40px;
+  margin: 0;
+  border-radius: 10px;
+  font-size: 14px;
+  box-shadow: none;
+}
+.tools-recent { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tools-recent[hidden], .tools-recent:empty { display: none; }
+.tools-recent > span { font-size: 12px; color: var(--ink-3); }
+.tools-recent .recent-chip {
+  width: auto;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+.tools-group {
+  padding: 8px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desk) 45%, var(--chrome));
+}
+.tools-group[hidden] { display: none; }
+.tools-group .menu-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--g);
+}
+.tools-group-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--g) 16%, transparent);
+}
+.tools-group-icon svg { width: 16px; height: 16px; color: var(--g); }
+.tools-group .tools-item {
+  display: block;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tools-group .tools-item:hover,
+.tools-group .tools-item:focus-visible {
+  background: color-mix(in srgb, var(--g) 14%, transparent);
+}
+@media (max-width: 1100px) {
+  .tools-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  #tools-menu { width: auto; max-height: calc(100dvh - var(--toolbar-bottom, 50px) - 18px); }
+  .tools-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px; gap: 8px; }
+  #tools-menu .tools-top { padding: 10px; }
+}
+@media (max-width: 560px) {
+  .tools-grid { grid-template-columns: minmax(0, 1fr); }
+  .tools-group .tools-item { height: 40px; }
+}
+.tools-group .tools-item[hidden] { display: none; }

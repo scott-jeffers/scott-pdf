@@ -1,4 +1,4 @@
-// The Tools menu: every everyday PDF tool as a dialog.
+// The Pages & file menu: every everyday PDF tool as a dialog.
 
 import type { Engine } from "./engine/client";
 import type { DocumentInfo, EditOp, Permission, SaveOptions, StampPosition, StampSpec } from "./engine/protocol";
@@ -1648,48 +1648,119 @@ export interface Progress {
   close(): void;
 }
 
-/** The order groups appear in the Tools menu. */
-const GROUP_ORDER = ["Pages", "Add to pages", "Drawings & takeoff", "Review & compare", "Text & conversion", "Forms", "Protect & sign", "File"];
+/** The order groups appear in the Pages & file menu, each with its icon (its colour is in styles.css). */
+const GROUPS: [name: string, slug: string, icon: string][] = [
+  ["Pages", "pages", '<path d="M6 3h9l4 4v14H6zM15 3v4h4"/>'],
+  ["Add to pages", "add", '<path d="M6 3h9l4 4v14H6zM9 16h7M9 12h4"/>'],
+  ["Drawings & takeoff", "drawings", '<path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6"/>'],
+  ["Review & compare", "review", '<path d="M3 5h8v14H3zM13 5h8v14h-8z"/>'],
+  ["Text & conversion", "text", '<path d="M4 7V4h16v3M12 4v16M9 20h6"/>'],
+  ["Forms", "forms", '<path d="M4 5h16v14H4zM7 9h10M7 13h6"/>'],
+  ["Protect & sign", "protect", '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>'],
+  ["File", "file", '<path d="M3 6h6l2 2h10v11H3z"/>'],
+];
 
+const RECENT_KEY = "scottpdf.recentTools";
+
+function recentTools(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberTool(id: string): void {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify([id, ...recentTools().filter((x) => x !== id)].slice(0, 3)));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/**
+ * Fill the Pages & file menu: one wide box with every tool in view, in coloured
+ * group cards (names only; hover for what each does), with a filter and the
+ * tools used last along the top.
+ */
 export function buildToolsMenu(menu: HTMLElement, ctx: ToolContext, onPick: (tool: Tool) => void): void {
   menu.replaceChildren();
-  // A filter at the top: type a few letters to find a tool.
+  const pick = (tool: Tool) => {
+    rememberTool(tool.id);
+    onPick(tool);
+  };
+  const tools = TOOLS.filter((t) => !t.available || t.available(ctx));
+  const item = (tool: Tool, cls: string) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `menu-item ${cls}`;
+    b.setAttribute("role", "menuitem");
+    b.title = tool.hint;
+    b.textContent = tool.label;
+    b.setAttribute("aria-description", tool.hint);
+    b.addEventListener("click", () => pick(tool));
+    return b;
+  };
+
+  // Top: the filter, then the tools used last.
+  const top = document.createElement("div");
+  top.className = "tools-top";
   const find = document.createElement("input");
   find.type = "search";
   find.className = "menu-find";
   find.placeholder = "Find a tool…";
   find.setAttribute("aria-label", "Find a tool");
   find.autocomplete = "off";
-  menu.append(find);
-  const sections: { head: HTMLElement; items: { el: HTMLElement; text: string }[] }[] = [];
-  const order = (g: string) => (GROUP_ORDER.indexOf(g) + 1 || 99);
-  const tools = TOOLS.filter((t) => !t.available || t.available(ctx)).map((t, i) => ({ t, i })).sort((a, b) => order(a.t.group) - order(b.t.group) || a.i - b.i);
-  for (const { t: tool } of tools) {
-    if (sections[sections.length - 1]?.head.textContent !== tool.group) {
-      const h = document.createElement("div");
-      h.className = "menu-heading";
-      h.textContent = tool.group;
-      menu.append(h);
-      sections.push({ head: h, items: [] });
-    }
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "menu-item";
-    item.setAttribute("role", "menuitem");
-    item.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${tool.icon}</svg><span><strong></strong><small></small></span>`;
-    item.querySelector("strong")!.textContent = tool.label;
-    item.querySelector("small")!.textContent = tool.hint;
-    item.addEventListener("click", () => onPick(tool));
-    menu.append(item);
-    sections[sections.length - 1].items.push({ el: item, text: `${tool.label} ${tool.hint} ${tool.group}`.toLowerCase() });
+  const recent = document.createElement("div");
+  recent.className = "tools-recent";
+  const used = recentTools()
+    .map((id) => tools.find((t) => t.id === id))
+    .filter((t): t is Tool => !!t);
+  if (used.length) {
+    const label = document.createElement("span");
+    label.textContent = "Recent";
+    recent.append(label, ...used.map((t) => item(t, "recent-chip")));
   }
+  top.append(find, recent);
+  menu.append(top);
+
+  // The groups, as cards.
+  const grid = document.createElement("div");
+  grid.className = "tools-grid";
+  const sections: { card: HTMLElement; items: { el: HTMLElement; text: string }[] }[] = [];
+  const known = new Set(GROUPS.map(([name]) => name));
+  const groups = [...GROUPS, ...[...new Set(tools.map((t) => t.group))].filter((g) => !known.has(g)).map((g): [string, string, string] => [g, "file", ""])];
+  for (const [name, slug, icon] of groups) {
+    const list = tools.filter((t) => t.group === name);
+    if (!list.length) continue;
+    const card = document.createElement("section");
+    card.className = "tools-group";
+    card.dataset.group = slug;
+    card.setAttribute("aria-label", name);
+    const head = document.createElement("div");
+    head.className = "menu-heading";
+    head.innerHTML = `<span class="tools-group-icon"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg></span><span></span>`;
+    head.lastElementChild!.textContent = name;
+    card.append(head);
+    const items = list.map((t) => {
+      const el = item(t, "tools-item");
+      card.append(el);
+      return { el, text: `${t.label} ${t.hint} ${t.group}`.toLowerCase() };
+    });
+    grid.append(card);
+    sections.push({ card, items });
+  }
+  menu.append(grid);
   const empty = document.createElement("p");
   empty.className = "menu-empty";
   empty.textContent = "No tool matches that.";
   empty.hidden = true;
   menu.append(empty);
+
   find.addEventListener("input", () => {
     const words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+    recent.hidden = words.length > 0;
     let any = false;
     for (const s of sections) {
       let shown = 0;
@@ -1698,13 +1769,13 @@ export function buildToolsMenu(menu: HTMLElement, ctx: ToolContext, onPick: (too
         it.el.hidden = !ok;
         if (ok) shown++;
       }
-      s.head.hidden = !shown;
+      s.card.hidden = !shown;
       any ||= shown > 0;
     }
     empty.hidden = any;
   });
   find.addEventListener("keydown", (e) => {
-    const first = menu.querySelector<HTMLElement>(".menu-item:not([hidden])");
+    const first = menu.querySelector<HTMLElement>(".tools-grid .menu-item:not([hidden])");
     if (e.key === "Enter" && first) {
       e.preventDefault();
       first.click();
