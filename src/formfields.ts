@@ -45,7 +45,7 @@ export class FormLayer {
     // Arrow keys nudge the picked field; Delete removes it.
     document.addEventListener("keydown", (e) => {
       const f = this.pickedField();
-      if (!f || !document.body.classList.contains("marking") || document.querySelector("dialog[open], .context-menu")) return;
+      if (!f || !document.body.classList.contains("arranging-fields") || document.querySelector("dialog[open], .context-menu")) return;
       const t = e.target as HTMLElement;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
       const step = e.shiftKey ? 10 : 1;
@@ -202,7 +202,7 @@ export class FormLayer {
     const active = el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     const typing = active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && !["checkbox", "radio", "date"].includes(active.type));
     const keep = active && typing && !(active as HTMLInputElement).readOnly && list.some((f) => String(f.id) === active.dataset.id) ? active : null;
-    const arranging = document.body.classList.contains("marking");
+    const arranging = document.body.classList.contains("arranging-fields");
     const nodes = [
       ...links.map((l, i) => this.link(l, page, i)),
       ...list.map((f) => (keep && String(f.id) === keep.dataset.id ? keep : this.input(f))),

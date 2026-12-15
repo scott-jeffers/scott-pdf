@@ -5,6 +5,7 @@ import type { AnnotData, AnnotSpec, Pt } from "./engine/protocol";
 import { css, specOf } from "./annotate";
 import { openForm } from "./dialog";
 import { download } from "./util";
+import { placeFlyout } from "./toolgroups";
 
 export interface ChestTool {
   id: string;
@@ -51,24 +52,13 @@ export class ToolChest {
     this.wrap.dataset.family = "chest";
     this.main = document.createElement("button");
     this.main.type = "button";
-    this.main.className = "icon-btn family-main";
+    this.main.className = "icon-btn family-main rail-btn";
     this.main.title = "Tool Chest: your saved markups";
     this.main.setAttribute("aria-label", "Tool Chest");
     this.main.setAttribute("aria-haspopup", "menu");
     this.main.setAttribute("aria-pressed", "false");
-    this.main.innerHTML = `<svg viewBox="0 0 24 24"><path d="M3 9h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="currentColor" fill-opacity=".2"/><path d="M3 9l2-4h14l2 4M3 13h18M10 13v2h4v-2"/></svg>`;
-    // A ▾ like the other families have; the chest button itself opens the menu too.
-    const more = document.createElement("button");
-    more.type = "button";
-    more.className = "family-more";
-    more.setAttribute("aria-label", "Open the Tool Chest");
-    more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
-    more.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (this.menu.hidden) this.open();
-      else this.close();
-    });
-    this.wrap.append(this.main, more);
+    this.main.innerHTML = `<svg viewBox="0 0 24 24"><path d="M3 9h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" fill="currentColor" fill-opacity=".2"/><path d="M3 9l2-4h14l2 4M3 13h18M10 13v2h4v-2"/></svg><span class="rail-label">My tools</span>`;
+    this.wrap.append(this.main);
     this.menu = document.createElement("div");
     this.menu.className = "tool-menu chest-menu";
     this.menu.dataset.family = "chest";
@@ -107,7 +97,7 @@ export class ToolChest {
       )
       .join("");
     this.menu.innerHTML = `<div class="menu-heading">Tool Chest</div>
-      ${list || `<p class="chest-empty">Two ways to fill it:<br>• Right-click a tool on this bar and choose <b>Add to Tool Chest</b> to keep it with its colour and line.<br>• Right-click a markup on the page (or several) to keep a copy you can place again with a click.<br>It stays in this browser; Export to move it.</p>`}
+      ${list || `<p class="chest-empty">Two ways to fill it:<br>• Right-click a tool in one of the tool lists and choose <b>Add to Tool Chest</b> to keep it with its colour and line.<br>• Right-click a markup on the page (or several) to keep a copy you can place again with a click.<br>It stays in this browser; Export to move it.</p>`}
       <div class="chest-foot">
         <button type="button" class="btn small" data-act="import">Import…</button>
         <button type="button" class="btn small" data-act="export" ${this.tools.length ? "" : "disabled"}>Export</button>
@@ -140,11 +130,7 @@ export class ToolChest {
     });
     this.menu.querySelector('[data-act="import"]')!.addEventListener("click", () => this.importFile());
     this.menu.hidden = false;
-    const r = this.wrap.getBoundingClientRect();
-    const w = this.menu.offsetWidth;
-    this.menu.style.left = `${Math.max(6, Math.min(r.left, innerWidth - w - 6))}px`;
-    this.menu.style.top = `${r.bottom + 4}px`;
-    this.menu.style.maxHeight = `${Math.max(160, innerHeight - r.bottom - 12)}px`;
+    placeFlyout(this.menu, this.wrap.getBoundingClientRect());
   }
 
   private close(): void {

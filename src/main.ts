@@ -21,7 +21,7 @@ import { MarkupsList } from "./markupslist";
 import { SetsPanel } from "./sets";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, HatchPattern, OutlineInput, PageScale, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
-import { groupTools } from "./toolgroups";
+import { groupTools, toolName } from "./toolgroups";
 import type { SnapSettings } from "./snap";
 import { onThemeChange, setThemePref, themePref, type ThemePref } from "./theme";
 import { DEFAULT_SCALE, chooseScale, formatLength, length as polyLength, measureOf, parseLength, parseSlope, scaleAt, type MeasureKind, type MeasureExtras } from "./measure";
@@ -641,7 +641,7 @@ installContextMenu(
     if (docTab) return tabMenu(docTab.dataset.id ?? "");
     if (target.closest("#snap-btn")) return snapMenu();
     // A tool on the Markup bar (or in one of its menus): keep it in the Tool Chest.
-    const toolEl = target.closest<HTMLElement>("#markup-bar .family-main[data-tool], .tool-menu .tool-btn[data-tool]");
+    const toolEl = target.closest<HTMLElement>("#tool-rail .family-main[data-tool], .tool-menu .tool-btn[data-tool]");
     if (toolEl && toolEl.dataset.tool !== "select") {
       const tool = toolEl.dataset.tool as ToolId;
       const btn = document.querySelector<HTMLElement>(`.tool-btn[data-tool="${tool}"]`);
@@ -664,7 +664,7 @@ installContextMenu(
     const field = formLayer.targetOf(target);
     if (field?.kind === "field") {
       const typing = target.matches("input:not([type=checkbox]):not([type=radio]), textarea");
-      return typing && $("markup-bar").hidden ? null : fieldMenu(field.field);
+      return typing && !document.body.classList.contains("arranging-fields") ? null : fieldMenu(field.field);
     }
     if (target.closest("input, textarea, select, [contenteditable], dialog, .context-menu")) return null;
     const box = target.closest<HTMLElement>(".annot-box");
@@ -991,8 +991,20 @@ const fromHex = (h: string): [number, number, number] => {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
 
-// One button per tool family on the Markup bar (see toolgroups.ts).
-const showFamilyTool = groupTools($("markup-bar"), (tool) => annotator.setTool(tool as ToolId));
+// The tool rail: one labelled button per tool family (see toolgroups.ts).
+const showFamilyTool = groupTools($("markup-bar"), $("tool-rail"), (tool) => annotator.setTool(tool as ToolId));
+
+/**
+ * Form fields are filled in, not moved, unless you're working with the Form fields tools:
+ * picking one shows every field's frame (to move, resize or delete it) until you pick
+ * Select on the rail or a tool from another family.
+ */
+function arrangeFields(on: boolean): void {
+  if (document.body.classList.contains("arranging-fields") === on) return;
+  document.body.classList.toggle("arranging-fields", on);
+  void formLayer.reload();
+}
+document.querySelector('#tool-rail [data-tool="select"]')?.addEventListener("click", () => arrangeFields(false));
 
 const chest = new ToolChest({
   start: (tool) => {
@@ -1011,12 +1023,27 @@ const chest = new ToolChest({
   },
   toast: (m) => toast(m),
 });
-// The Tool Chest holds your own tools, so it comes after all the built-in families.
-document.querySelector('.tool-family[data-family="measure"]')?.after(chest.wrap);
+// The Tool Chest holds your own tools, so it sits at the foot of the rail, after all the built-in families.
+$("tool-rail").append(chest.wrap);
+
+/** The start of the Markup bar names the tool in hand, so its settings make sense. */
+function showToolChip(tool: ToolId): void {
+  const chip = $("tool-chip");
+  const btn = document.querySelector<HTMLElement>(`.tool-btn[data-tool="${tool}"]`);
+  const name = tool === "chest" ? chest.current?.name ?? "Tool Chest" : tool === "vsearch" ? "Visual search" : toolName(tool) || "Select";
+  chip.innerHTML = (btn?.querySelector("svg")?.outerHTML ?? "") + `<span></span>`;
+  chip.querySelector("span")!.textContent = name;
+  const family = btn?.closest<HTMLElement>(".tool-menu[data-family]")?.dataset.family;
+  if (family) chip.dataset.family = family;
+  else delete chip.dataset.family;
+}
 
 function showToolState(tool: ToolId, style: Style): void {
   for (const b of document.querySelectorAll<HTMLElement>(".tool-btn")) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
   showFamilyTool(tool);
+  showToolChip(tool);
+  if (tool.startsWith("field-")) arrangeFields(true);
+  else if (tool !== "select") arrangeFields(false);
   setHint(TOOL_HINTS[tool] ?? "", tool);
   showStyle(style, tool);
 }
@@ -1174,15 +1201,18 @@ function setMarkup(on: boolean): void {
   // Fields get frames to move and resize while marking up; inputs again after.
   void formLayer.reload();
   $("markup-bar").hidden = !on;
-  $("markup-btn").setAttribute("aria-pressed", String(on));
-  if (!on) annotator.setTool("select");
+  $("tool-rail").hidden = !on;
+  if (!on) {
+    annotator.setTool("select");
+    arrangeFields(false);
+  }
   else {
     showToolState(annotator.tool, annotator.style);
     askAuthorOnce();
   }
 }
 
-/** Markups carry their author's name: ask for it once, the first time Markup opens without one. */
+/** Markups carry their author's name: ask for it once, the first time a document opens without one. */
 function askAuthorOnce(): void {
   try {
     if (authorName() || localStorage.getItem("scottpdf.askedAuthor")) return;
@@ -1212,7 +1242,6 @@ function askAuthorOnce(): void {
   });
 }
 
-$("markup-btn").addEventListener("click", () => setMarkup($("markup-bar").hidden));
 for (const b of document.querySelectorAll<HTMLElement>(".tool-btn")) b.addEventListener("click", () => annotator.setTool(b.dataset.tool as ToolId));
 for (const s of document.querySelectorAll<HTMLElement>(".swatch")) s.addEventListener("click", () => void annotator.setStyle({ color: fromHex(s.dataset.color!) }).then(refreshStyle));
 $("style-color").addEventListener("change", (e) => void annotator.setStyle({ color: fromHex((e.target as HTMLInputElement).value) }).then(refreshStyle));
@@ -1420,6 +1449,8 @@ function showDocument(info: DocumentInfo): void {
   $<HTMLButtonElement>("toggle-sidebar").disabled = false;
   viewer.load(info);
   applyInfo(info, false);
+  // Markup tools are always out while a document is open: no mode to switch on.
+  if (!organizer.isOpen) setMarkup(true);
   $("scroller").focus({ preventScroll: true });
 }
 
@@ -1834,6 +1865,7 @@ function setOrganize(on: boolean): void {
   } else if (organizer.isOpen) {
     const sel = organizer.selection;
     organizer.close();
+    setMarkup(true);
     if (sel.length) viewer.goTo(sel[0]);
     $("scroller").focus({ preventScroll: true });
   }
@@ -2153,9 +2185,6 @@ window.addEventListener("keydown", (e) => {
   } else if (mod && e.shiftKey && key === "o") {
     e.preventDefault();
     setOrganize(!organizer.isOpen);
-  } else if (mod && e.shiftKey && key === "m") {
-    e.preventDefault();
-    if (!organizer.isOpen) setMarkup($("markup-bar").hidden);
   } else if (organizer.isOpen) {
     return; // the organizer handles its own keys
   } else if (mod && key === "f") {
@@ -2255,12 +2284,14 @@ function toast(message: string, action?: { label: string; run: () => void }): vo
     });
     el.append(" ", b);
   }
-  // Sit above whatever is docked at the bottom (the Markups list, the organizer's tips line).
+  // Sit above whatever is docked at the bottom (the Markups list, the organizer's tips line,
+  // the tool rail on phones, where it runs along the bottom).
   let bottom = 24;
-  for (const id of ["markups-dock", "organizer"]) {
+  for (const id of ["markups-dock", "organizer", "tool-rail"]) {
     const dock = document.getElementById(id);
     const edge = id === "organizer" ? dock?.querySelector(".org-tip") : dock;
     if (!dock || dock.hidden || !edge) continue;
+    if (id === "tool-rail" && dock.offsetWidth < dock.offsetHeight) continue;
     const top = edge.getBoundingClientRect().top;
     if (top > 0 && top < innerHeight) bottom = Math.max(bottom, innerHeight - top + 12);
   }
@@ -3026,7 +3057,6 @@ const SHORTCUTS: [string, string][] = [
   ["Ctrl+D", "Duplicate selected markups"],
   ["Double-click a markup", "Edit its text"],
   ["←/→, J/K, Home/End", "Previous / next page, first / last"],
-  ["Ctrl+Shift+M", "Markup tools"],
   ["Alt+L", "Markups list (a sortable table of every markup)"],
   ["Ctrl+Shift+O", "Organize pages"],
   ["Del", "Delete selected markup or pages"],

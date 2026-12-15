@@ -119,9 +119,9 @@ export async function announceSignatures(engine: Engine, toast: (m: string) => v
   const unknown = checks.filter((c) => c.status === "unknown").length;
   const n = checks.length;
   const noun = n === 1 ? "digital signature" : "digital signatures";
-  if (bad) toast(`⚠ This PDF has ${n} ${noun}, and ${bad === n ? (n === 1 ? "it isn't" : "none are") : `${bad} aren't`} valid. See Tools › Signatures.`);
-  else if (unknown) toast(`This PDF has ${n} ${noun}. Some couldn't be checked. See Tools › Signatures.`);
-  else toast(`✓ This PDF has ${n} valid ${noun}${n === 1 ? ` (${checks[0].signer})` : ""}. See Tools › Signatures.`);
+  if (bad) toast(`⚠ This PDF has ${n} ${noun}, and ${bad === n ? (n === 1 ? "it isn't" : "none are") : `${bad} aren't`} valid. See Pages & file › Signatures.`);
+  else if (unknown) toast(`This PDF has ${n} ${noun}. Some couldn't be checked. See Pages & file › Signatures.`);
+  else toast(`✓ This PDF has ${n} valid ${noun}${n === 1 ? ` (${checks[0].signer})` : ""}. See Pages & file › Signatures.`);
 }
 
 export async function showSignatures(engine: Engine, goTo: (page: number) => void): Promise<void> {
@@ -130,7 +130,7 @@ export async function showSignatures(engine: Engine, goTo: (page: number) => voi
     await openForm({
       title: "Signatures",
       description:
-        "This PDF has no digital signatures.\n\nTo sign with a digital ID: open Markup, add a Signature field where you want to sign, then click the field and choose Digital ID.",
+        "This PDF has no digital signatures.\n\nTo sign with a digital ID: add a Signature field (Forms, on the left) where you want to sign, then click the field and choose Digital ID.",
       fields: [],
       submitLabel: "OK",
     });
