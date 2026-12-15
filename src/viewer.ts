@@ -213,6 +213,7 @@ export class Viewer {
     els.scroller.addEventListener("pointerup", lift);
     els.scroller.addEventListener("pointercancel", lift);
     window.addEventListener("pointerup", lift, true);
+    this.middlePan();
     // Safari's own pinch gestures: the app does the zooming, not the browser.
     for (const ev of ["gesturestart", "gesturechange"]) els.scroller.addEventListener(ev, (e) => e.preventDefault());
     els.scroller.addEventListener(
@@ -226,6 +227,65 @@ export class Viewer {
       },
       { passive: false },
     );
+  }
+
+  /**
+   * Hold the wheel (middle button) and drag to move around, the way CAD and Bluebeam do: the
+   * sheet stays under the cursor, 1:1, from the first press. The browser's own middle-click
+   * autoscroll (an icon, then scrolling at a speed set by how far the mouse is from it) is
+   * turned off here, as is middle-click opening links or pasting on Linux.
+   */
+  private middlePan(): void {
+    const scroller = this.els.scroller;
+    let pan: { x: number; y: number; left: number; top: number } | null = null;
+    const inside = (e: Event) => e.target instanceof Node && scroller.contains(e.target);
+    const end = () => {
+      if (!pan) return;
+      pan = null;
+      scroller.classList.remove("panning");
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("blur", end);
+    };
+    const move = (e: PointerEvent) => {
+      if (!pan) return;
+      // The button came up somewhere we didn't hear about (another window, a dialog).
+      if (!(e.buttons & 4)) return end();
+      scroller.scrollLeft = pan.left - (e.clientX - pan.x);
+      scroller.scrollTop = pan.top - (e.clientY - pan.y);
+    };
+    const up = (e: PointerEvent) => {
+      if (e.button === 1) end();
+    };
+    const start = (e: MouseEvent) => {
+      if (pan || !this.info) return;
+      pan = { x: e.clientX, y: e.clientY, left: scroller.scrollLeft, top: scroller.scrollTop };
+      scroller.classList.add("panning");
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", up, true);
+      window.addEventListener("blur", end);
+    };
+    // Start on pointerdown, in the capture phase, so nothing on the page can get in first. A
+    // handler that cancels pointerdown also stops the browser sending mousedown, which is why
+    // the browser's autoscroll sometimes didn't start on the first press.
+    scroller.addEventListener("pointerdown", (e) => e.button === 1 && e.pointerType === "mouse" && start(e), true);
+    // The browser starts autoscroll (and Linux pastes) from mousedown, so cancel it there.
+    scroller.addEventListener(
+      "mousedown",
+      (e) => {
+        if (e.button !== 1 || !inside(e)) return;
+        e.preventDefault();
+        start(e);
+      },
+      true,
+    );
+    // A middle press while another button is held comes as a pointermove whose button is the
+    // middle one (and as a mousedown only if the first press wasn't cancelled).
+    scroller.addEventListener("pointermove", (e) => e.button === 1 && e.buttons & 4 && e.pointerType === "mouse" && start(e), true);
+    // A middle click mustn't open a link in a new tab.
+    scroller.addEventListener("auxclick", (e) => e.button === 1 && e.preventDefault(), true);
+    // With another button also held, the middle release comes as mouseup but no pointerup.
+    window.addEventListener("mouseup", (e) => e.button === 1 && end(), true);
   }
 
   get pageCount(): number {

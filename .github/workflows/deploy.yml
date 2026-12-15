@@ -38,6 +38,8 @@ jobs:
         run: npm run test:touch
       - name: Finishing and continuing shapes drawn point by point
         run: npm run test:shapes
+      - name: Panning with the wheel button
+        run: npm run test:pan
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:

@@ -536,6 +536,14 @@ body.sidebar-collapsed .sidebar {
   outline: none;
 }
 
+/* Wheel-button drag: a closed hand everywhere on the sheet, and no hover effects or text
+   selection while it moves. */
+.scroller.panning,
+.scroller.panning * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
 .pages {
   display: flex;
   flex-direction: column;
