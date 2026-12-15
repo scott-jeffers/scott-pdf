@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:e2e": "node tests/e2e/smoke.mjs",
     "test:touch": "node tests/e2e/touch.mjs",
+    "test:shapes": "node tests/e2e/shapes-resume.mjs",
     "bench:vsearch": "vite-node tests/vsearch/bench.ts"
   },
   "dependencies": {

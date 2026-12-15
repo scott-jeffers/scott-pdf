@@ -395,6 +395,7 @@ function annotMenu(a: AnnotData): MenuEntry[] {
   const copyable = (a.contents ?? "").trim();
   return [
     { label: a.legend ? "Edit legend…" : annotator.labelOf(a) || (a.measure && a.measure.kind !== "count") ? "Edit label" : isText ? "Edit text" : a.contents ? "Edit comment" : "Add comment", run: () => annotator.editContents(a), disabled: !a.editable },
+    ...(annotator.continueTool(a) ? [{ label: "Continue drawing", run: () => annotator.continueDrawing(a.page, a.id) }] : []),
     ...(a.measure && ["area", "volume", "distance", "perimeter", "arc"].includes(a.measure.kind)
       ? [{ label: "Measurement properties…", disabled: !a.editable, run: () => editMeasureProps(a) }]
       : []),
@@ -654,6 +655,8 @@ installDialogDragging();
 installContextMenu(
   document.body,
   (target, x, y) => {
+    // While a shape is drawn point by point, right-click finishes it (like Enter or a double-click).
+    if (target.closest("#pages") && annotator.finishDrawing()) return null;
     // Dialogs and menus: only text boxes get a menu (cut, copy, paste).
     if (target.closest("dialog, .menu, .tool-menu, .context-menu")) return null;
     // A point on a shape: delete it.
@@ -665,7 +668,13 @@ installContextMenu(
       const va = annotator.find(pg, vid);
       if (va && va.type !== "Line" && va.type !== "FreeText") {
         const n = annotator.editablePoints(va)?.length ?? 0;
-        return [{ label: "Delete point", danger: true, disabled: n <= (va.type === "Polygon" ? 3 : 2), run: () => annotator.deletePoint(pg, vid, Number(vertex.dataset.v)) }];
+        const v = Number(vertex.dataset.v);
+        // An end of an open shape (polyline, perimeter): carry on drawing from it.
+        const end = annotator.continueTool(va) && (v === 0 || v === n - 1);
+        return [
+          ...(end ? [{ label: "Continue drawing from here", run: () => annotator.continueDrawing(pg, vid, v === 0) }, "-" as const] : []),
+          { label: "Delete point", danger: true, disabled: n <= (va.type === "Polygon" ? 3 : 2), run: () => annotator.deletePoint(pg, vid, v) },
+        ];
       }
     }
     const docTab = target.closest<HTMLElement>(".doc-tab");
@@ -967,21 +976,21 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   "field-list": "Drag a box for the list",
   "m-scale": "Click both ends of a dimension you know (or drag along it)",
   "m-distance": "Click two points (or drag) to measure a distance",
-  "m-perimeter": "Click each point · type a number for an exact length · double-click or Enter to finish",
-  "m-area": "Click around the area · type a number for an exact length · double-click or Enter to finish",
+  "m-perimeter": "Click each point · type a number for an exact length · double-click, right-click or Enter to finish",
+  "m-area": "Click around the area · type a number for an exact length · double-click, right-click or Enter to finish",
   "m-count": "Click each item to count it",
   "m-angle": "Click an end, the corner, then the other end",
   "m-radius": "Click the centre, then the edge (or drag)",
   "m-diameter": "Click the centre, then the edge (or drag)",
   "m-arc": "Click the start, a point on the arc, then the end",
-  "m-volume": "Click around the area · double-click or Enter, then give the depth",
+  "m-volume": "Click around the area · double-click, right-click or Enter, then give the depth",
   chest: "Click to place the tool · Esc when you're done",
   "m-fill": "Click inside a room or space to measure its area · Shift-click the space next to it to add it · draw lines across doorways to close them",
-  "m-space": "Click around a room or area · double-click or Enter to finish, then name it",
+  "m-space": "Click around a room or area · double-click, right-click or Enter to finish, then name it",
   legend: "Click where the legend's top-left corner goes",
   seal: "Drag a box where your seal and digital signature go",
   "m-viewport": "Drag a box around a detail or plan drawn at a different scale",
-  "m-cutout": "Click around a hole inside an area measurement · double-click or Enter to cut it out",
+  "m-cutout": "Click around a hole inside an area measurement · double-click, right-click or Enter to cut it out",
   "edit-text": "Click a line of text to change it · Enter to save · Esc to cancel",
   "add-text": "Click where the new text goes · it becomes part of the page, not a comment",
   highlight: "Drag across text · drag a box on scans",
@@ -993,9 +1002,9 @@ const TOOL_HINTS: Partial<Record<ToolId, string>> = {
   text: "Click (or drag a box) and type · click away or Esc to finish",
   callout: "Click what you are pointing at, then click (or drag) where the box goes · type · click away or Esc to finish",
   stamp: "Click or drag where the stamp goes",
-  polygon: "Click each corner · double-click or Enter to finish",
-  polyline: "Click each point · double-click or Enter to finish",
-  cloud: "Click around the area · double-click or Enter to finish",
+  polygon: "Click each corner · double-click, right-click or Enter to finish",
+  polyline: "Click each point · double-click, right-click or Enter to finish",
+  cloud: "Click around the area · double-click, right-click or Enter to finish",
   ink: "Draw with the mouse, pen or finger",
 };
 
