@@ -159,6 +159,11 @@ export class TakeoffPanel {
     this.renderItems();
   }
 
+  /** Make a type the one its tool uses next, without picking that tool. */
+  remember(item: TakeoffItem): void {
+    this.sticky.set(typeKinds(`m-${item.kind}`)[0], item.id);
+  }
+
   /** Give measurements a type, or take it away (null). */
   async setType(marks: { page: number; id: number }[], item: TakeoffItem | null): Promise<void> {
     if (!marks.length) return;
@@ -281,28 +286,6 @@ export class TakeoffPanel {
     this.renderItems();
     this.render();
     return next;
-  }
-
-  /** Give measurements a type, picked or made in a dialog. */
-  async assign(marks: { page: number; id: number }[], kindHint?: TakeoffKind): Promise<void> {
-    if (!marks.length) return;
-    const NEW = "__new";
-    const NONE = "__none";
-    const v = await openForm({
-      title: "Type",
-      description: `Give ${marks.length === 1 ? "this measurement" : `these ${marks.length} measurements`} a type, so they're totalled together.`,
-      fields: [
-        { kind: "select", key: "item", label: "Type", value: this.items[0]?.id ?? NEW, options: [...this.items.map((i) => [i.id, `${i.name} (${KIND_NAMES[i.kind]})`] as [string, string]), [NEW, "New type…"], [NONE, "No type"]] },
-      ],
-      submitLabel: "Apply",
-    });
-    if (!v) return;
-    let item: TakeoffItem | null = null;
-    if (v.item === NEW) {
-      item = await this.editItem(null, kindHint ? { kind: kindHint } : undefined);
-      if (!item) return;
-    } else if (v.item !== NONE) item = this.items.find((i) => i.id === v.item) ?? null;
-    await this.setType(marks, item);
   }
 
   // ---- Quantities ----------------------------------------------------------------

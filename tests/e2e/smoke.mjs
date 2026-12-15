@@ -571,6 +571,15 @@ if (!device?.hasTouch) {
   await tp.selectOption("#style-type", { label: "TPO roofing" });
   await tp.waitForTimeout(800);
   check(JSON.stringify(await rows()) === JSON.stringify(["TPO roofing 3×"]), "a selected area's type changes in the Markup bar");
+  // Right-click: Type ▸ lists the types, the current one ticked; picking No type takes it away.
+  await tp.keyboard.press("Escape");
+  await tp.mouse.click(...at(0.2, 0.47), { button: "right" });
+  await tp.hover('.context-menu [aria-haspopup="menu"]');
+  await tp.waitForSelector(".context-submenu");
+  const sub = await tp.$$eval(".context-submenu button", (bs) => bs.map((b) => `${b.getAttribute("aria-checked") === "true" ? "✓" : ""}${b.dataset.label}`));
+  await tp.click('.context-submenu button[data-label="No type"]');
+  await tp.waitForTimeout(800);
+  check(JSON.stringify(sub) === JSON.stringify(["✓TPO roofing", "No type", "New type…", "Edit types…"]) && JSON.stringify(await rows()) === JSON.stringify(["TPO roofing 2×", "Untyped areas 1×"]), `right-click Type ▸ shows the types and changes the area's type ${JSON.stringify(sub)}`);
   await tp.close();
 }
 

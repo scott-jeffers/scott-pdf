@@ -1,13 +1,24 @@
 // A small right-click menu: keyboard-navigable, closes on outside click,
-// scroll, Escape or window blur. One menu at a time.
+// scroll, Escape or window blur. One menu at a time. An item can open a
+// submenu (on hover, click, or the right arrow key).
 
 export interface MenuItem {
   label: string;
   /** Shown on the right, e.g. a shortcut. */
   hint?: string;
+  /** Shown on the right in plain text, e.g. the current choice of a submenu. */
+  value?: string;
+  /** A colour square before the label (a CSS colour); null draws an empty, dashed one. */
+  swatch?: string | null;
+  /** A check column before the label: true ticks it, false leaves it blank. */
+  checked?: boolean;
+  /** A small icon before the label. */
+  icon?: "plus";
   danger?: boolean;
   disabled?: boolean;
-  run(): void | Promise<void>;
+  /** Items opened to the side of this one; it has no action of its own. */
+  submenu?: MenuEntry[];
+  run?(): void | Promise<void>;
 }
 
 export type MenuEntry = MenuItem | "-";
@@ -27,37 +38,10 @@ export function showMenu(x: number, y: number, entries: MenuEntry[], label = "Ac
   menu.className = "context-menu";
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", label);
-  const buttons: HTMLButtonElement[] = [];
-  for (const entry of items) {
-    if (entry === "-") {
-      const sep = document.createElement("div");
-      sep.className = "context-sep";
-      sep.setAttribute("role", "separator");
-      menu.append(sep);
-      continue;
-    }
-    const b = document.createElement("button");
-    b.type = "button";
-    b.setAttribute("role", "menuitem");
-    b.className = entry.danger ? "danger" : "";
-    b.disabled = !!entry.disabled;
-    const text = document.createElement("span");
-    text.textContent = entry.label;
-    b.append(text);
-    if (entry.hint) {
-      const hint = document.createElement("small");
-      hint.textContent = entry.hint;
-      b.append(hint);
-    }
-    b.addEventListener("click", () => {
-      close();
-      void Promise.resolve(entry.run()).catch((err) => console.error(err));
-    });
-    menu.append(b);
-    buttons.push(b);
-  }
+  const buttons = fill(menu, items);
   // Inside an open dialog the menu must be in the dialog too, or it sits under it.
-  (document.querySelector<HTMLDialogElement>("dialog[open]") ?? document.body).append(menu);
+  const host = document.querySelector<HTMLDialogElement>("dialog[open]") ?? document.body;
+  host.append(menu);
 
   // Keep the menu on screen.
   const r = menu.getBoundingClientRect();
@@ -67,17 +51,99 @@ export function showMenu(x: number, y: number, entries: MenuEntry[], label = "Ac
   menu.style.top = `${top}px`;
 
   const previous = document.activeElement as HTMLElement | null;
-  const enabled = () => buttons.filter((b) => !b.disabled);
-  enabled()[0]?.focus({ preventScroll: true });
+  const enabled = (list: HTMLButtonElement[]) => list.filter((b) => !b.disabled);
+  enabled(buttons)[0]?.focus({ preventScroll: true });
+
+  // The open submenu, if any, and the item it hangs from.
+  let sub: { el: HTMLElement; buttons: HTMLButtonElement[]; from: HTMLButtonElement } | null = null;
+  const closeSub = () => {
+    if (!sub) return;
+    sub.from.setAttribute("aria-expanded", "false");
+    sub.from.classList.remove("open");
+    sub.el.remove();
+    sub = null;
+  };
+  const openSub = (b: HTMLButtonElement, entries: MenuEntry[], focus: boolean) => {
+    if (sub?.from === b) {
+      if (focus) enabled(sub.buttons)[0]?.focus({ preventScroll: true });
+      return;
+    }
+    closeSub();
+    const el = document.createElement("div");
+    el.className = "context-menu context-submenu";
+    el.setAttribute("role", "menu");
+    el.setAttribute("aria-label", b.dataset.label ?? "");
+    const list = fill(el, entries);
+    host.append(el);
+    // Beside the item, on whichever side has room; level with it, kept on screen.
+    const br = b.getBoundingClientRect();
+    const mr = menu.getBoundingClientRect();
+    const sr = el.getBoundingClientRect();
+    const right = mr.right - 2;
+    const sx = right + sr.width <= innerWidth - 4 ? right : Math.max(4, mr.left - sr.width + 2);
+    const sy = Math.max(4, Math.min(br.top - 5, innerHeight - sr.height - 4));
+    el.style.left = `${sx}px`;
+    el.style.top = `${sy}px`;
+    b.setAttribute("aria-expanded", "true");
+    b.classList.add("open");
+    sub = { el, buttons: list, from: b };
+    if (focus) enabled(list)[0]?.focus({ preventScroll: true });
+  };
+
+  /** Fill a menu with its entries' buttons, and wire them up. */
+  function fill(el: HTMLElement, entries: MenuEntry[]): HTMLButtonElement[] {
+    const out: HTMLButtonElement[] = [];
+    for (const entry of entries) {
+      if (entry === "-") {
+        const sep = document.createElement("div");
+        sep.className = "context-sep";
+        sep.setAttribute("role", "separator");
+        el.append(sep);
+        continue;
+      }
+      const b = itemButton(entry);
+      const inSub = el !== menu;
+      if (entry.submenu) {
+        const kids = entry.submenu;
+        b.addEventListener("click", () => openSub(b, kids, true));
+        b.addEventListener("pointerenter", (e) => {
+          if (e.pointerType !== "touch" && !b.disabled) openSub(b, kids, false);
+        });
+      } else {
+        b.addEventListener("click", () => {
+          close();
+          if (entry.run) void Promise.resolve(entry.run()).catch((err) => console.error(err));
+        });
+        // Pointing at another item of the main menu puts its submenu away.
+        if (!inSub) b.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && closeSub());
+      }
+      // The item pointed at is the one the arrow keys go on from.
+      b.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && !b.disabled && b.focus({ preventScroll: true }));
+      el.append(b);
+      out.push(b);
+    }
+    return out;
+  }
 
   const onKey = (e: KeyboardEvent) => {
-    const list = enabled();
-    const i = list.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === "Escape") {
+    const inSub = !!sub && sub.el.contains(document.activeElement);
+    const list = enabled(inSub ? sub!.buttons : buttons);
+    const at = document.activeElement as HTMLButtonElement;
+    const i = list.indexOf(at);
+    if (e.key === "Escape" || (e.key === "ArrowLeft" && inSub)) {
       e.preventDefault();
       e.stopPropagation();
+      if (inSub) {
+        const from = sub!.from;
+        closeSub();
+        from.focus({ preventScroll: true });
+        return;
+      }
       close();
       previous?.focus({ preventScroll: true });
+    } else if (e.key === "ArrowRight" && !inSub && at?.getAttribute("aria-haspopup") === "menu") {
+      e.preventDefault();
+      at.click();
     } else if (e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)) {
       e.preventDefault();
       list[(i + 1) % list.length]?.focus();
@@ -92,15 +158,17 @@ export function showMenu(x: number, y: number, entries: MenuEntry[], label = "Ac
       list[list.length - 1]?.focus();
     }
   };
+  const inside = (t: EventTarget | null) => menu.contains(t as Node) || !!sub?.el.contains(t as Node);
   const onDown = (e: Event) => {
-    if (!menu.contains(e.target as Node)) close();
+    if (!inside(e.target)) close();
   };
   const onScroll = (e: Event) => {
-    if (!menu.contains(e.target as Node)) close();
+    if (!inside(e.target)) close();
   };
   const close = () => {
     if (current?.el !== menu) return;
     current = null;
+    closeSub();
     menu.remove();
     document.removeEventListener("keydown", onKey, true);
     document.removeEventListener("pointerdown", onDown, true);
@@ -114,6 +182,60 @@ export function showMenu(x: number, y: number, entries: MenuEntry[], label = "Ac
   window.addEventListener("blur", close);
   window.addEventListener("resize", close);
   current = { el: menu, close };
+}
+
+const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+
+/** One menu item's button: [check] [swatch or icon] label … hint, value or ▸. */
+function itemButton(entry: MenuItem): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = entry.danger ? "danger" : "";
+  b.disabled = !!entry.disabled;
+  b.dataset.label = entry.label;
+  if (entry.checked !== undefined) {
+    b.setAttribute("role", "menuitemradio");
+    b.setAttribute("aria-checked", String(entry.checked));
+  } else b.setAttribute("role", "menuitem");
+  if (entry.submenu) {
+    b.setAttribute("aria-haspopup", "menu");
+    b.setAttribute("aria-expanded", "false");
+  }
+  const main = document.createElement("span");
+  main.className = "ctx-main";
+  if (entry.checked !== undefined) {
+    const c = document.createElement("i");
+    c.className = "ctx-check";
+    if (entry.checked) c.innerHTML = CHECK;
+    main.append(c);
+  }
+  if (entry.swatch !== undefined) {
+    const sw = document.createElement("i");
+    sw.className = "ctx-swatch" + (entry.swatch === null ? " empty" : "");
+    if (entry.swatch) sw.style.background = entry.swatch;
+    main.append(sw);
+  } else if (entry.icon === "plus") {
+    const ic = document.createElement("i");
+    ic.className = "ctx-icon";
+    ic.innerHTML = PLUS;
+    main.append(ic);
+  }
+  const text = document.createElement("span");
+  text.textContent = entry.label;
+  main.append(text);
+  b.append(main);
+  if (entry.hint || entry.value || entry.submenu) {
+    const side = document.createElement("small");
+    side.className = entry.value ? "ctx-value" : "";
+    const t = document.createElement("span");
+    t.textContent = entry.hint ?? entry.value ?? "";
+    side.append(t);
+    if (entry.submenu) side.insertAdjacentHTML("beforeend", CHEVRON);
+    b.append(side);
+  }
+  return b;
 }
 
 /**
