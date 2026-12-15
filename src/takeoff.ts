@@ -1,6 +1,9 @@
-// The Takeoff panel: reusable takeoff items (a name, a kind of measurement, a
-// colour and a unit cost) and a live quantity table of every measurement in the
-// document, grouped by item, with costs and an Excel export.
+// The Takeoff panel: types (reusable takeoff items: a name, a kind of measurement,
+// a colour and a unit cost) and a live quantity table of every measurement in the
+// document, grouped by type, with costs and an Excel export.
+//
+// A type is sticky: once picked for a measuring tool (here or in the Markup bar),
+// everything drawn with that tool gets it until another type, or No type, is picked.
 
 import type { Engine } from "./engine/client";
 import type { AnnotData, EditOp, Pt, RGB, Space } from "./engine/protocol";
@@ -43,6 +46,13 @@ const KIND_ICON: Record<TakeoffKind, string> = {
   volume: '<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>',
   count: '<circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="7" r="2.5"/><circle cx="12" cy="17" r="2.5"/>',
 };
+/** The kinds of type a measuring tool can take (none: the tool takes no type). */
+export function typeKinds(tool: string): TakeoffKind[] {
+  if (tool === "m-fill") return ["area", "volume"];
+  const k = tool.slice(2) as TakeoffKind;
+  return tool.startsWith("m-") && k in KIND_NAMES ? [k] : [];
+}
+
 const PALETTE: RGB[] = [[0.86, 0.15, 0.15], [0.1, 0.45, 0.9], [0.1, 0.55, 0.3], [0.9, 0.5, 0.05], [0.55, 0.2, 0.75], [0.0, 0.55, 0.6], [0.75, 0.2, 0.5], [0.45, 0.35, 0.2]];
 
 export function loadItems(): TakeoffItem[] {
@@ -84,6 +94,8 @@ export class TakeoffPanel {
   private all: AnnotData[] = [];
   private timer = 0;
   private active: string | null = null;
+  /** The type each measuring tool keeps using, by the first kind it takes (area for Area and Dynamic fill). */
+  private sticky = new Map<TakeoffKind, string>();
   private open = new Set<string>();
   private bySpace = false;
 
@@ -94,11 +106,11 @@ export class TakeoffPanel {
   ) {
     root.innerHTML = `
       <div class="to-section">
-        <div class="to-title"><span>Takeoff items</span><button class="btn small" id="to-new" type="button">+ New item</button></div>
+        <div class="to-title"><span>Types</span><button class="btn small" id="to-new" type="button">+ New type</button></div>
         <div class="to-items" id="to-items"></div>
       </div>
       <div class="to-section to-grow">
-        <div class="to-title"><span>Quantities</span><select id="to-group" aria-label="Group quantities"><option value="item">By item</option><option value="space">By space</option></select><span class="to-total" id="to-total"></span></div>
+        <div class="to-title"><span>Quantities</span><select id="to-group" aria-label="Group quantities"><option value="item">By type</option><option value="space">By space</option></select><span class="to-total" id="to-total"></span></div>
         <div class="to-table" id="to-table"></div>
       </div>
       <div class="cm-foot">
@@ -125,13 +137,32 @@ export class TakeoffPanel {
     return this.items.find((i) => i.id === this.active) ?? null;
   }
 
-  /** The measuring tool changed elsewhere: stop using an item that no longer matches. */
+  /** The measuring tool changed elsewhere: carry on with the type that tool last used, if any. */
   toolChanged(tool: string): void {
-    const cur = this.current;
-    if (cur && tool !== `m-${cur.kind}` && !(tool === "m-fill" && (cur.kind === "area" || cur.kind === "volume"))) {
-      this.active = null;
+    const kinds = typeKinds(tool);
+    const id = kinds.length ? this.sticky.get(kinds[0]) : undefined;
+    const it = id ? this.items.find((i) => i.id === id) : undefined;
+    const next = it && kinds.includes(it.kind) ? it.id : null;
+    if (next !== this.active) {
+      this.active = next;
       this.renderItems();
     }
+  }
+
+  /** Use a type (or none) with a measuring tool, from now until another is picked. */
+  useType(tool: string, item: TakeoffItem | null): void {
+    const kinds = typeKinds(tool);
+    if (!kinds.length) return;
+    if (item) this.sticky.set(kinds[0], item.id);
+    else this.sticky.delete(kinds[0]);
+    this.active = item?.id ?? null;
+    this.renderItems();
+  }
+
+  /** Give measurements a type, or take it away (null). */
+  async setType(marks: { page: number; id: number }[], item: TakeoffItem | null): Promise<void> {
+    if (!marks.length) return;
+    await this.host.edit({ op: "measure-meta", items: marks, subject: item?.name ?? null, cost: item?.cost ?? null, color: item?.color });
   }
 
   refresh(): void {
@@ -158,7 +189,7 @@ export class TakeoffPanel {
   private renderItems(): void {
     const list = this.root.querySelector<HTMLElement>("#to-items")!;
     if (!this.items.length) {
-      list.innerHTML = `<p class="sidebar-empty">Make an item for each thing you count or measure, like “Interior wall” or “Concrete slab”. Click it to measure; everything you draw is totalled below.</p>`;
+      list.innerHTML = `<p class="sidebar-empty">Make a type for each thing you count or measure, like “Interior wall”, “Concrete slab” or “TPO roofing”. Click it to measure; everything you draw keeps that type until you pick another, and is totalled below. You can also pick a type in the Markup bar while measuring.</p>`;
       return;
     }
     list.innerHTML = this.items
@@ -178,6 +209,9 @@ export class TakeoffPanel {
       const it = this.items.find((i) => i.id === el.dataset.id)!;
       el.querySelector(".to-pick")!.addEventListener("click", () => {
         this.active = this.active === it.id ? null : it.id;
+        const key = typeKinds(`m-${it.kind}`)[0];
+        if (this.active) this.sticky.set(key, it.id);
+        else this.sticky.delete(key);
         this.renderItems();
         this.host.start(this.current);
       });
@@ -188,18 +222,18 @@ export class TakeoffPanel {
   async editItem(it: TakeoffItem | null, preset?: Partial<TakeoffItem>): Promise<TakeoffItem | null> {
     const base: TakeoffItem = it ?? { id: crypto.randomUUID(), name: "", kind: "distance", color: PALETTE[this.items.length % PALETTE.length], ...preset };
     const v = await openForm({
-      title: it ? "Takeoff item" : "New takeoff item",
+      title: it ? "Type" : "New type",
       fields: [
-        { kind: "text", key: "name", label: "Name", value: base.name, placeholder: "e.g. Interior wall, Concrete slab, Outlets", required: true },
+        { kind: "text", key: "name", label: "Name", value: base.name, placeholder: "e.g. TPO roofing, Interior wall, Outlets", required: true },
         { kind: "row", fields: [
           { kind: "select", key: "kind", label: "Measure", value: base.kind, options: (Object.keys(KIND_NAMES) as TakeoffKind[]).map((k) => [k, KIND_NAMES[k]]) },
           { kind: "color", key: "color", label: "Colour", value: hex(base.color) },
         ] },
         { kind: "text", key: "depth", label: "Depth", value: base.depth ?? "", placeholder: 'e.g. 4" or 0.1 m', hint: "Volumes: used for every area you draw with this item." },
         { kind: "number", key: "cost", label: `Unit cost (${this.host.currency()})`, value: base.cost ?? 0, min: 0, step: 0.01, hint: "Per foot, square foot, cubic yard or item, in the page's units. 0 for none." },
-        ...(it ? [{ kind: "checkbox" as const, key: "delete", label: "Delete this item (measurements stay)", value: false }] : []),
+        ...(it ? [{ kind: "checkbox" as const, key: "delete", label: "Delete this type (measurements stay)", value: false }] : []),
       ],
-      submitLabel: it ? "Save" : "Add item",
+      submitLabel: it ? "Save" : "Add type",
       onChange: (vals, form) => {
         const d = form.querySelector<HTMLElement>('[data-field="depth"]');
         if (d) d.hidden = vals.kind !== "volume";
@@ -248,16 +282,16 @@ export class TakeoffPanel {
     return next;
   }
 
-  /** Put measurements into an item, picked or made in a dialog. */
+  /** Give measurements a type, picked or made in a dialog. */
   async assign(marks: { page: number; id: number }[], kindHint?: TakeoffKind): Promise<void> {
     if (!marks.length) return;
     const NEW = "__new";
     const NONE = "__none";
     const v = await openForm({
-      title: "Takeoff item",
-      description: `Put ${marks.length === 1 ? "this measurement" : `these ${marks.length} measurements`} in a takeoff item, so they're totalled together.`,
+      title: "Type",
+      description: `Give ${marks.length === 1 ? "this measurement" : `these ${marks.length} measurements`} a type, so they're totalled together.`,
       fields: [
-        { kind: "select", key: "item", label: "Item", value: this.items[0]?.id ?? NEW, options: [...this.items.map((i) => [i.id, `${i.name} (${KIND_NAMES[i.kind]})`] as [string, string]), [NEW, "New item…"], [NONE, "None"]] },
+        { kind: "select", key: "item", label: "Type", value: this.items[0]?.id ?? NEW, options: [...this.items.map((i) => [i.id, `${i.name} (${KIND_NAMES[i.kind]})`] as [string, string]), [NEW, "New type…"], [NONE, "No type"]] },
       ],
       submitLabel: "Apply",
     });
@@ -267,7 +301,7 @@ export class TakeoffPanel {
       item = await this.editItem(null, kindHint ? { kind: kindHint } : undefined);
       if (!item) return;
     } else if (v.item !== NONE) item = this.items.find((i) => i.id === v.item) ?? null;
-    await this.host.edit({ op: "measure-meta", items: marks, subject: item?.name ?? null, cost: item?.cost ?? null, color: item?.color });
+    await this.setType(marks, item);
   }
 
   // ---- Quantities ----------------------------------------------------------------
@@ -287,7 +321,7 @@ export class TakeoffPanel {
     for (const a of this.all) {
       const m = a.measure!;
       const item = m.subject ? this.items.find((i) => i.name === m.subject) ?? null : null;
-      const base = m.subject ?? `Unassigned ${pluralKind(m.kind)}`;
+      const base = m.subject ?? `Untyped ${pluralKind(m.kind)}`;
       const name = bySpace ? `${this.spaceOf(a) || "No space"} · ${base}` : base;
       const key = `${name}|${m.unit}`;
       const r = groups.get(key) ?? { key, name, unit: m.unit, color: item?.color ?? (m.subject ? a.color ?? null : null), qty: 0, cost: null, item, marks: [] };
@@ -297,7 +331,7 @@ export class TakeoffPanel {
       r.marks.push(a);
       groups.set(key, r);
     }
-    return [...groups.values()].sort((a, b) => Number(a.name.startsWith("Unassigned")) - Number(b.name.startsWith("Unassigned")) || a.name.localeCompare(b.name));
+    return [...groups.values()].sort((a, b) => Number(a.name.startsWith("Untyped")) - Number(b.name.startsWith("Untyped")) || a.name.localeCompare(b.name));
   }
 
   private render(): void {
@@ -308,7 +342,7 @@ export class TakeoffPanel {
     const grand = rows.reduce((s, r) => s + (r.cost ?? 0), 0);
     totalEl.textContent = grand ? `${cur}${cash(grand)}` : "";
     if (!rows.length) {
-      table.innerHTML = `<p class="sidebar-empty">Nothing measured yet. Pick an item above, or use the Measure tools in Markup.</p>`;
+      table.innerHTML = `<p class="sidebar-empty">Nothing measured yet. Pick a type above, or use the Measure tools in Markup.</p>`;
       return;
     }
     table.innerHTML = rows
@@ -344,13 +378,13 @@ export class TakeoffPanel {
     return this.all.map((a) => {
       const m = a.measure!;
       const item = m.subject ? this.items.find((i) => i.name === m.subject) : undefined;
-      return [m.subject ?? `Unassigned ${pluralKind(m.kind)}`, m.kind, a.page + 1, firstLine(a.contents), Math.round(m.value * 10000) / 10000, m.unit, m.cost ?? item?.cost ?? 0, this.spaceOf(a)];
+      return [m.subject ?? `Untyped ${pluralKind(m.kind)}`, m.kind, a.page + 1, firstLine(a.contents), Math.round(m.value * 10000) / 10000, m.unit, m.cost ?? item?.cost ?? 0, this.spaceOf(a)];
     });
   }
 
   private exportCsv(): void {
     if (!this.all.length) return this.host.toast("Nothing has been measured yet.");
-    const rows = [["Item", "Type", "Page", "Label", "Quantity", "Unit", "Unit cost", "Space", "Cost"], ...this.detail().map((r) => [...r, Math.round(Number(r[4]) * Number(r[6]) * 100) / 100])];
+    const rows = [["Type", "Kind", "Page", "Label", "Quantity", "Unit", "Unit cost", "Space", "Cost"], ...this.detail().map((r) => [...r, Math.round(Number(r[4]) * Number(r[6]) * 100) / 100])];
     const csv = rows.map((r) => r.map((c) => String(c)).map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(",")).join("\r\n");
     download("﻿" + csv, `${baseName(this.host.fileName())}-takeoff.csv`, "text/csv");
   }
@@ -366,8 +400,8 @@ export class TakeoffPanel {
     const sum = wb.addWorksheet("Summary");
     const det = wb.addWorksheet("Measurements");
     det.columns = [
-      { header: "Item", key: "item", width: 26 },
-      { header: "Type", key: "type", width: 11 },
+      { header: "Type", key: "item", width: 26 },
+      { header: "Kind", key: "type", width: 11 },
       { header: "Page", key: "page", width: 7 },
       { header: "Label", key: "label", width: 36 },
       { header: "Quantity", key: "qty", width: 12, style: { numFmt: "#,##0.00" } },
@@ -383,7 +417,7 @@ export class TakeoffPanel {
     });
     const last = detail.length + 1;
     sum.columns = [
-      { header: "Item", key: "item", width: 30 },
+      { header: "Type", key: "item", width: 30 },
       { header: "Count", key: "n", width: 8 },
       { header: "Quantity", key: "qty", width: 14, style: { numFmt: "#,##0.00" } },
       { header: "Unit", key: "unit", width: 9 },
@@ -405,7 +439,7 @@ export class TakeoffPanel {
       const bs = extra[0];
       bs.columns = [
         { header: "Space", key: "space", width: 22 },
-        { header: "Item", key: "item", width: 28 },
+        { header: "Type", key: "item", width: 28 },
         { header: "Quantity", key: "qty", width: 14, style: { numFmt: "#,##0.00" } },
         { header: "Unit", key: "unit", width: 9 },
         { header: "Cost", key: "cost", width: 14, style: { numFmt: money } },

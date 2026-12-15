@@ -9,7 +9,7 @@ import { Overlay } from "./overlay";
 import { ToolChest } from "./chest";
 import { visualSearch } from "./vsearch";
 import { SplitView } from "./split";
-import { TakeoffPanel, type TakeoffItem, type TakeoffKind } from "./takeoff";
+import { TakeoffPanel, typeKinds, KIND_NAMES as TYPE_KIND_NAMES, type TakeoffItem, type TakeoffKind } from "./takeoff";
 import { confirmDialog } from "./dialog";
 import { installDialogDragging } from "./dragdialog";
 import { FormLayer, type FormHost } from "./formfields";
@@ -95,6 +95,8 @@ function authorName(): string {
   }
 }
 
+// The Markup bar's Type picker waits for the Takeoff panel (tools can change while the page starts up).
+let typesReady = false;
 const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   edit: (op) => edit(op),
   signature: (kind) => getSignature(kind),
@@ -214,7 +216,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
       label = `Count ${countIndex}`;
     }
     lastMeasureId = undefined;
-    const made = await edit({ op: "measure", page, kind, points: pts, label, color: style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras, subject: item?.name, cost: item?.cost, template: labels?.template, format: labels?.format });
+    const made = await edit({ op: "measure", page, kind, points: pts, label, color: item?.color ?? style.color, width: style.width || 1, author: authorName() || undefined, value: m.value, unit: m.unit, ...extras, subject: item?.name, cost: item?.cost, template: labels?.template, format: labels?.format });
     lastMeasureId = made?.createdId;
   },
   author: authorName,
@@ -226,6 +228,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   onToolChange: (tool, style) => {
     showToolState(tool, style);
     takeoff.toolChanged(tool);
+    showTypePicker();
     chest.toolChanged(tool);
   },
   onSelect: (a, count = a ? 1 : 0) => {
@@ -246,6 +249,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
         count > 1 ? "rect" : a.type,
       );
     else showToolState(annotator.tool, annotator.style);
+    showTypePicker();
     if (count > 1) setHint(`${count} markups selected · drag to move them · arrow keys nudge · Del deletes · colours and styles apply to all`);
   },
 });
@@ -397,7 +401,7 @@ function annotMenu(a: AnnotData): MenuEntry[] {
       ? [{ label: "Make a space from this…", run: () => addSpace(a.page, a.vertices!) }]
       : []),
     ...(a.measure && TAKEOFF_KINDS.includes(a.measure.kind)
-      ? [{ label: a.measure.subject ? `Takeoff item: ${a.measure.subject}…` : "Add to takeoff item…", disabled: !a.editable, run: () => takeoff.assign([{ page: a.page, id: a.id }], a.measure!.kind as TakeoffKind) }]
+      ? [{ label: a.measure.subject ? `Type: ${a.measure.subject}…` : "Set type…", disabled: !a.editable, run: () => takeoff.assign([{ page: a.page, id: a.id }], a.measure!.kind as TakeoffKind) }]
       : []),
     { label: "Copy", hint: MOD + "C", run: () => void annotator.copySelection() },
     { label: "Cut", hint: MOD + "X", disabled: !a.editable || a.locked, run: () => void annotator.copySelection(true) },
@@ -472,7 +476,7 @@ function multiMenu(items: { page: number; id: number }[]): MenuEntry[] {
     { label: `Duplicate ${n} markups`, hint: MOD + "D", run: () => annotator.duplicateSelection() },
     "-",
     ...rotateEntries(items, !anyLocked),
-    ...(measured ? (["-", { label: `Add ${n} to takeoff item…`, run: () => takeoff.assign(items) }] as MenuEntry[]) : []),
+    ...(measured ? (["-", { label: `Set type of ${n}…`, run: () => takeoff.assign(items) }] as MenuEntry[]) : []),
     "-",
     { label: "Bring to front", run: () => edit({ op: "annot-order-many", items, to: "front" }).then(() => annotator.reload(pages)) },
     { label: "Send to back", run: () => edit({ op: "annot-order-many", items, to: "back" }).then(() => annotator.reload(pages)) },
@@ -1138,6 +1142,7 @@ function showStyleFields(k: string): void {
     font: k === "text" || k === "freetext" || k === "add-text" || k === "callout",
     family: k === "text" || k === "freetext" || k === "add-text" || k === "callout",
     stamp: k === "stamp",
+    type: typeKinds(k).length > 0,
     opacity: k !== "select" && k !== "snapshot",
   };
   for (const el of document.querySelectorAll<HTMLElement>(".style-field")) el.hidden = !visible[el.dataset.for!];
@@ -1160,8 +1165,9 @@ function steadyMarkupBar(): void {
   const was = parts.map((p) => p.hidden);
   bar.style.minHeight = "";
   let h = 0;
-  for (const k of ["line", "rect", "callout", "stamp", "ink", "add-text"]) {
-    showStyleFields(k);
+  for (const k of ["line", "rect", "callout", "stamp", "ink", "add-text", "m-area", "selected-measure"]) {
+    showStyleFields(k === "selected-measure" ? "polygon" : k);
+    if (k === "selected-measure") measurementFields();
     h = Math.max(h, bar.offsetHeight);
   }
   parts.forEach((p, i) => (p.hidden = was[i]));
@@ -3455,6 +3461,77 @@ $("pages").addEventListener("click", (e) => {
 
 // ---- Takeoff panel ---------------------------------------------------------------
 
+const NEW_TYPE = "__new";
+
+/**
+ * What the Markup bar's Type picker is for: the one selected measurement that can
+ * take a type, or else the measuring tool in use (whose type is sticky).
+ */
+function typeTarget(): { kinds: TakeoffKind[]; mark: AnnotData | null } {
+  const sel = annotator.selections;
+  if (sel.length === 1 && sel[0].measure && TAKEOFF_KINDS.includes(sel[0].measure.kind)) {
+    return { kinds: [sel[0].measure.kind as TakeoffKind], mark: sel[0] };
+  }
+  return { kinds: sel.length ? [] : typeKinds(annotator.tool), mark: null };
+}
+
+/** A selected measurement shows its Type in place of line style and fill (which its type decides). */
+function measurementFields(): void {
+  for (const el of document.querySelectorAll<HTMLElement>('.style-field[data-for="dash"], .style-field[data-for="fill"]')) el.hidden = true;
+  document.querySelector<HTMLElement>('.style-field[data-for="type"]')!.hidden = false;
+}
+
+/** Fill in the Type picker (and show it) for the tool or selected measurement. */
+function showTypePicker(): void {
+  if (!typesReady) return;
+  const field = document.querySelector<HTMLElement>('.style-field[data-for="type"]')!;
+  const sel = $<HTMLSelectElement>("style-type");
+  const { kinds, mark } = typeTarget();
+  field.hidden = !kinds.length;
+  if (!kinds.length) return;
+  if (mark) measurementFields();
+  const types = kinds.flatMap((k) => takeoff.itemsOf(k));
+  const current = mark ? types.find((t) => t.name === mark.measure!.subject)?.id ?? (mark.measure!.subject ? "?" : "") : takeoff.current?.id ?? "";
+  sel.replaceChildren(
+    new Option("No type", ""),
+    ...(current === "?" ? [new Option(mark!.measure!.subject!, "?")] : []),
+    ...types.map((t) => new Option(kinds.length > 1 ? `${t.name} (${TYPE_KIND_NAMES[t.kind]})` : t.name, t.id)),
+    new Option("New type…", NEW_TYPE),
+  );
+  sel.value = current;
+  sel.disabled = !!mark && !mark.editable;
+  const t = types.find((x) => x.id === current);
+  field.style.setProperty("--type-color", t ? toHex(t.color) : "transparent");
+  field.classList.toggle("typed", !!t);
+}
+
+$("style-type").addEventListener("change", async (e) => {
+  const sel = e.target as HTMLSelectElement;
+  const { kinds, mark } = typeTarget();
+  if (!kinds.length) return;
+  let item: TakeoffItem | null = null;
+  if (sel.value === NEW_TYPE) {
+    item = await takeoff.editItem(null, { kind: kinds[0] });
+    if (!item) return showTypePicker();
+  } else if (sel.value === "?") return;
+  else item = kinds.flatMap((k) => takeoff.itemsOf(k)).find((t) => t.id === sel.value) ?? null;
+  if (mark) {
+    await takeoff.setType([{ page: mark.page, id: mark.id }], item);
+    return showTypePicker();
+  }
+  const tool = annotator.tool;
+  // A volume type picked with Dynamic fill stays with Dynamic fill; anything else goes with its own tool.
+  if (item && !typeKinds(tool).includes(item.kind)) annotator.setTool(`m-${item.kind}` as ToolId);
+  takeoff.useType(annotator.tool, item);
+  if (item) {
+    await annotator.setStyle({ color: item.color });
+    refreshStyle();
+  }
+  showTypePicker();
+  const hint = (coarsePointer.matches && TOUCH_HINTS[annotator.tool]) || TOOL_HINTS[annotator.tool] || "";
+  setHint(item ? `Type: ${item.name} · ${hint}` : hint, annotator.tool);
+});
+
 const TAKEOFF_KINDS = ["distance", "perimeter", "area", "volume", "count"];
 
 const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
@@ -3476,7 +3553,8 @@ const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
     annotator.select(null);
     annotator.setTool(`m-${item.kind}` as ToolId);
     void annotator.setStyle({ color: item.color });
-    setHint(`Takeoff: ${item.name} · ${(coarsePointer.matches && TOUCH_HINTS[annotator.tool]) || TOOL_HINTS[annotator.tool] || ""}`);
+    showTypePicker();
+    setHint(`Type: ${item.name} · ${(coarsePointer.matches && TOUCH_HINTS[annotator.tool]) || TOOL_HINTS[annotator.tool] || ""}`);
     if (window.matchMedia("(max-width: 720px)").matches) {
       $("sidebar").classList.remove("open-mobile");
       $("toggle-sidebar").setAttribute("aria-pressed", "false");
@@ -3493,6 +3571,8 @@ const takeoff: TakeoffPanel = new TakeoffPanel(engine, $("takeoff"), {
     }
   },
 });
+
+typesReady = true;
 
 // ---- Visual search -----------------------------------------------------------------
 

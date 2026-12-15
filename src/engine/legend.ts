@@ -106,26 +106,61 @@ export function legendRows(page: mupdf.PDFPage, legend?: mupdf.PDFAnnotation | n
     let unit = "";
     let value = 0;
     let kind: string | undefined;
+    let typed = false;
     if (m.isArray() && m.length >= 3) {
       kind = m.get(2).asString();
-      label = subj && subj !== "Measurement" ? subj : MEASURE_NAMES[kind] ?? kind;
+      typed = !!subj && subj !== "Measurement";
+      label = typed ? subj : MEASURE_NAMES[kind] ?? kind;
       unit = m.get(1).asString();
       value = m.get(0).asNumber();
     } else {
       const cloudy = o.get("BE").isDictionary() && o.get("BE").get("S").isName() && o.get("BE").get("S").asName() === "C";
       label = subj && !/^(Rectangle|Square|Circle|Ellipse|Polygon|Line|Ink|Stamp|Highlight|Text|FreeText)$/i.test(subj) ? subj : cloudy ? "Cloud" : TYPE_NAMES[type] ?? type;
     }
-    const key = `${label}|${unit}|${color.map((v) => v.toFixed(2)).join(",")}`;
+    // A type is one row whatever colour each of its markups ended up with; other markups go by colour.
+    const key = typed ? `${label}|${unit}|type` : `${label}|${unit}|${color.map((v) => v.toFixed(2)).join(",")}`;
     let r = rows.get(key);
     if (!r) {
       const fmt = kind ? readFormat(o.get("SPDFLabelFmt").isString() ? o.get("SPDFLabelFmt").asString() : null) : null;
-      r = { key, label, type: kind === "count" ? "Count" : type, color, fill, n: 0, total: 0, unit, ...(kind ? { kind, format: fmt } : {}) };
+      r = { key, label, type: kind === "count" ? "Count" : type, color, fill, n: 0, total: 0, unit, ...(kind ? { kind, format: fmt } : {}), ...(typed ? { typed } : {}) };
       rows.set(key, r);
     }
     r.n++;
     r.total += value;
   }
-  return [...rows.values()].sort((a, b) => a.label.localeCompare(b.label));
+  const list = [...rows.values()].sort((a, b) => a.label.localeCompare(b.label));
+  return [...list, ...typeTotals(list)];
+}
+
+/**
+ * When a page has types, a total for each kind of measurement split into more than one
+ * row (say three roof surfaces: "Total area"), after the rows it adds up.
+ */
+export function typeTotals(rows: LegendRow[]): LegendRow[] {
+  const groups = new Map<string, LegendRow[]>();
+  for (const r of rows) {
+    if (!r.kind || r.kind === "angle" || r.type === "Total") continue;
+    const k = `${r.kind}|${r.unit}`;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const out: LegendRow[] = [];
+  for (const [k, g] of groups) {
+    if (g.length < 2 || !g.some((r) => r.typed)) continue;
+    const kind = g[0].kind!;
+    out.push({
+      key: `total|${k}`,
+      label: `Total ${(MEASURE_NAMES[kind] ?? kind).toLowerCase()}`,
+      type: "Total",
+      color: [0, 0, 0],
+      fill: null,
+      n: g.reduce((t, r) => t + r.n, 0),
+      total: g.reduce((t, r) => t + r.total, 0),
+      unit: g[0].unit,
+      kind,
+      format: g[0].format,
+    });
+  }
+  return out;
 }
 
 function safe<T>(fn: () => T, fallback: T): T {
