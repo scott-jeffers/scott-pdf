@@ -61,6 +61,18 @@ for (const name of DEVICES) {
     check(rows === 1, `${tag} markup tools fit on one row`, `${rows} rows`);
     const rail = await page.evaluate(() => { const r = document.getElementById("tool-rail").getBoundingClientRect(); return { bottom: Math.round(r.bottom), vh: innerHeight }; });
     check(rail.bottom === rail.vh, `${tag} the tool rail runs along the bottom`, JSON.stringify(rail));
+    // Snap is the last button on the rail, right after My tools, not on a row of its own up top.
+    const snap = await page.evaluate(() => {
+      const kids = [...document.getElementById("tool-rail").children];
+      const at = kids.findIndex((k) => k.contains(document.getElementById("snap-btn")));
+      return { at, last: kids.length - 1, afterChest: kids[at - 1]?.dataset.family === "chest" };
+    });
+    check(snap.at === snap.last && snap.afterChest, `${tag} Snap is last on the tool rail, after My tools`, JSON.stringify(snap));
+    // With Select in hand there are no settings: the Markup bar is just the hint line.
+    await page.evaluate(() => document.querySelector('[data-tool="select"]').click());
+    await wait(300);
+    const bar = await page.evaluate(() => document.getElementById("markup-bar").offsetHeight);
+    check(bar <= 40, `${tag} Markup bar is one line with Select`, `${bar}px`);
   }
   // Menus stay on screen.
   await page.click("#tools-btn");
