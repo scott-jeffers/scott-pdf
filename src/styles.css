@@ -3607,7 +3607,9 @@ body { -webkit-touch-callout: none; }
   box-sizing: border-box;
   border: 1.5px solid var(--focus);
   background: #fff;
-  cursor: move;
+  /* The pointer arrow, like the mid-side handles: a point is something to pick up,
+     not the whole markup to move (the move cursor stays for the body). */
+  cursor: default;
   touch-action: none;
   z-index: 2;
 }
