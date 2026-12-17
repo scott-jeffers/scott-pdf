@@ -20,6 +20,7 @@ import { preparePrint, printRoute } from "./print";
 import { openForm, type FormValues } from "./dialog";
 import { MarkupsList } from "./markupslist";
 import { PageTree } from "./pagetree";
+import { FormatPanel } from "./formatpanel";
 import { SetsPanel } from "./sets";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, HatchPattern, OutlineInput, PageScale, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
@@ -226,6 +227,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     comments.refresh();
     markupsList.refresh();
     pageTree.refresh();
+    formatPanel.refreshSoon();
     takeoff.refresh();
   },
   onToolChange: (tool, style) => {
@@ -238,6 +240,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     queueMicrotask(() => {
       markupsList.showSelection(annotator.selectedItems);
       pageTree.showSelection(annotator.selectedItems);
+      formatPanel.refresh();
     });
     if (a)
       showStyle(
@@ -1001,6 +1004,28 @@ const pageTree: PageTree = new PageTree(engine, $("thumbs"), {
   openList: () => markupsList.toggle(true),
 });
 
+const formatPanel: FormatPanel = new FormatPanel($("format-panel"), {
+  edit: (op) => edit(op),
+  selections: () => (state.info ? annotator.selections : []),
+  select: async (page, id) => {
+    await annotator.reload([page]);
+    annotator.select({ page, id });
+  },
+  setColor: (c) => annotator.setStyle({ color: c }),
+  editLabel: (a) => void editMeasureLabel(a),
+  editProps: (a) => void editMeasureProps(a),
+  currency: () => {
+    try {
+      return localStorage.getItem("scottpdf.currency") || "$";
+    } catch {
+      return "$";
+    }
+  },
+  swatches: () => [...document.querySelectorAll<HTMLElement>(".swatches .swatch")].map((b) => b.dataset.color!),
+});
+$("format-btn").addEventListener("click", () => formatPanel.toggle());
+formatPanel.restore();
+
 const comments: CommentsPanel = new CommentsPanel(engine, $("comments"), {
   openList: () => markupsList.toggle(true),
   edit: (op) => edit(op),
@@ -1506,6 +1531,7 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
     comments.clear();
     markupsList.clear();
     pageTree.clear();
+    formatPanel.refresh();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -1560,6 +1586,7 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
     comments.clear();
     markupsList.clear();
     pageTree.clear();
+    formatPanel.refresh();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -1637,6 +1664,7 @@ function showWelcome(): void {
   comments.clear();
   markupsList.clear();
   pageTree.clear();
+  formatPanel.refresh();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -1720,6 +1748,7 @@ function pagesChanged(op: EditOp): true | number[] {
     case "annot-order":
     case "measure":
     case "measure-label":
+    case "measure-kind":
     case "measure-props":
     case "measure-cutout":
     case "legend-add":
@@ -1771,6 +1800,7 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true, m
     comments.refresh();
     markupsList.refresh();
     pageTree.refresh();
+    formatPanel.refreshSoon();
     takeoff.refresh();
     split.documentChanged(info);
   }
@@ -2471,6 +2501,9 @@ window.addEventListener("keydown", (e) => {
   } else if (e.altKey && !mod && e.code === "KeyL") {
     e.preventDefault();
     markupsList.toggle();
+  } else if (e.altKey && !mod && e.code === "KeyF") {
+    e.preventDefault();
+    formatPanel.toggle();
   } else if (mod && e.shiftKey && key === "o") {
     e.preventDefault();
     setOrganize(!organizer.isOpen);
@@ -2719,6 +2752,7 @@ async function openStored(id: string): Promise<void> {
     comments.clear();
     markupsList.clear();
     pageTree.clear();
+    formatPanel.refresh();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -3365,6 +3399,7 @@ const SHORTCUTS: [string, string][] = [
   ["Double-click a markup", "Edit its text"],
   ["←/→, J/K, Home/End", "Previous / next page, first / last"],
   ["Alt+L", "Markups list (a sortable table of every markup)"],
+  ["Alt+F", "Format panel (colour, label and price of the selected markup)"],
   ["Ctrl+Shift+O", "Organize pages"],
   ["Del", "Delete selected markup or pages"],
   ["Esc", "Back to Select, close panels"],
