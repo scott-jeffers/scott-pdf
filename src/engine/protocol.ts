@@ -493,6 +493,8 @@ export interface TextBlock {
   ocr?: boolean;
   /** Horizontal scale of the letters, when recognized text is narrower than the font (1 = normal). */
   stretch?: number;
+  /** The colour behind the text (paper, or a coloured band), so the editor can sit on the page unseen. */
+  backdrop?: [number, number, number];
 }
 
 export interface StructLine {

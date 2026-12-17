@@ -2357,7 +2357,7 @@ export class Annotator {
   private onKey(e: KeyboardEvent): void {
     if (document.querySelector("dialog[open], .context-menu")) return;
     const t = e.target as HTMLElement;
-    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable) return;
     if (this.poly && this.poly.pts.length > 0 && /^[0-9.]$/.test(e.key) && this.tool !== "m-angle" && this.tool !== "m-cutout") {
       e.preventDefault();
       e.stopPropagation();

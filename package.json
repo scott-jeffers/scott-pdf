@@ -21,6 +21,7 @@
     "test:sticky": "node tests/e2e/sticky-tools.mjs",
     "test:tree": "node tests/e2e/page-tree.mjs",
     "test:format": "node tests/e2e/format-panel.mjs",
+    "test:textedit": "node tests/e2e/text-in-place.mjs",
     "bench:vsearch": "vite-node tests/vsearch/bench.ts"
   },
   "dependencies": {
