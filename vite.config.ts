@@ -44,7 +44,8 @@ export default defineConfig({
         // When the person presses Update, the new version takes over open windows.
         clientsClaim: true,
         // The MuPDF engine is about 10 MB; cache it so the app works offline.
-        globPatterns: ["**/*.{js,css,html,svg,png,wasm}"],
+        // The demo plans are small (about 45 KB together), so they work offline too.
+        globPatterns: ["**/*.{js,css,html,svg,png,wasm}", "demo/*.pdf"],
         // OCR files are large; cache them the first time OCR is used instead.
         // OCR and the Office converters are large; cache them the first time
         // they're used rather than on the first visit.

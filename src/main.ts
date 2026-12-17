@@ -1814,6 +1814,26 @@ async function confirmDiscard(): Promise<boolean> {
 
 $("open-btn").addEventListener("click", () => void chooseFiles());
 $("welcome-open").addEventListener("click", () => void chooseFiles());
+
+/** Demo plans ship with the app (public/demo/) so people can try the tools without a file of their own. */
+async function openDemo(name: string): Promise<void> {
+  setLoading(`Opening ${name}…`);
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}demo/${name}`);
+    if (!res.ok) throw new Error(`The demo file didn't load (${res.status}).`);
+    const file = new File([await res.blob()], name, { type: "application/pdf" });
+    setLoading(null);
+    await openFiles([file]);
+  } catch (err) {
+    console.error(err);
+    toast(`Couldn't open the demo. ${errorText(err)}`);
+  } finally {
+    setLoading(null);
+  }
+}
+for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-demo]")) {
+  btn.addEventListener("click", () => void openDemo(btn.dataset.demo!));
+}
 fileInput.addEventListener("change", () => {
   const files = Array.from(fileInput.files ?? []);
   fileInput.value = "";
