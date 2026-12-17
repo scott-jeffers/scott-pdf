@@ -878,17 +878,20 @@ export const TOOLS: Tool[] = [
         ctx.toast(stopped ? "Stopped. No pages were changed." : "No text was found on those pages.");
         return;
       }
-      const info = (await ctx.edit({ op: "ocr-text", pages: results })) as { count?: number } | null;
+      const info = (await ctx.edit({ op: "ocr-text", pages: results })) as { count?: number; report?: { alreadyText?: number } } | null;
       if (!info) return;
       // Words already on the page as real text aren't added twice.
       const added = info.count ?? total;
+      const already = info.report?.alreadyText ?? 0;
       const withText = results.filter((r) => r.words.length).length;
       ctx.toast(
         stopped
           ? `Stopped. The ${withText} page${withText === 1 ? "" : "s"} already done ${withText === 1 ? "is" : "are"} now searchable; to finish the rest, run OCR again with “Skip pages that already have text” ticked.`
           : !added
-            ? "That text was already on the page, so nothing was added."
-            : `Recognized ${added.toLocaleString()} words on ${withText} page${withText === 1 ? "" : "s"}. They're now searchable.`,
+            ? already
+              ? "This text is already real text (as in graphs and documents saved straight to PDF), so there was nothing to recognize. To change it, choose Edit, then Edit text, and click the words."
+              : "That text was already on the page, so nothing was added."
+            : `Recognized ${added.toLocaleString()} word${added === 1 ? "" : "s"} on ${withText} page${withText === 1 ? "" : "s"}. They're now searchable, and Edit text can change them.`,
       );
     },
   },
