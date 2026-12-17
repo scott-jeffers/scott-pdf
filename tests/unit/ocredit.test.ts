@@ -77,3 +77,51 @@ describe("editing recognized (OCR) text", () => {
     expect(w).toBeGreaterThan(45);
   });
 });
+
+// Real lettering, rendered and "scanned": regular and bold labels.
+function scannedLabels(): mupdf.PDFDocument {
+  const src = new mupdf.PDFDocument();
+  const res = src.newDictionary();
+  const fonts = src.newDictionary();
+  fonts.put("R", src.addSimpleFont(new mupdf.Font("Helvetica")));
+  fonts.put("B", src.addSimpleFont(new mupdf.Font("Helvetica-Bold")));
+  res.put("Font", fonts);
+  src.insertPage(-1, src.addPage([0, 0, 400, 200], 0, res, "BT /R 12 Tf 40 150 Td (Release notes) Tj ET BT /B 12 Tf 40 60 Td (Release graph) Tj ET"));
+  const pix = src.loadPage(0).toPixmap(mupdf.Matrix.scale(200 / 72, 200 / 72), mupdf.ColorSpace.DeviceGray, false);
+  const doc = new mupdf.PDFDocument();
+  const r = doc.newDictionary();
+  const x = doc.newDictionary();
+  x.put("Im0", doc.addImage(new mupdf.Image(pix)));
+  r.put("XObject", x);
+  doc.insertPage(-1, doc.addPage([0, 0, 400, 200], 0, r, "q 400 0 0 200 0 0 cm /Im0 Do Q\n"));
+  // Rough word boxes, as OCR gives them (page space, y down).
+  const words = [
+    { text: "Release", x: 40, y: 39, width: 42, height: 13 },
+    { text: "notes", x: 85, y: 39, width: 30, height: 13 },
+    { text: "Release", x: 40, y: 129, width: 46, height: 13 },
+    { text: "graph", x: 89, y: 129, width: 33, height: 13 },
+  ];
+  applyEdit(doc, { op: "ocr-text", pages: [{ page: 0, words }] } as never);
+  return doc;
+}
+
+describe("keeping the weight of recognized lettering", () => {
+  it("reads bold from the scanned strokes, and regular stays regular", () => {
+    const doc = scannedLabels();
+    const reg = blockAt(doc, 0, 60, 45)!;
+    const bold = blockAt(doc, 0, 60, 135)!;
+    expect(reg.ocr && bold.ocr).toBe(true);
+    expect(reg.bold).toBe(false);
+    expect(bold.bold).toBe(true);
+    expect(bold.displayFont).toBe("Helvetica-Bold");
+  });
+
+  it("retypes bold lettering in a bold font", () => {
+    const doc = scannedLabels();
+    const b = blockAt(doc, 0, 60, 135)!;
+    applyEdit(doc, { op: "text-block-replace", page: 0, block: b, text: "Release chart" } as never);
+    const nb = blockAt(doc, 0, 60, 135)!;
+    expect(nb.text).toBe("Release chart");
+    expect(nb.bold).toBe(true);
+  });
+});

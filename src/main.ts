@@ -805,7 +805,7 @@ const FONT_CSS: Record<string, string> = { sans: "Helvetica, Arial, sans-serif",
 
 async function openTextEditor(page: number, x: number, y: number, mode: "edit" | "add", style: Style): Promise<void> {
   if (!state.info) return;
-  document.querySelector(".text-editor")?.remove();
+  document.querySelector(".text-editor-box, .text-editor")?.remove();
   const layer = viewer.pageLayer(page);
   if (!layer) return;
 
@@ -822,70 +822,182 @@ async function openTextEditor(page: number, x: number, y: number, mode: "edit" |
     toast("Editing rotated or vertical text isn't supported yet.");
     return;
   }
+  // Edit in place: the text keeps its own font, size and spot, with a thin outline round
+  // just that text and the cursor where you clicked (like typing on a graph in LDGraph).
   const box = document.createElement("div");
   box.className = "text-editor-box";
-  Object.assign(box.style, { left: `${block.rect.x - 2}px`, top: `${block.rect.y - 2}px`, width: `${block.rect.width + 4}px` });
+  Object.assign(box.style, { left: `${block.rect.x}px`, top: `${block.rect.y}px`, width: `${block.rect.width}px` });
   const ed = document.createElement("div");
   ed.className = "text-editor paragraph";
   ed.contentEditable = "plaintext-only";
   ed.spellcheck = true;
   ed.setAttribute("role", "textbox");
   ed.setAttribute("aria-multiline", "true");
-  ed.setAttribute("aria-label", "Edit paragraph");
+  ed.setAttribute("aria-label", "Edit text");
   ed.textContent = block.text;
+  const look = { bold: block.bold, italic: block.italic, color: block.color };
   Object.assign(ed.style, {
     width: `${block.rect.width}px`,
     minHeight: `${block.rect.height}px`,
-    padding: "2px",
     fontSize: `${block.size}px`,
     lineHeight: `${block.lineGap}px`,
     fontFamily: FONT_CSS[block.family],
-    fontWeight: block.bold ? "bold" : "normal",
-    fontStyle: block.italic ? "italic" : "normal",
     color: css(block.color),
     textAlign: block.align,
+    background: css(block.backdrop ?? [1, 1, 1]),
   });
+  const showLook = () => {
+    ed.style.fontWeight = look.bold ? "bold" : "normal";
+    ed.style.fontStyle = look.italic ? "italic" : "normal";
+    ed.style.color = css(look.color);
+  };
+  showLook();
   if (block.ocr) {
     // A recognized label is one line that grows as you type, in lettering narrowed to match the scan.
     const k = block.stretch ?? 1;
-    Object.assign(ed.style, { whiteSpace: "pre", width: "max-content", minWidth: `${block.rect.width / k + 4}px`, transform: k === 1 ? "" : `scaleX(${k})`, transformOrigin: "0 0" });
+    Object.assign(ed.style, { whiteSpace: "pre", width: "max-content", minWidth: `${block.rect.width / k}px`, transform: k === 1 ? "" : `scaleX(${k})`, transformOrigin: "0 0" });
     box.style.width = "max-content";
   }
-  const bar = document.createElement("div");
-  bar.className = "text-editor-bar";
-  bar.textContent = `${block.ocr ? "Recognized text" : block.displayFont} · ${block.size} pt${block.mixedStyles ? " · mixed styles become the main style" : ""} · Ctrl+Enter to save · Esc to cancel`;
-  box.append(bar, ed);
+
+  // A small chip above: the font, bold, italic, colour and Done. It stays the same size at any zoom.
+  const chip = document.createElement("div");
+  chip.className = "text-chip";
+  chip.style.transform = `scale(${1 / viewer.scale})`;
+  // Near the top of the page there's no room above: show it below the text.
+  if (block.rect.y * viewer.scale < 44) chip.classList.add("below");
+  const fontLabel = `${block.ocr ? "Recognized text" : block.displayFont} · ${Math.round(block.size * 10) / 10} pt`;
+  chip.innerHTML = `
+    <span class="tc-font" title="${block.mixedStyles ? "Mixed styles become the main style" : ""}">${fontLabel.replace(/</g, "&lt;")}</span>
+    <span class="tc-sep"></span>
+    <button type="button" class="tc-b" data-act="bold" aria-label="Bold" title="Bold (Ctrl+B)">B</button>
+    <button type="button" class="tc-i" data-act="italic" aria-label="Italic" title="Italic (Ctrl+I)">I</button>
+    <label class="tc-colour" title="Colour"><input type="color" aria-label="Text colour" /></label>
+    <span class="tc-sep"></span>
+    <button type="button" class="tc-done" data-act="done" title="Save (Ctrl+Enter) · Esc cancels">Done</button>`;
+  const colourIn = chip.querySelector<HTMLInputElement>("input")!;
+  const swatch = chip.querySelector<HTMLElement>(".tc-colour")!;
+  const showChip = () => {
+    chip.querySelector(".tc-b")!.setAttribute("aria-pressed", String(look.bold));
+    chip.querySelector(".tc-i")!.setAttribute("aria-pressed", String(look.italic));
+    colourIn.value = toHex(look.color);
+    swatch.style.background = toHex(look.color);
+  };
+  showChip();
+  box.append(chip, ed);
   layer.append(box);
-  // Show the paragraph in the PDF's own font where the browser can load it.
-  void loadPdfFont(page, block.fontName).then((family) => {
-    if (family) ed.style.fontFamily = `"${family}", ${FONT_CSS[block.family]}`;
-  });
+  // Show the text in the PDF's own font where the browser can load it.
+  const fontReady = block.fontName
+    ? loadPdfFont(page, block.fontName).then((family) => {
+        if (family) ed.style.fontFamily = `"${family}", ${FONT_CSS[block.family]}`;
+      })
+    : Promise.resolve();
+
+  // The cursor goes where you clicked (again once the PDF's font is in, if nothing was typed yet).
+  const caretAt = () => {
+    const lr = layer.getBoundingClientRect();
+    const k = lr.width / (state.info?.pages[page]?.width || lr.width);
+    const cx = lr.left + x * k;
+    const cy = lr.top + Math.min(Math.max(y, block.rect.y + 1), block.rect.y + block.rect.height - 1) * k;
+    const doc = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
+    let node: Node | null = null;
+    let offset = 0;
+    if (doc.caretPositionFromPoint) {
+      const p = doc.caretPositionFromPoint(cx, cy);
+      if (p) ({ offsetNode: node, offset } = p);
+    } else {
+      const r = document.caretRangeFromPoint?.(cx, cy);
+      if (r) ({ startContainer: node, startOffset: offset } = r);
+    }
+    const sel = window.getSelection();
+    if (!sel) return;
+    if (node && ed.contains(node)) sel.collapse(node, offset);
+    else {
+      sel.selectAllChildren(ed);
+      sel.collapseToEnd();
+    }
+  };
   ed.focus();
-  window.getSelection()?.selectAllChildren(ed);
+  caretAt();
+  let typed = false;
+  ed.addEventListener("input", () => (typed = true), { once: true });
+  void fontReady.then(() => {
+    if (!typed && document.activeElement === ed) caretAt();
+  });
+
   let done = false;
+  let picking = false;
+  const styled = () => look.bold !== block.bold || look.italic !== block.italic || toHex(look.color) !== toHex(block.color);
   const finish = async (commit: boolean) => {
     if (done) return;
     done = true;
     const text = (ed.innerText ?? "").replace(/\n+$/, "").replace(/\u00a0/g, " ");
     box.remove();
-    if (!commit || text === block.text) return;
-    const info = await edit({ op: "text-block-replace", page, block, text });
+    if (!commit || (text === block.text && !styled())) return;
+    // A new weight or slant needs a standard font: the PDF's own font has just its one style.
+    const restyled = look.bold !== block.bold || look.italic !== block.italic;
+    const target = { ...block, bold: look.bold, italic: look.italic, color: look.color, ...(restyled ? { fontName: "" } : {}) };
+    const info = await edit({ op: "text-block-replace", page, block: target, text });
     const r = info?.report as { substituted?: number; extraLines?: number } | undefined;
     const notes: string[] = [];
     if (r?.substituted) notes.push(`${r.substituted} ${r.substituted === 1 ? "character wasn't" : "characters weren't"} in the original font (${block.displayFont}), so a similar standard font was used for ${r.substituted === 1 ? "it" : "them"}.`);
     if (r?.extraLines) notes.push(`The paragraph is now ${r.extraLines} ${r.extraLines === 1 ? "line" : "lines"} longer and may overlap what's below.`);
     if (notes.length) toast(notes.join(" "));
   };
+  const toggle = (what: "bold" | "italic") => {
+    look[what] = !look[what];
+    showLook();
+    showChip();
+  };
+  // Buttons on the chip don't take the cursor out of the text.
+  chip.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    if (!(e.target as HTMLElement).closest("label")) e.preventDefault();
+    else picking = true;
+  });
+  chip.addEventListener("mousedown", (e) => {
+    if (!(e.target as HTMLElement).closest("label")) e.preventDefault();
+  });
+  chip.addEventListener("click", (e) => {
+    const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
+    if (act === "bold" || act === "italic") {
+      toggle(act);
+      ed.focus();
+    } else if (act === "done") void finish(true);
+  });
+  colourIn.addEventListener("input", () => {
+    look.color = fromHex(colourIn.value);
+    showLook();
+    swatch.style.background = colourIn.value;
+  });
+  colourIn.addEventListener("change", () => {
+    picking = false;
+    ed.focus();
+  });
+  colourIn.addEventListener("blur", () => {
+    picking = false;
+    setTimeout(() => {
+      if (document.activeElement !== ed && !box.contains(document.activeElement)) void finish(true);
+    }, 0);
+  });
   ed.addEventListener("keydown", (e) => {
     e.stopPropagation();
+    const mod = e.ctrlKey || e.metaKey;
     if (e.key === "Escape") void finish(false);
-    else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    else if (e.key === "Enter" && (mod || block.ocr)) {
       e.preventDefault();
       void finish(true);
+    } else if (mod && (e.key === "b" || e.key === "i")) {
+      e.preventDefault();
+      toggle(e.key === "b" ? "bold" : "italic");
     }
   });
   box.addEventListener("pointerdown", (e) => e.stopPropagation());
-  ed.addEventListener("blur", () => void finish(true));
+  ed.addEventListener("blur", () => {
+    // Choosing a colour moves focus to the picker for a moment.
+    setTimeout(() => {
+      if (!picking && document.activeElement !== ed && !box.contains(document.activeElement)) void finish(true);
+    }, 0);
+  });
 }
 
 const pdfFonts = new Map<string, Promise<string | null>>();

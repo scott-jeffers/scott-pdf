@@ -85,7 +85,14 @@ function markHidden(page: mupdf.PDFPage, blocks: Line[][]): void {
  * Where the scanned lettering under a recognized line sits: its baseline, and
  * the font size whose capital (or x-) height matches it. Null if unclear.
  */
-function scannedInk(page: mupdf.PDFPage, bbox: mupdf.Rect, baseline: number, text: string): { baseline: number; size: number } | null {
+/**
+ * Stroke width ÷ text size above which scanned lettering counts as bold. Rendered and
+ * rescanned at 150–300 dpi, Helvetica and Times measure 0.084–0.107 and their bold
+ * faces 0.131–0.171.
+ */
+const BOLD_WEIGHT = 0.12;
+
+export function scannedInk(page: mupdf.PDFPage, bbox: mupdf.Rect, baseline: number, text: string): { baseline: number; size: number; weight: number } | null {
   const scale = 4;
   const [x0, y0, x1, y1] = bbox;
   const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [Math.floor(x0 * scale), Math.floor(y0 * scale), Math.ceil(x1 * scale), Math.ceil(y1 * scale)], false);
@@ -139,6 +146,29 @@ function scannedInk(page: mupdf.PDFPage, bbox: mupdf.Rect, baseline: number, tex
     }
     j = k + 1;
   }
+  // The tops of capitals and ascenders can be too sparse to pass (a phrase with one
+  // capital): rows of ink right above the band, up to an ascender's height, belong to it.
+  if (top > 0) {
+    const reach = Math.ceil((end - top) * 0.6);
+    let j = top;
+    while (j > 0 && top - (j - 1) <= reach && rows[j - 1] > 0) j--;
+    top = j;
+  }
+  // Stroke weight: the typical width of a dark run across the lettering (mostly the
+  // stems), so bold scanned lettering can stay bold when it's retyped.
+  const runs: number[] = [];
+  for (let j = Math.max(0, top); j < end; j++) {
+    let run = 0;
+    for (let i = 0; i <= w; i++) {
+      if (i < w && px[j * w + i] < 128) run++;
+      else if (run) {
+        runs.push(run);
+        run = 0;
+      }
+    }
+  }
+  runs.sort((a, b) => a - b);
+  const stroke = runs.length ? runs[Math.floor(runs.length / 2)] / scale : 0;
   pix.destroy();
   // Tops of capitals are sparse; descenders are sparser than the body of the letters.
   let bottom = -1;
@@ -150,7 +180,8 @@ function scannedInk(page: mupdf.PDFPage, bbox: mupdf.Rect, baseline: number, tex
   const inkH = (bottom - top) / scale;
   if (top < 0 || bottom <= top || inkH < 2 || inkH > (y1 - y0) * 1.05) return null;
   const tall = /[A-Z0-9bdfhklt]/.test(text);
-  return { baseline: Math.floor(y0 * scale) / scale + bottom / scale, size: inkH / (tall ? 0.72 : 0.52) };
+  const size = inkH / (tall ? 0.72 : 0.52);
+  return { baseline: Math.floor(y0 * scale) / scale + bottom / scale, size, weight: stroke / size };
 }
 
 /**
@@ -315,6 +346,7 @@ export function blockAt(doc: mupdf.PDFDocument, index: number, x: number, y: num
   let stretch = 1;
   let size = main.size;
   let firstBaseline = baselines[0];
+  let bold = isBold(main.font);
   if (ocr) {
     // OCR word boxes are rough, so size and place the new text from the scanned
     // lettering itself.
@@ -324,9 +356,11 @@ export function blockAt(doc: mupdf.PDFDocument, index: number, x: number, y: num
     if (ink) {
       size = ink.size;
       firstBaseline = ink.baseline;
+      // Recognized words come in one plain font: judge bold from the scanned strokes.
+      bold = ink.weight > BOLD_WEIGHT;
     }
     // Drawings often use narrow lettering: narrow the font to match each line's width.
-    const font = new mupdf.Font(standardFontFor({ family: familyOf(main.font), bold: false, italic: false }));
+    const font = new mupdf.Font(standardFontFor({ family: familyOf(main.font), bold, italic: false }));
     for (const l of lines) {
       const t = lineText(l);
       const natural = [...t].reduce((a, ch) => a + font.advanceGlyph(font.encodeCharacter(ch.codePointAt(0)!), 0), 0) * size;
@@ -335,10 +369,15 @@ export function blockAt(doc: mupdf.PDFDocument, index: number, x: number, y: num
     }
     stretch = Math.round(Math.max(0.6, stretch) * 100) / 100;
   }
+  const rect = ocr ? { x: x0 - ox, y: firstBaseline - oy - size * 0.95, width, height: size * 1.2 } : { x: x0 - ox, y: y0 - oy, width, height: y1 - y0 };
+  const bgPage = doc.loadPage(index);
+  const backdrop = backdropColor(bgPage, rect.x + ox - 2, rect.y + oy - 2, rect.width + 4, rect.height + 4);
+  bgPage.destroy();
   return {
     text,
+    backdrop,
     // Recognized text: the box where the scanned lettering is, as the editor shows it.
-    rect: ocr ? { x: x0 - ox, y: firstBaseline - oy - size * 0.95, width, height: size * 1.2 } : { x: x0 - ox, y: y0 - oy, width, height: y1 - y0 },
+    rect,
     lines: lines.map((l) => ({ x: l.bbox[0] - ox, y: l.bbox[1] - oy, width: l.bbox[2] - l.bbox[0], height: l.bbox[3] - l.bbox[1] })),
     x: x0 - ox,
     firstBaseline: firstBaseline - oy,
@@ -347,10 +386,11 @@ export function blockAt(doc: mupdf.PDFDocument, index: number, x: number, y: num
     ...(stretch < 1 ? { stretch } : {}),
     color: rgbOf(main.color),
     family: familyOf(main.font),
-    bold: isBold(main.font),
+    bold,
     italic: isItalic(main.font),
-    fontName,
-    displayFont: fontName.replace(/^[A-Z]{6}\+/, ""),
+    // Recognized text is retyped in a standard font (its invisible OCR font has no weight).
+    fontName: ocr ? "" : fontName,
+    displayFont: ocr ? standardFontFor({ family: familyOf(main.font), bold, italic: false }) : fontName.replace(/^[A-Z]{6}\+/, ""),
     align,
     mixedStyles: mixed && !ocr, // recognized words each have their own stretch, not a style
     horizontal,
@@ -622,6 +662,43 @@ function paperColor(page: mupdf.PDFPage, x: number, y: number, width: number, he
   const light = edge.slice(Math.floor(edge.length * 0.5));
   const avg = [0, 1, 2].map((k) => light.reduce((a, p) => a + p[k], 0) / light.length / 255);
   return [avg[0], avg[1], avg[2]];
+}
+
+/** The colour behind some text: the most common colour along a box just outside it (white paper, a coloured banner). */
+function backdropColor(page: mupdf.PDFPage, x: number, y: number, width: number, height: number): [number, number, number] {
+  const scale = 2;
+  const bbox: mupdf.Rect = [Math.floor(x * scale), Math.floor(y * scale), Math.ceil((x + width) * scale), Math.ceil((y + height) * scale)];
+  const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, bbox, false);
+  pix.clear(255);
+  const dev = new mupdf.DrawDevice(mupdf.Matrix.scale(scale, scale), pix);
+  page.run(dev, mupdf.Matrix.identity);
+  dev.close();
+  const pw = pix.getWidth();
+  const ph = pix.getHeight();
+  const px = pix.getPixels();
+  const bins = new Map<number, { n: number; sum: [number, number, number] }>();
+  const at = (i: number, j: number) => {
+    const o = (j * pw + i) * 3;
+    const key = ((px[o] >> 4) << 8) | ((px[o + 1] >> 4) << 4) | (px[o + 2] >> 4);
+    const b = bins.get(key) ?? { n: 0, sum: [0, 0, 0] as [number, number, number] };
+    b.n++;
+    b.sum[0] += px[o];
+    b.sum[1] += px[o + 1];
+    b.sum[2] += px[o + 2];
+    bins.set(key, b);
+  };
+  for (let i = 0; i < pw; i++) {
+    at(i, 0);
+    at(i, ph - 1);
+  }
+  for (let j = 1; j < ph - 1; j++) {
+    at(0, j);
+    at(pw - 1, j);
+  }
+  pix.destroy();
+  const top = [...bins.values()].sort((a, b) => b.n - a.n)[0];
+  if (!top) return [1, 1, 1];
+  return top.sum.map((v) => Math.round((v / top.n / 255) * 1000) / 1000) as [number, number, number];
 }
 
 /** Replace one line (find & replace, single-line edits) keeping its font. */

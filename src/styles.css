@@ -1918,21 +1918,64 @@ textarea.ff {
   position: static;
   white-space: pre-wrap;
   overflow-wrap: break-word;
-  box-sizing: border-box;
+  box-sizing: content-box;
+  padding: 0;
+  outline: 0.75px dashed var(--focus);
+  outline-offset: 1px;
+  box-shadow: none;
 }
 
-.text-editor-bar {
+/* The chip over text being edited in place: font, B, I, colour, Done (kept at screen size). */
+.text-chip {
   position: absolute;
   bottom: 100%;
-  left: 0;
-  margin-bottom: 3px;
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: var(--focus);
-  color: #fff;
-  font: 6.5px/1.4 system-ui, sans-serif;
+  left: -2px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 4px;
+  padding: 3px;
+  transform-origin: 0 100%;
+  border-radius: 7px;
+  background: #2a2a2a;
+  color: #e8e8e8;
+  font: 12px/1 system-ui, sans-serif;
   white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
+.text-chip.below {
+  top: 100%;
+  bottom: auto;
+  margin: 4px 0 0;
+  transform-origin: 0 0;
+}
+.text-chip .tc-font { padding: 4px 8px; color: #cfcfcf; }
+.text-chip .tc-sep { width: 1px; height: 16px; background: #4a4a4a; }
+.text-chip button {
+  min-width: 26px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: #e8e8e8;
+  font: inherit;
+  cursor: pointer;
+}
+.text-chip button:hover { background: #3a3a3a; }
+.text-chip button[aria-pressed="true"] { background: #4a4a4a; color: #fff; }
+.text-chip .tc-b { font-weight: 700; }
+.text-chip .tc-i { font-style: italic; font-family: Georgia, serif; }
+.text-chip .tc-done { color: #9fe6cc; font-weight: 600; }
+.text-chip .tc-colour {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  margin: 0 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #888;
+  cursor: pointer;
+}
+.text-chip .tc-colour input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
 .pdf-link {
   position: absolute;
