@@ -34,6 +34,13 @@ await page.goto(base);
 await page.click('[data-demo="market-4th-site-plans.pdf"]');
 await page.waitForSelector(".page.rendered", { timeout: 30000 });
 check((await page.textContent("#page-count")).includes("3"), "opens the 3-sheet demo plan from the start screen");
+if (!device) {
+  check((await page.textContent("#page-info-scale")) === 'Scale 1" = 10\'', "the page facts show the demo's built-in scale");
+  check(!(await page.isHidden("#demo-banner")), "the demo note shows");
+  await page.click("#zp-level");
+  await page.waitForTimeout(400);
+  check((await page.textContent("#zp-level")) === "100%", "the zoom pill goes back to 100%");
+}
 
 await page.setInputFiles("#file-input", fixture("report.pdf"));
 await page.waitForSelector(".page.rendered", { timeout: 30000 });

@@ -1475,6 +1475,7 @@ async function kindOf(file: File): Promise<FileKind | null> {
 async function openFiles(files: File[], handle: FileSystemFileHandleLike | null = null): Promise<void> {
   if (!files.length) return;
   if (!(await confirmDiscard())) return;
+  $("demo-banner").hidden = true;
   const convertKind = files.length === 1 && !fileKind(files[0]) ? sourceKind(files[0].name, files[0].type) : null;
   if (convertKind) return openConverted(files[0], convertKind);
   const kinds = await Promise.all(files.map(kindOf));
@@ -1625,6 +1626,7 @@ function showWelcome(): void {
     split.reset();
   $<HTMLButtonElement>("toggle-sidebar").disabled = true;
   document.body.classList.remove("has-doc");
+  $("demo-banner").hidden = true;
   $("welcome").hidden = false;
   $("doc-title").textContent = "";
   showSaveStatus(false);
@@ -1727,6 +1729,7 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true, m
   const before = state.info;
   state.info = info;
   invalidateFill();
+  updatePageInfo();
   if (reloadViews) {
     const samePages =
       !!before && before.pageCount === info.pageCount && before.pages.every((p, i) => p.width === info.pages[i].width && p.height === info.pages[i].height && p.x0 === info.pages[i].x0 && p.y0 === info.pages[i].y0);
@@ -1824,6 +1827,7 @@ async function openDemo(name: string): Promise<void> {
     const file = new File([await res.blob()], name, { type: "application/pdf" });
     setLoading(null);
     await openFiles([file]);
+    if (state.info && state.name === name) $("demo-banner").hidden = false;
   } catch (err) {
     console.error(err);
     toast(`Couldn't open the demo. ${errorText(err)}`);
@@ -1831,6 +1835,8 @@ async function openDemo(name: string): Promise<void> {
     setLoading(null);
   }
 }
+$("demo-save").addEventListener("click", () => $("save-copy-btn").click());
+$("demo-close").addEventListener("click", () => ($("demo-banner").hidden = true));
 for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-demo]")) {
   btn.addEventListener("click", () => void openDemo(btn.dataset.demo!));
 }
@@ -2218,9 +2224,46 @@ function updatePageControls(page: number, count: number): void {
   $("page-count").textContent = `/ ${count}`;
   $<HTMLButtonElement>("prev-page").disabled = page <= 0;
   $<HTMLButtonElement>("next-page").disabled = page >= count - 1;
+  updatePageInfo();
 }
 
+const PAPER_NAMES: [number, number, string][] = [
+  [8.5, 11, "Letter"], [8.5, 14, "Legal"], [11, 17, "Tabloid"], [18, 24, "ARCH C"], [22, 34, "ANSI D"], [24, 36, "ARCH D"], [30, 42, "ARCH E1"], [34, 44, "ANSI E"], [36, 48, "ARCH E"],
+  [210 / 25.4, 297 / 25.4, "A4"], [297 / 25.4, 420 / 25.4, "A3"], [420 / 25.4, 594 / 25.4, "A2"], [594 / 25.4, 841 / 25.4, "A1"], [841 / 25.4, 1189 / 25.4, "A0"],
+];
+
+/** "36 × 24 in (ARCH D)", or millimetres for A sizes. */
+function paperText(width: number, height: number): string {
+  const w = width / 72;
+  const h = height / 72;
+  const lo = Math.min(w, h);
+  const hi = Math.max(w, h);
+  const named = PAPER_NAMES.find(([a, b]) => Math.abs(a - lo) < 0.06 && Math.abs(b - hi) < 0.06);
+  if (named && named[2].startsWith("A") && !named[2].startsWith("ARCH")) return `${Math.round(w * 25.4)} × ${Math.round(h * 25.4)} mm (${named[2]})`;
+  const fmt = (n: number) => String(Math.round(n * 10) / 10);
+  return `${fmt(w)} × ${fmt(h)} in${named ? ` (${named[2]})` : ""}`;
+}
+
+/** The facts under the page: sheet, page number, paper size and scale (click the scale to change it). */
+function updatePageInfo(): void {
+  const info = state.info;
+  if (!info) return;
+  const page = Math.min(viewer.currentPage, info.pageCount - 1);
+  const size = info.pages[page];
+  const label = info.labels?.[page];
+  const parts = [label && label !== String(page + 1) ? label : "", `Page ${page + 1} of ${info.pageCount}`, size ? paperText(size.width, size.height) : ""];
+  $("page-info-text").textContent = parts.filter(Boolean).join(" · ");
+  const scale = info.scales[page];
+  const btn = $("page-info-scale");
+  btn.textContent = scale ? `Scale ${scale.label}` : "No scale set";
+  btn.classList.toggle("unset", !scale);
+  btn.title = scale ? "Change this page's scale" : "Set this page's scale so measurements are in real units";
+}
+$("page-info-scale").addEventListener("click", () => $("scale-btn").click());
+
 function updateZoomControls(zoom: number, mode: ZoomMode): void {
+  $("zp-level").textContent = `${Math.round(zoom * 100)}%`;
+  $("zp-fit").setAttribute("aria-pressed", String(mode === "fit-page"));
   if (mode === "custom") {
     const preset = Array.from(zoomSelect.options).find((o) => Math.abs(Number(o.value) - zoom) < 0.001);
     if (preset) {
@@ -2286,6 +2329,13 @@ pageInput.addEventListener("keydown", (e) => {
 $("prev-page").addEventListener("click", () => viewer.previous());
 $("next-page").addEventListener("click", () => viewer.next());
 $("zoom-in").addEventListener("click", () => viewer.zoomIn());
+$("zp-in").addEventListener("click", () => viewer.zoomIn());
+$("zp-out").addEventListener("click", () => viewer.zoomOut());
+$("zp-level").addEventListener("click", () => viewer.setZoom(1));
+$("zp-fit").addEventListener("click", () => {
+  viewer.setMode("fit-page");
+  rememberZoomMode("fit-page");
+});
 $("zoom-out").addEventListener("click", () => viewer.zoomOut());
 zoomSelect.addEventListener("change", () => {
   const v = zoomSelect.value;
@@ -2507,7 +2557,7 @@ function toast(message: string, action?: { label: string; run: () => void }): vo
     el.append(" ", b);
   }
   // Sit above whatever is docked at the bottom (the Markups list, the organizer's tips line,
-  // the tool rail on phones, where it runs along the bottom).
+  // the tool rail on phones, where it runs along the bottom.
   let bottom = 24;
   for (const id of ["markups-dock", "organizer", "tool-rail"]) {
     const dock = document.getElementById(id);
@@ -2637,6 +2687,7 @@ async function autosaveNow(): Promise<void> {
 }
 
 async function openStored(id: string): Promise<void> {
+  $("demo-banner").hidden = true;
   const doc = await session.get(id);
   if (!doc) {
     toast("That file is no longer in recent files.");
@@ -3303,7 +3354,7 @@ const SHORTCUTS: [string, string][] = [
   ["?", "This help"],
 ];
 
-async function showHelp(): Promise<void> {
+async function showHelp(whatsNew = false): Promise<void> {
   const dialog = document.createElement("dialog");
   dialog.className = "tool-dialog";
   dialog.classList.add("help-dialog");
@@ -3339,6 +3390,7 @@ async function showHelp(): Promise<void> {
   dialog.querySelector('[data-act="close"]')!.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => dialog.remove());
   dialog.showModal();
+  if (whatsNew) dialog.querySelector<HTMLButtonElement>('[data-act="new"]')!.click();
 }
 onThemeChange((_, dark) => {
   const label = dark ? "Switch to light mode" : "Switch to dark mode";
@@ -3348,6 +3400,13 @@ onThemeChange((_, dark) => {
 $("theme-btn").addEventListener("click", () => setThemePref(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"));
 
 $("help-btn").addEventListener("click", () => void showHelp());
+
+// Sidebar foot: the look, the privacy promise, and what's new.
+const lookSelect = $<HTMLSelectElement>("look-select");
+onThemeChange((pref) => (lookSelect.value = pref));
+lookSelect.addEventListener("change", () => setThemePref(lookSelect.value as ThemePref));
+$("whats-new-link").textContent = `Version ${VERSION} · what's new`;
+$("whats-new-link").addEventListener("click", () => void showHelp(true));
 
 window.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open], .context-menu")) return;
