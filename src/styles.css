@@ -4639,3 +4639,207 @@ dialog[data-moved]::backdrop {
   pointer-events: none;
   will-change: transform;
 }
+
+/* ---- Cues from LDGraph: captions, floating zoom, page facts, demo note, sidebar foot ---- */
+
+/* Desktop: each toolbar group gets a small caption under it (File, Edit, Pages, Page, View),
+   and zoom moves to a floating pill over the page. Phones keep the compact bar. */
+@media (min-width: 721px) {
+  :root {
+    --toolbar-h: 60px;
+  }
+  .toolbar {
+    padding-bottom: 12px;
+  }
+  .toolbar .group[data-caption] {
+    position: relative;
+  }
+  .toolbar .group[data-caption]::after {
+    content: attr(data-caption);
+    position: absolute;
+    top: calc(100% + 3px);
+    left: 0;
+    right: 8px;
+    text-align: center;
+    font-size: 10.5px;
+    line-height: 1;
+    color: var(--ink-3);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .toolbar #zoom-out,
+  .toolbar #zoom-select,
+  .toolbar #zoom-in {
+    display: none;
+  }
+}
+
+/* Pills and notes float over the page area. They are positioned, not grid items, so the
+   workspace grid places its panels exactly as before. */
+.zoom-pill,
+.page-info,
+.demo-banner {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--chrome) 94%, transparent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  font-size: 12.5px;
+}
+.zoom-pill {
+  right: 24px;
+  bottom: 18px;
+  padding: 3px;
+}
+body.markups-open .zoom-pill,
+body.markups-open .page-info {
+  bottom: calc(var(--dock-h, 260px) + 18px);
+}
+body.split-open .zoom-pill {
+  display: none;
+}
+.zoom-pill .icon-btn {
+  width: 30px;
+  height: 28px;
+}
+.zp-level,
+.zp-fit {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.zp-level {
+  min-width: 52px;
+}
+.zp-level:hover,
+.zp-fit:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.zp-fit[aria-pressed="true"] {
+  color: var(--accent-text);
+}
+.zp-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--line);
+}
+.page-info {
+  /* Clicks pass through the facts to the page; only the scale button takes them. */
+  pointer-events: none;
+  left: calc(var(--sidebar-w) + 16px);
+  bottom: 18px;
+  padding: 4px 4px 4px 10px;
+  gap: 8px;
+  color: var(--ink-2);
+  max-width: calc(100% - var(--sidebar-w) - 260px);
+  white-space: nowrap;
+  overflow: hidden;
+}
+#page-info-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.page-info-scale {
+  pointer-events: auto;
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+  cursor: pointer;
+}
+.page-info-scale:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.page-info-scale.unset {
+  color: var(--ink-3);
+}
+body.sidebar-collapsed .page-info {
+  left: 16px;
+  max-width: calc(100% - 260px);
+}
+.demo-banner {
+  top: 14px;
+  left: var(--sidebar-w);
+  right: 0;
+  width: max-content;
+  margin: 0 auto;
+  padding: 6px 6px 6px 14px;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  border-color: color-mix(in srgb, #2fb67c 55%, var(--line));
+  background: color-mix(in srgb, #2fb67c 14%, var(--chrome));
+  color: var(--ink);
+  font-size: 13px;
+}
+.demo-banner[hidden] {
+  display: none;
+}
+body:not(.has-doc) .zoom-pill,
+body:not(.has-doc) .page-info,
+body:not(.has-doc) .demo-banner,
+body.organizing .zoom-pill,
+body.organizing .page-info,
+body.presenting .zoom-pill,
+body.presenting .page-info,
+body.presenting .demo-banner {
+  display: none;
+}
+/* Phones keep zoom in the toolbar; the page facts would cover too much of a small screen. */
+@media (max-width: 720px) {
+  .zoom-pill,
+  .page-info {
+    display: none;
+  }
+  .demo-banner {
+    left: 0;
+    font-size: 12px;
+  }
+}
+
+.side-foot {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.side-foot p {
+  margin: 0;
+  line-height: 1.4;
+}
+.side-look {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink-2);
+}
+.side-look select {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--field-bg);
+  color: var(--field-ink);
+}
+.side-foot .link {
+  justify-self: start;
+  padding: 0;
+  font-size: 12px;
+}

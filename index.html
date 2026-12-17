@@ -27,7 +27,7 @@
         </button>
       </div>
 
-      <div class="group files">
+      <div class="group files" data-caption="File">
         <button class="btn" id="open-btn" title="Open a PDF or images (Ctrl+O)">
           <svg viewBox="0 0 24 24"><path d="M4 19V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2"/><path d="M4 19l2.5-7h15L19 19z"/></svg>
           Open
@@ -56,7 +56,7 @@
         </button>
       </div>
 
-      <div class="group doc-only">
+      <div class="group doc-only" data-caption="Edit">
         <button class="icon-btn" id="undo-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
           <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
         </button>
@@ -65,7 +65,7 @@
         </button>
       </div>
 
-      <div class="group doc-only modes">
+      <div class="group doc-only modes" data-caption="Pages">
         <button class="btn" id="organize-btn" title="Organize pages (Ctrl+Shift+O)" aria-pressed="false">
           <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>
           <span class="btn-label">Organize</span>
@@ -86,7 +86,7 @@
         </div>
       </div>
 
-      <div class="group doc-only view-only">
+      <div class="group doc-only view-only" data-caption="Page">
         <button class="icon-btn" id="prev-page" title="Previous page" aria-label="Previous page">
           <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>
         </button>
@@ -100,7 +100,7 @@
         </button>
       </div>
 
-      <div class="group doc-only view-only">
+      <div class="group doc-only view-only" data-caption="View">
         <button class="icon-btn" id="zoom-out" title="Zoom out (Ctrl+−)" aria-label="Zoom out">
           <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
         </button>
@@ -183,11 +183,33 @@
         <div class="tab-panel comments" id="comments" role="tabpanel" aria-labelledby="tab-comments" hidden></div>
         <div class="tab-panel comments takeoff" id="takeoff" role="tabpanel" aria-labelledby="tab-takeoff" hidden></div>
         <div class="tab-panel sets" id="sets" role="tabpanel" aria-labelledby="tab-sets" hidden></div>
+        <footer class="side-foot">
+          <label class="side-look">Look <select id="look-select"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Match system</option></select></label>
+          <p>Works offline. Your files never leave this device.</p>
+          <button class="link" type="button" id="whats-new-link"></button>
+        </footer>
       </aside>
 
       <section class="scroller" id="scroller" tabindex="0" aria-label="Document pages">
         <div class="pages" id="pages"></div>
       </section>
+
+      <div class="demo-banner" id="demo-banner" role="status" hidden>
+        <span><strong>Demo plan.</strong> Try Measure › Area and the Takeoff tab. Nothing here changes a real file.</span>
+        <button class="btn small" type="button" id="demo-save">Save a copy</button>
+        <button class="icon-btn" type="button" id="demo-close" title="Hide this note" aria-label="Hide this note"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="page-info" id="page-info">
+        <span id="page-info-text"></span>
+        <button type="button" class="page-info-scale" id="page-info-scale" title="Set this page's scale"></button>
+      </div>
+      <div class="zoom-pill" id="zoom-pill" role="group" aria-label="Zoom">
+        <button type="button" class="icon-btn" id="zp-out" title="Zoom out (Ctrl+−)" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <button type="button" class="zp-level" id="zp-level" title="Back to 100%">100%</button>
+        <button type="button" class="icon-btn" id="zp-in" title="Zoom in (Ctrl+=)" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <span class="zp-sep"></span>
+        <button type="button" class="zp-fit" id="zp-fit" title="Fit the page in the window" aria-pressed="false">Fit</button>
+      </div>
 
       <section class="markups-dock" id="markups-dock" aria-label="Markups list" hidden></section>
 
