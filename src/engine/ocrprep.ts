@@ -103,29 +103,70 @@ export interface PlacedWord {
   height: number;
 }
 
+/** Recognized words that are worth adding to a page, and how many were already there as real text. */
+export interface NewWords {
+  words: PlacedWord[];
+  /** Recognized words that the page already had as real (selectable, editable) text. */
+  alreadyText: number;
+}
+
+/** Share of recognized words, outside any scan, that must already be real text for the rest to count as noise. */
+const MOSTLY_TEXT = 0.6;
+
 /**
- * Drop recognized words that sit on text the page already has, so running OCR
- * on a page with some real text (or recognized before) doesn't add a second copy
- * of it: search would find everything twice and selection would double up.
+ * Which recognized words to add to a page.
+ *
+ * Words that sit on text the page already has are dropped, so running OCR on a
+ * page with some real text (or recognized before) doesn't add a second copy of
+ * it: search would find everything twice and selection would double up.
+ *
+ * Outside its scanned pictures, a page whose words mostly turned out to be real
+ * text already (a graph or a document exported as a vector PDF) has nothing left
+ * to recognize: what's left over is line work read as letters (a data marker
+ * read as "e", a tick read as "5"). Those are dropped too. A drawing whose labels
+ * are outlined shapes keeps them, since few of its words are real text.
  */
-export function withoutExistingText(doc: mupdf.Document, index: number, words: PlacedWord[]): PlacedWord[] {
+export function wordsToAdd(doc: mupdf.Document, index: number, words: PlacedWord[]): NewWords {
   const page = doc.loadPage(index);
   let letters: Box[];
+  let scans: Box[];
   try {
     letters = letterBoxes(page);
+    scans = letters.length ? largeImages(page).map((i) => i.box) : [];
   } finally {
     page.destroy();
   }
-  if (!letters.length) return words;
-  return words.filter((w) => {
+  if (!letters.length) return { words, alreadyText: 0 };
+  const onText = (w: PlacedWord) => {
     // Covered when half the word's area already has letters on it.
     const area = Math.max(1e-6, w.width * w.height);
     let covered = 0;
     for (const l of letters) {
       const ix = Math.min(w.x + w.width, l[2]) - Math.max(w.x, l[0]);
       const iy = Math.min(w.y + w.height, l[3]) - Math.max(w.y, l[1]);
-      if (ix > 0 && iy > 0 && (covered += ix * iy) >= area / 2) return false;
+      if (ix > 0 && iy > 0 && (covered += ix * iy) >= area / 2) return true;
     }
-    return true;
-  });
+    return false;
+  };
+  const inScan = (w: PlacedWord) => scans.some((b) => inside(w.x + w.width / 2, w.y + w.height / 2, b));
+  const fresh: PlacedWord[] = [];
+  let alreadyText = 0;
+  let outside = 0;
+  let outsideText = 0;
+  for (const w of words) {
+    const dup = onText(w);
+    if (!inScan(w)) {
+      outside++;
+      if (dup) outsideText++;
+    }
+    if (dup) alreadyText++;
+    else fresh.push(w);
+  }
+  const vectorText = outsideText >= 2 && outsideText >= outside * MOSTLY_TEXT;
+  return { words: vectorText ? fresh.filter(inScan) : fresh, alreadyText };
+}
+
+/** The recognized words not already on the page as text (see wordsToAdd). */
+export function withoutExistingText(doc: mupdf.Document, index: number, words: PlacedWord[]): PlacedWord[] {
+  return wordsToAdd(doc, index, words).words;
 }

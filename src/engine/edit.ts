@@ -17,7 +17,7 @@ import { addFields, copyAnnotsWithin, copyPageAnnots, rearrangeKeepingForm } fro
 import { countRecoverable, flatten, unflatten } from "./unflatten";
 import { addAttachment, addLink, deleteLink, detectFields, imageRectFor, placeImage, removeImages, setLayers, flattenLayers } from "./extras";
 import { addField, applyRedactions, deleteField, fillForm, markRedactions, resetForm, sanitize, setField, updateField, recalculate } from "./forms";
-import { withoutExistingText } from "./ocrprep";
+import { wordsToAdd } from "./ocrprep";
 
 type Rect = [number, number, number, number];
 
@@ -195,11 +195,14 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
     }
     case "ocr-text": {
       lastCount = 0;
+      let alreadyText = 0;
       for (const p of op.pages) {
-        const words = withoutExistingText(doc, p.page, p.words);
-        addInvisibleText(doc, p.page, words);
+        const { words, alreadyText: had } = wordsToAdd(doc, p.page, p.words);
+        if (words.length) addInvisibleText(doc, p.page, words);
         lastCount += words.length;
+        alreadyText += had;
       }
+      lastReport = { alreadyText };
       return "Recognize text";
     }
     case "compare": {
