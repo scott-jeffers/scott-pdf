@@ -2888,6 +2888,58 @@ body.dragging .dropzone {
   color: var(--ink-3);
   font-size: 12px;
 }
+.demos h2 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.demo-list {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.demo-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--chrome);
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.demo-card:hover,
+.demo-card:focus-visible {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 4%, var(--chrome));
+}
+.demo-card svg {
+  flex: none;
+  width: 48px;
+  height: 36px;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.demo-card strong {
+  display: block;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .demo-list {
+    grid-template-columns: 1fr;
+  }
+}
 .promises {
   list-style: none;
   margin: 0;

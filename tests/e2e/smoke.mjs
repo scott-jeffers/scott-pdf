@@ -31,6 +31,10 @@ page.on("pageerror", (e) => errors.push(e.message));
 await page.addInitScript(() => localStorage.setItem("scottpdf.welcomed", "1"));
 await page.goto(base);
 
+await page.click('[data-demo="market-4th-site-plans.pdf"]');
+await page.waitForSelector(".page.rendered", { timeout: 30000 });
+check((await page.textContent("#page-count")).includes("3"), "opens the 3-sheet demo plan from the start screen");
+
 await page.setInputFiles("#file-input", fixture("report.pdf"));
 await page.waitForSelector(".page.rendered", { timeout: 30000 });
 check((await page.textContent("#page-count")).includes("12"), "opens a 12-page PDF");
