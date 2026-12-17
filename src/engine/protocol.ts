@@ -113,7 +113,7 @@ export type OpenResult =
 /** Edits that change only markups and form fields, never a page's own drawing. */
 export const MARKUP_ONLY: ReadonlySet<string> = new Set<EditOp["op"]>([
   "annot-add", "annot-add-many", "annot-add-batch", "annot-update", "annot-update-many", "annot-order", "annot-order-many", "annot-delete", "annot-rotate", "annot-import",
-  "measure", "measure-batch", "measure-label", "measure-props", "measure-cutout", "measure-meta", "legend-add", "legend-update",
+  "measure", "measure-batch", "measure-kind", "measure-label", "measure-props", "measure-cutout", "measure-meta", "legend-add", "legend-update",
   "field-set", "field-add", "field-update", "field-delete", "form-fill", "form-reset",
 ]);
 
@@ -448,6 +448,8 @@ export type EditOp =
   /** Cut a hole out of an area measurement. */
   | { op: "measure-cutout"; page: number; id: number; points: Pt[] }
   /** Put measurements in a takeoff item (their subject) and set its unit cost; null clears. */
+  /** Measure the same shape as another kind (area ⇄ perimeter ⇄ length), keeping its type, colour, price and label name. */
+  | { op: "measure-kind"; page: number; id: number; kind: "area" | "perimeter" | "distance" }
   | { op: "measure-meta"; items: { page: number; id: number }[]; subject?: string | null; cost?: number | null; color?: RGB }
 
 /** A line of existing text, with the style needed to rewrite it. */

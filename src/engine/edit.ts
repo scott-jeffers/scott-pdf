@@ -3,11 +3,11 @@
 
 import * as mupdf from "mupdf";
 import { now } from "./clock";
-import type { AnnotSpec, EditOp, Metadata, PageScale, Permission, Viewport, Pt, SaveOptions, StampSpec } from "./protocol";
+import type { AnnotSpec, EditOp, Metadata, PageScale, Permission, Viewport, Pt, RGB, SaveOptions, StampSpec } from "./protocol";
 import { addLegend, readSpaces, refreshLegends, updateLegend, writeSpaces } from "./legend";
 import { customLabels as readLabels, linkSheets, writeLabels } from "./sheets";
 import { DEFAULT_SCALE, measureOf, readFormat, scaleAt, type LabelFormat, type MeasureExtras, type MeasureKind } from "./measurefmt";
-import { boxAround, labelSpot, labelText, layoutLabel } from "./measurelabel";
+import { boxAround, buildTemplate, labelSpot, labelText, layoutLabel, parseTemplate } from "./measurelabel";
 import { addAnnot, cutoutsOf, deleteAnnots, finishAppearance, reorderAnnot, importAnnot, rotateAnnots, setCutouts, updateAnnot } from "./annots";
 import { compareDocs } from "./compare";
 import { setAccessibilityBasics } from "./reports";
@@ -392,6 +392,51 @@ function applyOp(doc: mupdf.PDFDocument, op: EditOp): string {
       page.destroy();
       refreshMeasurements(doc, [op.page], op.id);
       return "Cut out of area";
+    }
+    case "measure-kind": {
+      const page = doc.loadPage(op.page);
+      const [ox, oy] = page.getBounds();
+      const a = page.getAnnotations().find((x) => x.getObject().isIndirect() && x.getObject().asIndirect() === op.id);
+      if (!a) throw new Error("That measurement no longer exists.");
+      const o = a.getObject();
+      const m = o.get("SPDFMeasure");
+      const from = m.isArray() && m.length >= 3 ? m.get(2).asString() : "";
+      let pts = (measurePoints(a, from) ?? []).map(([x, y]) => [x - ox, y - oy] as Pt);
+      if (!["area", "volume", "perimeter", "distance"].includes(from) || pts.length < 2) throw new Error("This measurement can't be switched.");
+      const same = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.01;
+      const wasClosed = from === "area" || from === "volume";
+      // A perimeter of a closed shape goes all the way round; an area drops the closing point again.
+      if (op.kind === "perimeter" && wasClosed && pts.length > 2) pts = [...pts, pts[0]];
+      if (op.kind === "area" && !wasClosed && pts.length > 3 && same(pts[0], pts[pts.length - 1])) pts = pts.slice(0, -1);
+      if (op.kind === "area" && pts.length < 3) throw new Error("An area needs at least three corners.");
+      if (op.kind === "distance" && pts.length !== 2) throw new Error("A length is a single straight line.");
+      const str = (k: string) => (o.get(k).isString() ? o.get(k).asString() : undefined);
+      const num = (k: string) => (o.get(k).isNumber() ? o.get(k).asNumber() : undefined);
+      const subj = str("Subj");
+      const fmtJson = str("SPDFLabelFmt");
+      const { name } = parseTemplate(from, str("SPDFLabel") ?? "{value}");
+      const color = (a.getColor() as RGB).length ? (a.getColor() as RGB) : ([0, 0, 0] as RGB);
+      const author = a.getAuthor();
+      const width = a.getBorderWidth() || 1;
+      page.destroy();
+      deleteAnnots(doc, [{ page: op.page, id: op.id }]);
+      lastCreatedId = addMeasurement(doc, {
+        op: "measure",
+        page: op.page,
+        kind: op.kind,
+        points: pts,
+        label: "",
+        color,
+        width,
+        author: author || undefined,
+        subject: subj && subj !== "Measurement" ? subj : undefined,
+        cost: num("SPDFCost"),
+        slope: op.kind === "area" ? num("SPDFSlope") : undefined,
+        slopeText: op.kind === "area" ? str("SPDFSlopeText") : undefined,
+        template: buildTemplate(op.kind, "value", name, ""),
+        format: fmtJson ? readFormat(fmtJson) ?? undefined : undefined,
+      });
+      return `Measure as ${op.kind === "distance" ? "length" : op.kind}`;
     }
     case "measure-label": {
       const page = doc.loadPage(op.page);

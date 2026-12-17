@@ -127,6 +127,9 @@
         <button class="icon-btn" id="rotate-view-btn" title="Rotate view (Ctrl+Shift+=) · doesn't change the file" aria-label="Rotate view clockwise">
           <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
         </button>
+        <button class="icon-btn" id="format-btn" title="Format panel (Alt+F) · colour, label and price of the selected markup" aria-label="Format panel" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M17.5 8h1M17.5 11h1M17.5 14h1"/></svg>
+        </button>
         <button class="icon-btn" id="present-btn" title="Present full screen (F5)" aria-label="Present full screen">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M12 16v4M8 20h8"/></svg>
         </button>
@@ -211,6 +214,7 @@
         <button type="button" class="zp-fit" id="zp-fit" title="Fit the page in the window" aria-pressed="false">Fit</button>
       </div>
 
+      <aside class="format-panel" id="format-panel" aria-label="Format markup" hidden></aside>
       <section class="markups-dock" id="markups-dock" aria-label="Markups list" hidden></section>
 
       <div class="searchbar" id="searchbar" role="search" hidden>
