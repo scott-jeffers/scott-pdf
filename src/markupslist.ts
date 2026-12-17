@@ -386,12 +386,12 @@ export class MarkupsList {
   }
 }
 
-function measureName(kind: string): string {
+export function measureName(kind: string): string {
   const names: Record<string, string> = { distance: "Length", perimeter: "Perimeter", area: "Area", volume: "Volume", count: "Count", angle: "Angle", radius: "Radius", diameter: "Diameter", arc: "Arc length" };
   return names[kind] ?? kind;
 }
 
-function round(v: number): string {
+export function round(v: number): string {
   return Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2);
 }
 

@@ -19,6 +19,7 @@ import * as session from "./session";
 import { preparePrint, printRoute } from "./print";
 import { openForm, type FormValues } from "./dialog";
 import { MarkupsList } from "./markupslist";
+import { PageTree } from "./pagetree";
 import { SetsPanel } from "./sets";
 import type { AnnotData, HistoryEntry, LinkData, OutlineEntry, HatchPattern, OutlineInput, PageScale, Pt, WidgetData } from "./engine/protocol";
 import { engineImage, formatRanges, parseRanges } from "./util";
@@ -224,6 +225,7 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
   onChange: () => {
     comments.refresh();
     markupsList.refresh();
+    pageTree.refresh();
     takeoff.refresh();
   },
   onToolChange: (tool, style) => {
@@ -233,7 +235,10 @@ const annotator: Annotator = new Annotator(engine, viewer, $("pages"), {
     chest.toolChanged(tool);
   },
   onSelect: (a, count = a ? 1 : 0) => {
-    queueMicrotask(() => markupsList.showSelection(annotator.selectedItems));
+    queueMicrotask(() => {
+      markupsList.showSelection(annotator.selectedItems);
+      pageTree.showSelection(annotator.selectedItems);
+    });
     if (a)
       showStyle(
         {
@@ -988,6 +993,14 @@ const markupsList: MarkupsList = new MarkupsList(engine, $("markups-dock"), {
   toast: (m) => toast(m),
 });
 
+const pageTree: PageTree = new PageTree(engine, $("thumbs"), {
+  reveal: (page, id) => {
+    if (!document.body.classList.contains("marking")) setMarkup(true);
+    void annotator.reveal(page, id);
+  },
+  openList: () => markupsList.toggle(true),
+});
+
 const comments: CommentsPanel = new CommentsPanel(engine, $("comments"), {
   openList: () => markupsList.toggle(true),
   edit: (op) => edit(op),
@@ -1492,6 +1505,7 @@ async function openFiles(files: File[], handle: FileSystemFileHandleLike | null 
     formLayer.reset();
     comments.clear();
     markupsList.clear();
+    pageTree.clear();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -1545,6 +1559,7 @@ async function openConverted(file: File, kind: NonNullable<ReturnType<typeof sou
     formLayer.reset();
     comments.clear();
     markupsList.clear();
+    pageTree.clear();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -1621,6 +1636,7 @@ function showWelcome(): void {
   annotator.reset();
   comments.clear();
   markupsList.clear();
+  pageTree.clear();
     takeoff.clear();
     overlay.close();
     split.reset();
@@ -1754,6 +1770,7 @@ function applyInfo(info: DocumentInfo, reloadViews: boolean | number[] = true, m
     }
     comments.refresh();
     markupsList.refresh();
+    pageTree.refresh();
     takeoff.refresh();
     split.documentChanged(info);
   }
@@ -2701,6 +2718,7 @@ async function openStored(id: string): Promise<void> {
     formLayer.reset();
     comments.clear();
     markupsList.clear();
+    pageTree.clear();
     takeoff.clear();
     overlay.close();
     split.reset();
